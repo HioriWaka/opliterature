@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="api-base" content="{{ app_base }}" />
   <title>Tag 管理后台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <link rel="stylesheet" href="{{ app_base }}/static/style.css?v=15" />
   <style>
     .admin-main { width: 100%; max-width: 920px; margin: 0 auto; }
     .admin-bar {
@@ -14,8 +14,14 @@
     }
     .admin-bar h2 {
       font-size: 1.2rem; font-weight: 800; flex: 1;
-      background: linear-gradient(135deg, var(--pink), var(--pink-deep));
-      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      color: var(--pink-deep);
+    }
+    /* 渐变文字：仅在支持 background-clip:text 的浏览器启用，否则保留纯色，避免标题「隐形」 */
+    @supports ((-webkit-background-clip: text) or (background-clip: text)) {
+      .admin-bar h2 {
+        background: linear-gradient(135deg, var(--pink), var(--pink-deep));
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+      }
     }
     .btn {
       border: 1px solid var(--border); background: var(--surface); color: var(--text);
@@ -53,13 +59,24 @@
     .form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { outline: none; border-color: var(--pink); }
     .panel-actions { margin-top: 12px; display: flex; gap: 8px; }
 
-    table { width: 100%; border-collapse: collapse; background: var(--surface);
-      border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+    .table-wrap {
+      width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; box-shadow: 0 2px 12px rgba(0,0,0,.06);
+    }
+    table { width: 100%; min-width: 720px; border-collapse: collapse; background: transparent; }
     th, td { text-align: left; padding: 10px 12px; font-size: .82rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { background: var(--surface2); color: var(--muted); font-weight: 600; font-size: .74rem; }
+    th { background: var(--surface2); color: var(--muted); font-weight: 600; font-size: .74rem; position: sticky; top: 0; z-index: 1; }
     tr:last-child td { border-bottom: none; }
+    th.col-name { width: 108px; }
+    th.col-cat  { width: 86px; }
+    th.col-desc { width: 30%; }
+    th.col-ex   { width: 26%; }
+    th.col-act  { width: 112px; }
     .cat-badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: .68rem; font-weight: 700; color: #fff; white-space: nowrap; }
-    .td-desc { color: var(--muted); max-width: 360px; }
+    .td-desc { color: var(--muted); max-width: 340px; overflow-wrap: anywhere; font-size: .8rem; }
+    /* 覆盖 style.css 里给主站表格用的粉色小字：后台表格用正文色更易读 */
+    .td-examples { color: var(--text); font-size: .8rem; line-height: 1.5; max-width: none; overflow-wrap: anywhere; }
     .row-actions { display: flex; gap: 6px; white-space: nowrap; }
     .row-actions button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
       padding: 4px 10px; font-size: .74rem; cursor: pointer; font-family: inherit; color: var(--text); }
@@ -67,6 +84,41 @@
     .row-actions .del:hover { border-color: var(--red); color: var(--red); }
     .empty { text-align: center; color: var(--muted); padding: 28px; }
     .count { color: var(--muted); font-size: .76rem; margin-bottom: 8px; }
+    .btn-main { text-decoration: none; }
+
+    /* 中小屏：表单竖排、表格转卡片，避免 5 列被挤压溢出 */
+    @media (max-width: 720px) {
+      body { padding: 0 10px 32px; }
+      .admin-main { max-width: 100%; }
+      .filters input { min-width: 130px; }
+      .filters select { flex: 1; }
+      .form-grid { flex-direction: column; align-items: stretch; }
+      .form-grid .fld { width: 100%; }
+      .form-grid input, .form-grid select, .form-grid textarea { min-width: 0; width: 100%; }
+      .panel-actions .btn { flex: 1; }
+    }
+    @media (max-width: 640px) {
+      .table-wrap { overflow: visible; border: none; box-shadow: none; background: transparent; }
+      table { min-width: 0; }
+      thead { display: none; }
+      table, tbody, tr, td { display: block; width: 100%; }
+      tr {
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: 12px; padding: 10px 12px; margin-bottom: 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,.05);
+      }
+      td { border: none; padding: 3px 0; display: flex; gap: 8px; }
+      td::before {
+        content: attr(data-label); flex: 0 0 58px; color: var(--muted);
+        font-size: .72rem; font-weight: 600; line-height: 1.6;
+      }
+      .td-desc, .td-examples { max-width: none; }
+      td.empty { justify-content: center; }
+      td.empty::before { content: none; }
+      .row-actions { justify-content: flex-end; margin-top: 4px; }
+      .row-actions button { padding: 6px 14px; }
+      .admin-bar h2 { flex-basis: 100%; }
+    }
   </style>
 </head>
 <body>
@@ -75,7 +127,8 @@
     <div class="admin-bar">
       <h2>Tag 管理后台</h2>
       <button class="btn btn-primary" id="btn-new">＋ 新建标签</button>
-      <a class="btn" href="{{ app_base }}/" title="返回主页面">← 返回主页</a>
+      <a class="btn btn-main" href="/" title="返回 OP文学社主站">🏠 返回主站</a>
+      <a class="btn" href="{{ app_base }}/" title="返回 Tag 大师主界面">← 游戏主页</a>
       <button class="btn" id="btn-logout">退出登录</button>
     </div>
 
@@ -116,12 +169,18 @@
     </div>
 
     <div class="count" id="count"></div>
-    <table>
-      <thead>
-        <tr><th style="width:120px;">名称</th><th style="width:90px;">分类</th><th>描述</th><th>代表角色</th><th style="width:120px;">操作</th></tr>
-      </thead>
-      <tbody id="tbody"></tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="col-name">名称</th><th class="col-cat">分类</th>
+            <th class="col-desc">描述</th><th class="col-ex">代表角色</th>
+            <th class="col-act">操作</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
   </div>
 
   <script>
@@ -160,11 +219,11 @@
       if (!list.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">没有匹配的标签</td></tr>'; return; }
       tb.innerHTML = list.map(t => `
         <tr>
-          <td><strong>${esc(t.name)}</strong></td>
-          <td><span class="cat-badge" style="background:${CAT_COLORS[t.category]||'#8e8ea0'}">${esc(t.category)}</span></td>
-          <td class="td-desc">${esc(t.description||'')}</td>
-          <td class="td-examples">${esc(t.examples||'')}</td>
-          <td><div class="row-actions">
+          <td data-label="名称"><strong>${esc(t.name)}</strong></td>
+          <td data-label="分类"><span class="cat-badge" style="background:${CAT_COLORS[t.category]||'#8e8ea0'}">${esc(t.category)}</span></td>
+          <td data-label="描述" class="td-desc">${esc(t.description||'')}</td>
+          <td data-label="代表角色" class="td-examples">${esc(t.examples||'')}</td>
+          <td data-label="操作"><div class="row-actions">
             <button data-edit="${t.id}">编辑</button>
             <button class="del" data-del="${t.id}">删除</button>
           </div></td>
@@ -180,7 +239,8 @@
       $('form-title').textContent = '新建标签';
       $('f-name').value = ''; $('f-cat').selectedIndex = 0; $('f-desc').value = ''; $('f-examples').value = '';
       $('form-panel').classList.add('show');
-      $('f-name').focus();
+      $('f-name').focus({preventScroll:true});
+      $('form-panel').scrollIntoView({behavior:'smooth', block:'nearest'});
     }
     function openEdit(id) {
       const t = allTags.find(x => x.id === id); if (!t) return;
@@ -188,7 +248,8 @@
       $('form-title').textContent = '编辑：' + t.name;
       $('f-name').value = t.name; $('f-cat').value = t.category; $('f-desc').value = t.description || ''; $('f-examples').value = t.examples || '';
       $('form-panel').classList.add('show');
-      $('f-name').focus();
+      $('f-name').focus({preventScroll:true});
+      $('form-panel').scrollIntoView({behavior:'smooth', block:'nearest'});
     }
     function closeForm() { $('form-panel').classList.remove('show'); editingId = null; }
 

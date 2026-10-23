@@ -1,0 +1,11 @@
+# 运行产生的文件（不入库）
+logs/
+*.log
+server.log
+server.err
+venv/
+__pycache__/
+*.pyc
+
+# 本地数据库（含账号，勿外传）
+tags.db

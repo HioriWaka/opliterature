@@ -16,6 +16,21 @@
 <!-- 顶栏 -->
 <header class="topbar" id="mainTopbar">
   <div class="brand" onclick="Reader.goShelf()">
+    <div class="site-nav">
+      <button class="icon-btn site-nav-btn" type="button" aria-label="站点菜单" aria-haspopup="true" aria-expanded="false" onclick="toggleSiteNav(this,event)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+      <div class="site-nav-menu" role="menu" aria-label="站点导航">
+        <a class="site-nav-item" href="/" role="menuitem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v9h5v-5h4v5h5v-9"/></svg>
+          <span>主站</span>
+        </a>
+        <a class="site-nav-item" href="/tagbattle/" role="menuitem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="3"/><line x1="7" y1="12" x2="11" y2="12"/><line x1="13" y1="10" x2="13" y2="14"/><circle cx="16.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span>小游戏</span>
+        </a>
+      </div>
+    </div>
     <svg class="crest" viewBox="0 0 100 56" fill="none">
       <path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2"/>
       <line x1="50" y1="40" x2="50" y2="52" stroke-width="2"/>
@@ -211,6 +226,21 @@
   <div class="reader-shell">
     <div class="reader-topbar">
       <div class="rt-left">
+    <div class="site-nav">
+      <button class="icon-btn site-nav-btn" type="button" aria-label="站点菜单" aria-haspopup="true" aria-expanded="false" onclick="toggleSiteNav(this,event)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+      <div class="site-nav-menu" role="menu" aria-label="站点导航">
+        <a class="site-nav-item" href="/" role="menuitem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v9h5v-5h4v5h5v-9"/></svg>
+          <span>主站</span>
+        </a>
+        <a class="site-nav-item" href="/tagbattle/" role="menuitem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="3"/><line x1="7" y1="12" x2="11" y2="12"/><line x1="13" y1="10" x2="13" y2="14"/><circle cx="16.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span>小游戏</span>
+        </a>
+      </div>
+    </div>
         <button class="icon-btn" title="目录" onclick="Reader.openDrawer()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
         </button>
@@ -352,5 +382,32 @@
 <script src="assets/novel-data.js?v=20261018c"></script>
 <script src="assets/api.js?v=20261018c"></script>
 <script src="assets/app.js?v=20261018c"></script>
+<script>
+(function(){
+  window.toggleSiteNav = function(btn, e){
+    if (e) e.stopPropagation();
+    var nav = btn.closest('.site-nav');
+    if (!nav) return;
+    var open = nav.classList.toggle('open');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  document.addEventListener('click', function(e){
+    document.querySelectorAll('.site-nav.open').forEach(function(nav){
+      if (!nav.contains(e.target)) {
+        nav.classList.remove('open');
+        var b = nav.querySelector('.site-nav-btn'); if (b) b.setAttribute('aria-expanded','false');
+      }
+    });
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.site-nav.open').forEach(function(nav){
+        nav.classList.remove('open');
+        var b = nav.querySelector('.site-nav-btn'); if (b) b.setAttribute('aria-expanded','false');
+      });
+    }
+  });
+})();
+</script>
 </body>
 </html>

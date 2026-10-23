@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base" content="{{ app_base }}" />
+  <title>ACGN Tag 大师 · 选择模式</title>
+  <link rel="stylesheet" href="{{ app_base }}/static/style.css?v=14" />
+</head>
+<body>
+  <div class="accent-bar"></div>
+
+  <header>
+    <h1>ACGN Tag 大师</h1>
+    <div class="subtitle">两两对决 · 50 轮决出你心中的 No.1</div>
+    <a id="btn-main-site" class="home-btn" href="/" title="返回 OP文学社主站">🏠 返回主站</a>
+    <a id="btn-admin" href="{{ app_base }}/admin" title="管理后台">⚙</a>
+    <button id="btn-help" title="玩法说明">?</button>
+  </header>
+
+  <div class="home">
+    <div class="home-box">
+      <h2>选择模式</h2>
+      <p class="mode-sub">ACGN 人设 Tag 两两对决</p>
+      <div class="mode-grid">
+        <a class="mode-card" href="{{ app_base }}/single">
+          <span class="mode-emoji">🎯</span>
+          <span class="mode-title">单人模式</span>
+          <span class="mode-desc">独自决出你心中的 No.1</span>
+        </a>
+        <a class="mode-card" href="{{ app_base }}/multi">
+          <span class="mode-emoji">👥</span>
+          <span class="mode-title">多人模式</span>
+          <span class="mode-desc">创建房间，和朋友一起投票</span>
+        </a>
+      </div>
+    </div>
+    <div class="hint">每个 tag 都附带日本 ACGN 经典代表角色</div>
+  </div>
+
+  <!-- 帮助弹窗 -->
+  <div class="modal-overlay" id="help-overlay">
+    <div class="help-box">
+      <h3>玩法说明</h3>
+      <ul class="help-steps">
+        <li><span class="step-num">1</span><span>系统从标签库随机抽出两个 ACGN 人设 tag 摆在对决场。</span></li>
+        <li><span class="step-num">2</span><span>单人模式：点击你更偏好的那一个，它成为「卫冕者」继续留场。</span></li>
+        <li><span class="step-num">3</span><span>多人模式：每位玩家各自选择，30 秒倒计时结束或全员选完后揭晓，票数多者留场。</span></li>
+        <li><span class="step-num">4</span><span>如此反复，到达设定轮数后，留在场上的就是最终答案。</span></li>
+      </ul>
+      <div class="help-tip">💡 想让结果更准？把轮数调高，或只勾选你真正在意的分类。</div>
+      <button class="help-close" id="help-close">明白了</button>
+    </div>
+  </div>
+
+  <script src="{{ app_base }}/static/core.js?v=14"></script>
+  <script src="{{ app_base }}/static/main.js?v=14"></script>
+</body>
+</html>

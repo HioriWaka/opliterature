@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base" content="{{ app_base }}" />
+  <title>ACGN Tag 大师 · 多人对决</title>
+  <link rel="stylesheet" href="{{ app_base }}/static/style.css?v=14" />
+</head>
+<body>
+  <div class="accent-bar"></div>
+
+  <header>
+    <h1>ACGN Tag 大师</h1>
+    <div class="subtitle">多人模式 · 选择后需确认，全员确认即进入下一轮</div>
+    <a id="btn-main-site" class="home-btn" href="/" title="返回 OP文学社主站">🏠 主站</a>
+    <a id="btn-admin" href="{{ app_base }}/admin" title="管理后台">⚙</a>
+    <button class="home-btn" id="btn-home" title="返回主界面（将退出房间）">⌂ 主界面</button>
+    <button id="btn-help" title="玩法说明">?</button>
+  </header>
+
+  <div class="mode-badge show" id="mode-badge">👥 多人对决中</div>
+  <!-- 倒计时 + 投票进度 -->
+  <div id="mp-bar">
+    <div class="mp-timer">
+      <div class="mp-timer-fill" id="mp-timer-fill"></div>
+      <span class="mp-timer-text" id="mp-timer-text"></span>
+    </div>
+    <div class="mp-picked" id="mp-picked"></div>
+  </div>
+
+  <!-- 统计条 -->
+  <div class="stats" id="stats">
+    <div class="stat-chip">
+      <span class="stat-val" id="st-round">0</span>
+      <span class="stat-label">/ <span id="st-total">50</span> 轮</span>
+    </div>
+    <div class="stat-chip">
+      <span class="stat-val" id="st-pool">—</span>
+      <span class="stat-label">候选池</span>
+    </div>
+    <div class="stat-chip">
+      <span class="stat-val" id="st-streak">—</span>
+      <span class="stat-label">卫冕</span>
+    </div>
+    <button class="mode-toggle" id="mp-leave">退出房间</button>
+  </div>
+
+  <!-- 玩家进度条 -->
+  <div id="mp-strip" class="mp-strip"></div>
+
+  <div class="prompt" id="prompt">点击你支持的那个 tag</div>
+  <div class="mp-err" id="mp-err"></div>
+
+  <!-- 预选择确认条：有预选且未确认时显示 -->
+  <div class="confirm-bar" id="confirm-bar" style="display:none;">
+    <span class="cb-text" id="confirm-text"></span>
+    <button class="confirm-btn" id="btn-confirm">确认选择</button>
+  </div>
+
+  <!-- 对决场 -->
+  <div class="arena" id="arena">
+    <div class="card" id="card-left" data-side="left">
+      <div class="card-cover-wrap" id="cover-left">
+        <span class="card-cat" id="cat-left"></span>
+        <span class="card-emoji" id="emoji-left"></span>
+        <span class="card-crown" id="crown-left">👑 卫冕</span>
+      </div>
+      <div class="card-body">
+        <div class="card-name" id="name-left"></div>
+        <div class="card-desc" id="desc-left"></div>
+        <div class="card-examples" id="examples-left"></div>
+        <div class="card-state-label" id="state-left"></div>
+        <div class="card-voters" id="voters-left"></div>
+      </div>
+      <div class="card-overlay" id="overlay-left"></div>
+    </div>
+
+    <div class="vs-col">
+      <div class="vs-badge">VS</div>
+    </div>
+
+    <div class="card" id="card-right" data-side="right">
+      <div class="card-cover-wrap" id="cover-right">
+        <span class="card-cat" id="cat-right"></span>
+        <span class="card-emoji" id="emoji-right"></span>
+        <span class="card-crown" id="crown-right">👑 卫冕</span>
+      </div>
+      <div class="card-body">
+        <div class="card-name" id="name-right"></div>
+        <div class="card-desc" id="desc-right"></div>
+        <div class="card-examples" id="examples-right"></div>
+        <div class="card-state-label" id="state-right"></div>
+        <div class="card-voters" id="voters-right"></div>
+      </div>
+      <div class="card-overlay" id="overlay-right"></div>
+    </div>
+  </div>
+
+  <!-- 房主：局内成员管理（可移除成员） -->
+  <div id="mp-manage" class="mp-manage" style="display:none;"></div>
+
+  <div class="hint">虚线标签 = 预选择（未确认，不计票）· 名字后带绿色 ✓ = 已确认 · 倒计时结束未确认将自动确认</div>
+
+  <!-- 结算弹窗 -->
+  <div class="modal-overlay" id="modal-overlay">
+    <div class="gameover-box">
+      <span class="gameover-icon">🏆</span>
+      <h2 class="is-master" id="go-title">多人最终结果</h2>
+      <div id="go-tag" style="font-size:1.6rem;font-weight:800;margin:4px 0;"></div>
+      <div id="go-desc" style="color:var(--muted);font-size:.85rem;line-height:1.6;"></div>
+      <div id="go-examples" style="color:var(--pink-deep);font-size:.82rem;line-height:1.6;margin-top:6px;font-weight:600;"></div>
+      <div id="go-stats"></div>
+      <div class="go-tip" id="go-tip"></div>
+      <button id="go-restart">返回房间</button>
+    </div>
+  </div>
+
+  <!-- 帮助弹窗 -->
+  <div class="modal-overlay" id="help-overlay">
+    <div class="help-box">
+      <h3>玩法说明</h3>
+      <ul class="help-steps">
+        <li><span class="step-num">1</span><span>每轮出现两个 tag，30 秒内点击你支持的那个（此时只是<strong>预选择</strong>）。</span></li>
+        <li><span class="step-num">2</span><span>点击「确认选择」后才算投出；确认前可以任意改选。</span></li>
+        <li><span class="step-num">3</span><span>全员确认会提前结束本轮；倒计时结束仍未确认的，按当前预选择<strong>自动确认</strong>。</span></li>
+        <li><span class="step-num">4</span><span>票数多者留场并卫冕；只有<strong>平票</strong>时才会有揭晓倒计时，由随机决定胜负。</span></li>
+      </ul>
+      <div class="help-tip">💡 名单中粉色代表你自己：虚线 = 待确认，带绿色 ✓ = 已确认。</div>
+      <button class="help-close" id="help-close">明白了</button>
+    </div>
+  </div>
+
+  <script src="{{ app_base }}/static/core.js?v=14"></script>
+  <script src="{{ app_base }}/static/play.js?v=14"></script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+# opliterature 部署镜像
+
+本目录是阿里云 ECS（`121.196.215.246`）上 `/opt` 的**本地一一镜像**。
+改这里的代码 → 上传 → 重启服务，即可完成线上更新。
+
+```
+opliterature-deploy/
+├── opt/
+│   ├── novel-reader/       主站 OP文学社阅读器（静态页 + Flask API）
+│   ├── novel-reader-api/   主站配套 API 服务
+│   └── tag-battle/         ACGN Tag 大师（标签对决小游戏）
+├── etc/                    systemd unit / nginx 配置备份
+├── var/                    运行数据
+└── requirements.txt
+```
+
+## 三个应用
+
+| 应用 | systemd 服务 | 监听端口 | 对外访问 |
+|---|---|---|---|
+| novel-reader | `novel-reader.service` | `0.0.0.0:8086` | `https://www.opliterature.com/` |
+| tag-battle | `tag-battle.service` | `0.0.0.0:8087` | `https://www.opliterature.com/tagbattle/` |
+| novel-reader-api | `novel-reader-api.service` | `127.0.0.1:8085` | 仅本机调用，不对外 |
+
+> 注意：`novel-reader.service` 的 unit 描述里写的是 "port 8082"，那是**过时描述**，实际监听 8086。以 `ss -ltnp` 为准。
+
+nginx 关键路由（`/etc/nginx/conf.d/`）：
+
+```nginx
+location /            { proxy_pass http://127.0.0.1:8086; }   # 主站
+location /tagbattle/  { proxy_pass http://127.0.0.1:8087/; }  # 小游戏（带尾斜杠，剥前缀）
+```
+
+各应用自己的详细说明见：`opt/tag-battle/README.md`、`opt/novel-reader/DEPLOY-README.md`。
+
+## 日常更新
+
+```bash
+# 小游戏（在项目目录内）
+cd opt/tag-battle && bash deploy.sh          # 同步代码并重启，保留 tags.db
+bash deploy.sh --full                        # 连 venv 一起重建
+
+# 主站
+scp opt/novel-reader/... root@121.196.215.246:/opt/novel-reader/
+ssh root@121.196.215.246 "systemctl restart novel-reader.service"
+```
+
+上传后一定 `md5sum` 对一次，防止 tar/scp 静默截断。
+
+## 三个必须记住的坑
+
+1. **同域多 Flask 应用会抢 `session` cookie。**
+   主站和小游戏都是 Flask，默认 cookie 都叫 `session`，同域同路径会互相覆盖，导致"登了小游戏主站就掉线"。
+   已在 tag-battle 里改名规避：`app.config["SESSION_COOKIE_NAME"] = "tagbattle_session"`。
+   **以后在这个域名下新增任何 Flask 子应用，都必须设独立的 `SESSION_COOKIE_NAME`。**
+
+2. **改模板必须重启服务。** Flask 会缓存模板，只传文件不重启 = 线上没变化。
+   静态资源改了也要 bump 版本号（`?v=14` → `?v=15`），否则用户浏览器拿缓存。
+
+3. **打包必须排除运行态产物**：`venv logs __pycache__ *.pyc tags.db`。
+   尤其 `tags.db` —— 不排除会把线上用户数据冲成本地测试数据。
+
+## 反向同步（线上 → 本地）
+
+本地源码常落后于线上，要重建镜像时从服务器拉真身，别从别处拷：
+
+```powershell
+ssh -i <pem> root@121.196.215.246 "cd /opt/tag-battle && tar czf /tmp/tb.tgz \
+  --exclude=venv --exclude=__pycache__ --exclude=logs --exclude=tags.db --exclude='*.pyc' ."
+scp -i <pem> root@121.196.215.246:/tmp/tb.tgz C:\Users\<you>\tb.tgz
+tar.exe -xzf C:\Users\<you>\tb.tgz -C opt\tag-battle
+```
+
+## 待清理
+
+- `opt/tag-battle/` 下 `_apibase_test.js`、`_domtest.js`、`_roomtest.py`、`_servertest.py`、
+  `_restarttest.py`、`_restart_servertest.py`、`_subpathtest.py` 是联调期留下的临时脚本，线上也在，可择机一并删除。
+- `opt/novel-reader/` 下 `apply-backup1.html`、`_zipdir.js`、`*.bak-*` 同为历史残留。

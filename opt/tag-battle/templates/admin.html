@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base" content="{{ app_base }}" />
+  <title>Tag 管理后台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <style>
+    .admin-main { width: 100%; max-width: 920px; margin: 0 auto; }
+    .admin-bar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin: 8px 0 16px;
+    }
+    .admin-bar h2 {
+      font-size: 1.2rem; font-weight: 800; flex: 1;
+      background: linear-gradient(135deg, var(--pink), var(--pink-deep));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    .btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      border-radius: 10px; padding: 8px 16px; font-size: .82rem; cursor: pointer;
+      font-family: inherit; box-shadow: 0 1px 4px rgba(0,0,0,.06); transition: .15s;
+    }
+    .btn:hover { border-color: var(--pink); color: var(--pink); }
+    .btn-primary { background: linear-gradient(135deg, var(--pink), var(--pink-deep)); color: #fff; border: none; }
+    .btn-primary:hover { opacity: .9; color: #fff; }
+    .btn-danger:hover { border-color: var(--red); color: var(--red); }
+    .filters { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .filters input, .filters select {
+      padding: 9px 12px; font-size: .85rem; font-family: inherit;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text);
+    }
+    .filters input { flex: 1; min-width: 180px; }
+    .filters input:focus, .filters select:focus { outline: none; border-color: var(--pink); }
+
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 12px rgba(0,0,0,.06);
+      display: none;
+    }
+    .panel.show { display: block; }
+    .panel h3 { font-size: .95rem; margin-bottom: 12px; color: var(--text); }
+    .form-grid { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+    .form-grid .fld { display: flex; flex-direction: column; gap: 4px; }
+    .form-grid label { font-size: .72rem; color: var(--muted); }
+    .form-grid input, .form-grid select, .form-grid textarea {
+      padding: 9px 12px; font-size: .85rem; font-family: inherit;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--surface2); color: var(--text);
+    }
+    .form-grid input, .form-grid select { min-width: 160px; }
+    .form-grid textarea { min-width: 320px; min-height: 60px; resize: vertical; }
+    .form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus { outline: none; border-color: var(--pink); }
+    .panel-actions { margin-top: 12px; display: flex; gap: 8px; }
+
+    table { width: 100%; border-collapse: collapse; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+    th, td { text-align: left; padding: 10px 12px; font-size: .82rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--surface2); color: var(--muted); font-weight: 600; font-size: .74rem; }
+    tr:last-child td { border-bottom: none; }
+    .cat-badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: .68rem; font-weight: 700; color: #fff; white-space: nowrap; }
+    .td-desc { color: var(--muted); max-width: 360px; }
+    .row-actions { display: flex; gap: 6px; white-space: nowrap; }
+    .row-actions button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
+      padding: 4px 10px; font-size: .74rem; cursor: pointer; font-family: inherit; color: var(--text); }
+    .row-actions button:hover { border-color: var(--pink); color: var(--pink); }
+    .row-actions .del:hover { border-color: var(--red); color: var(--red); }
+    .empty { text-align: center; color: var(--muted); padding: 28px; }
+    .count { color: var(--muted); font-size: .76rem; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <div class="accent-bar"></div>
+  <div class="admin-main">
+    <div class="admin-bar">
+      <h2>Tag 管理后台</h2>
+      <button class="btn btn-primary" id="btn-new">＋ 新建标签</button>
+      <a class="btn" href="{{ app_base }}/" title="返回主页面">← 返回主页</a>
+      <button class="btn" id="btn-logout">退出登录</button>
+    </div>
+
+    <div class="filters">
+      <input type="text" id="search" placeholder="搜索名称或描述…" />
+      <select id="filter-cat">
+        <option value="">全部分类</option>
+        {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <div class="panel" id="form-panel">
+      <h3 id="form-title">新建标签</h3>
+      <div class="form-grid">
+        <div class="fld">
+          <label>名称 *</label>
+          <input type="text" id="f-name" placeholder="如：傲娇" maxlength="20" />
+        </div>
+        <div class="fld">
+          <label>分类 *</label>
+          <select id="f-cat">
+            {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="fld" style="flex:1; min-width:320px;">
+          <label>描述</label>
+          <textarea id="f-desc" placeholder="一句话描述这个人设标签…"></textarea>
+        </div>
+        <div class="fld" style="flex:1; min-width:320px;">
+          <label>代表角色</label>
+          <textarea id="f-examples" placeholder="符合该 tag 的经典角色，格式「角色名（作品）」，多个用「、」分隔…"></textarea>
+        </div>
+      </div>
+      <div class="panel-actions">
+        <button class="btn btn-primary" id="f-save">保存</button>
+        <button class="btn" id="f-cancel">取消</button>
+      </div>
+    </div>
+
+    <div class="count" id="count"></div>
+    <table>
+      <thead>
+        <tr><th style="width:120px;">名称</th><th style="width:90px;">分类</th><th>描述</th><th>代表角色</th><th style="width:120px;">操作</th></tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    // 子路径部署前缀（由后端 app_base 注入，如 /tagbattle；根路径部署时为空）
+    const APP_BASE = (document.querySelector('meta[name="api-base"]') || {}).content || "";
+    const CAT_COLORS = {
+      "性格":"#f09199","外貌":"#5b8def","身份":"#9b6dff","背景":"#e9a23b",
+      "能力":"#1fa85a","关系":"#e0344a","性向":"#12b3a8","萌点":"#ff7eb6","缺陷":"#8e8ea0"
+    };
+    let allTags = [];
+    let editingId = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function api(path, method, body) {
+      return fetch(APP_BASE + path, {
+        method, headers: {'Content-Type':'application/json'},
+        body: body ? JSON.stringify(body) : undefined
+      }).then(r => r.ok ? r.json().catch(()=>({})) : r.json().then(e => Promise.reject(e)));
+    }
+
+    function load() {
+      api('/api/tags', 'GET').then(data => { allTags = data; render(); })
+        .catch(e => alert((e && e.error) || '加载失败，请确认已登录'));
+    }
+
+    function render() {
+      const q = $('search').value.trim().toLowerCase();
+      const fc = $('filter-cat').value;
+      const list = allTags.filter(t =>
+        (!fc || t.category === fc) &&
+        (!q || t.name.toLowerCase().includes(q) || (t.description||'').toLowerCase().includes(q))
+      );
+      $('count').textContent = `共 ${allTags.length} 个标签，当前显示 ${list.length} 个`;
+      const tb = $('tbody');
+      if (!list.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">没有匹配的标签</td></tr>'; return; }
+      tb.innerHTML = list.map(t => `
+        <tr>
+          <td><strong>${esc(t.name)}</strong></td>
+          <td><span class="cat-badge" style="background:${CAT_COLORS[t.category]||'#8e8ea0'}">${esc(t.category)}</span></td>
+          <td class="td-desc">${esc(t.description||'')}</td>
+          <td class="td-examples">${esc(t.examples||'')}</td>
+          <td><div class="row-actions">
+            <button data-edit="${t.id}">编辑</button>
+            <button class="del" data-del="${t.id}">删除</button>
+          </div></td>
+        </tr>`).join('');
+      tb.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEdit(+b.dataset.edit));
+      tb.querySelectorAll('[data-del]').forEach(b => b.onclick = () => del(+b.dataset.del));
+    }
+
+    function esc(s){ return (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+    function openNew() {
+      editingId = null;
+      $('form-title').textContent = '新建标签';
+      $('f-name').value = ''; $('f-cat').selectedIndex = 0; $('f-desc').value = ''; $('f-examples').value = '';
+      $('form-panel').classList.add('show');
+      $('f-name').focus();
+    }
+    function openEdit(id) {
+      const t = allTags.find(x => x.id === id); if (!t) return;
+      editingId = id;
+      $('form-title').textContent = '编辑：' + t.name;
+      $('f-name').value = t.name; $('f-cat').value = t.category; $('f-desc').value = t.description || ''; $('f-examples').value = t.examples || '';
+      $('form-panel').classList.add('show');
+      $('f-name').focus();
+    }
+    function closeForm() { $('form-panel').classList.remove('show'); editingId = null; }
+
+    function save() {
+      const name = $('f-name').value.trim();
+      const category = $('f-cat').value;
+      const description = $('f-desc').value.trim();
+      const examples = $('f-examples').value.trim();
+      if (!name) { alert('请填写名称'); return; }
+      const body = { name, category, description, examples };
+      const req = editingId ? api('/api/tags/' + editingId, 'PUT', body)
+                            : api('/api/tags', 'POST', body);
+      req.then(() => { closeForm(); load(); })
+         .catch(e => alert((e && e.error) || '保存失败'));
+    }
+
+    function del(id) {
+      const t = allTags.find(x => x.id === id);
+      if (!confirm(`确定删除标签「${t ? t.name : id}」？此操作不可撤销。`)) return;
+      api('/api/tags/' + id, 'DELETE').then(() => load())
+        .catch(e => alert((e && e.error) || '删除失败'));
+    }
+
+    $('btn-new').onclick = openNew;
+    $('f-cancel').onclick = closeForm;
+    $('f-save').onclick = save;
+    $('search').oninput = render;
+    $('filter-cat').onchange = render;
+    $('btn-logout').onclick = () => api('/admin/logout','POST').then(() => location.href = APP_BASE + '/admin');
+
+    load();
+  </script>
+</body>
+</html>

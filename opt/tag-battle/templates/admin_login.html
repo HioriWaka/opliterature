@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base" content="{{ app_base }}" />
+  <title>Tag 管理后台 · 登录</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <style>
+    .login-wrap { max-width: 360px; margin: 12vh auto 0; text-align: center; }
+    .login-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 32px 28px; box-shadow: 0 8px 32px rgba(0,0,0,0.08);
+    }
+    .login-box h2 { font-size: 1.3rem; font-weight: 800; margin-bottom: 4px;
+      background: linear-gradient(135deg, var(--pink), var(--pink-deep));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+    .login-box p { color: var(--muted); font-size: .8rem; margin-bottom: 18px; }
+    #login-pw {
+      width: 100%; padding: 11px 14px; font-size: .95rem; font-family: inherit;
+      border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px;
+      background: var(--surface2); color: var(--text);
+    }
+    #login-pw:focus { outline: none; border-color: var(--pink); }
+    #login-submit {
+      width: 100%; padding: 11px; font-size: .92rem; font-weight: 600; font-family: inherit;
+      border: none; border-radius: 10px; cursor: pointer; color: #fff;
+      background: linear-gradient(135deg, var(--pink), var(--pink-deep));
+    }
+    #login-submit:hover { opacity: .9; }
+    #login-err { color: var(--red); font-size: .8rem; min-height: 1.2em; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="accent-bar"></div>
+  <div class="login-wrap">
+    <div class="login-box">
+      <h2>Tag 管理后台</h2>
+      <p>请输入管理员密码</p>
+      <input type="password" id="login-pw" placeholder="密码" autofocus />
+      <button id="login-submit">登 录</button>
+      <div id="login-err"></div>
+    </div>
+    <div style="text-align:center;margin-top:18px;">
+      <a href="{{ app_base }}/" style="color:var(--muted);font-size:.82rem;text-decoration:none;">← 返回主页面</a>
+    </div>
+  </div>
+  <script>
+    // 子路径部署前缀（由后端 app_base 注入）
+    const APP_BASE = (document.querySelector('meta[name="api-base"]') || {}).content || "";
+    const pw = document.getElementById('login-pw');
+    function doLogin() {
+      fetch(APP_BASE + '/admin/login', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ password: pw.value })
+      }).then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)))
+        .then(() => { location.href = APP_BASE + '/admin'; })
+        .catch(e => { document.getElementById('login-err').textContent = (e && e.error) || '登录失败'; });
+    }
+    document.getElementById('login-submit').addEventListener('click', doLogin);
+    pw.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+  </script>
+</body>
+</html>

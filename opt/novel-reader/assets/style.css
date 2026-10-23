@@ -1151,3 +1151,28 @@ img { display: block; max-width: 100%; }
   .qa-link, #accountMgrBtn { padding: 0 10px; }
   #adminBtnText { max-width: 66px; }
 }
+
+/* ---------- 站点导航菜单（主站 / 小游戏） ---------- */
+.site-nav { position: relative; display: flex; align-items: center; }
+.site-nav-btn { flex: 0 0 auto; }
+.site-nav-menu {
+  position: absolute; top: calc(100% + 12px); left: 0;
+  min-width: 172px; padding: 8px;
+  display: none; flex-direction: column; gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
+}
+.site-nav.open .site-nav-menu { display: flex; animation: siteNavIn .18s ease; }
+@keyframes siteNavIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+.site-nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 10px;
+  font-family: var(--sans); font-size: 14px; letter-spacing: 1px;
+  color: var(--ink-2); cursor: pointer; transition: all .2s ease;
+}
+.site-nav-item svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.site-nav-item:hover { background: var(--surface-2); color: var(--accent); }
+.site-nav-item:active { transform: scale(.98); }

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OP文学社阅读器 · 文章编辑</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/edit.css">
+</head>
+<body>
+
+<header class="topbar" id="mainTopbar">
+  <div class="brand" onclick="location.href='index.html'">
+    <svg class="crest" viewBox="0 0 100 56" fill="none">
+      <path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2"/>
+      <line x1="50" y1="40" x2="50" y2="52" stroke-width="2"/>
+      <circle cx="50" cy="52" r="2.5"/>
+    </svg>
+    <div class="name" id="editBrandName">少女<em>骑士</em>病</div>
+    <span class="brand-port" id="editBrandPort">OP文学社阅读器</span>
+    <div class="mode-switch" id="modeSwitch" onclick="event.stopPropagation()" style="display:none">
+      <span class="mode-cap">范围</span>
+      <button type="button" class="mode-btn active" id="modeLocal" onclick="Editor.setEditMode('local')">本地</button>
+      <button type="button" class="mode-btn" id="modeSite" onclick="Editor.setEditMode('site')">站点</button>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="btn primary" onclick="Editor.backToReader()" style="border-radius:40px;padding:10px 22px;">← 阅读器</button>
+    <button class="icon-btn" title="切换昼夜主题" onclick="Editor.toggleTheme()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+  </div>
+</header>
+
+<section class="edit-shell">
+  <!-- 左侧章节列表 -->
+  <aside class="edit-side" id="editSide">
+    <div class="edit-side-head side-toggle-bar" onclick="Editor.toggleSide()">
+      <span>编辑作品</span>
+      <button class="mini-btn" id="sideToggleBtn" onclick="event.stopPropagation();Editor.toggleSide()">章节 · 信息 ▾</button>
+    </div>
+    <div id="sideBody">
+    <!-- 作品信息：改为弹窗形式 -->
+    <button class="side-btn" onclick="Editor.openMetaModal()">✎ 编辑作品信息</button>
+    <div class="meta-preview" id="metaPreview"></div>
+    <!-- 危险操作区 -->
+    <div class="meta-edit danger-zone">
+      <div class="meta-edit-head" onclick="Editor.toggleDanger()">
+        <span>危险操作</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="meta-chev"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
+      <div class="meta-edit-body" id="dangerBody" style="display:none">
+        <p class="danger-tip">删除后将无法恢复（本站数据仅存于本机浏览器）。</p>
+        <div id="delConfirm" style="display:none;margin-bottom:10px;font-size:12px;color:#C0584E;line-height:1.5;">
+          再次点击下方按钮以确认删除「<span id="delName"></span>」。
+        </div>
+        <button class="btn danger meta-save" id="delBtn" onclick="Editor.deleteWork()">删除此作品</button>
+      </div>
+    </div>
+    <div class="edit-side-head" style="border-top:1px solid var(--line);margin-top:8px;">
+      <span>章节</span>
+      <button class="mini-btn" onclick="Editor.addChapter()">＋ 新章</button>
+    </div>
+    <div class="edit-ch-list" id="editChList"></div>
+    </div>
+  </aside>
+
+  <!-- 右侧编辑区 -->
+  <main class="edit-main">
+    <div class="edit-bar">
+      <input class="edit-title-input" id="editTitle" placeholder="章节标题（如：第一章）">
+      <input class="edit-sub-input" id="editSub" placeholder="章节副标题（可选）">
+      <div class="edit-bar-actions">
+        <span class="save-hint" id="saveHint"></span>
+        <button class="btn primary" onclick="Editor.save()">保存</button>
+        <button class="btn ghost" onclick="Editor.delChapter()">删除本章</button>
+      </div>
+    </div>
+    <textarea class="edit-area" id="editArea" spellcheck="false" placeholder="在此编辑本章正文，每段一行……"></textarea>
+    <div class="edit-foot">
+      <span id="editStat">0 段 · 0 字</span>
+      <span class="edit-tip">提示：每个自然段落占一行；空行将自动忽略。</span>
+    </div>
+    <div class="edit-del-hint" id="editDelHint"></div>
+  </main>
+</section>
+
+<div class="footer">文章编辑页 · 修改实时同步到云端，所有访客立即可见（间隔自动保存）</div>
+
+<!-- 全局操作提示 toast：固定居中，任何操作（状态切换/保存/封面）必可见 -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- 作品信息编辑弹窗（替代原左侧折叠面板） -->
+<div class="modal-mask" id="metaMask" style="display:none">
+  <div class="modal meta-modal" role="dialog" aria-modal="true">
+    <div class="modal-title">编辑作品信息</div>
+    <div class="modal-body modal-scroll">
+      <label>书名</label>
+      <input id="mTitle" type="text" placeholder="作品标题">
+      <label>作者</label>
+      <input id="mAuthor" type="text" placeholder="作者名">
+      <label>标签（用 · 分隔）</label>
+      <input id="mMeta" type="text" placeholder="奇幻 · 校园 · 意识流">
+      <label>封面文字</label>
+      <div class="cover-text-row">
+        <input id="mCover" type="text" placeholder="封面中央显示的文字">
+        <button type="button" class="clear-text-btn" id="coverTextClear" onclick="Editor.clearCoverText()">移除文字</button>
+      </div>
+      <label>文字颜色</label>
+      <div class="color-seg" id="titleColorSeg">
+        <button type="button" data-color="white" onclick="Editor.setTitleColor('white')">白</button>
+        <button type="button" data-color="black" onclick="Editor.setTitleColor('black')">黑</button>
+      </div>
+      <span class="pend-tag" id="titleColorPendTag">待保存</span>
+      <label>封面配色</label>
+      <div class="cover-swatches" id="coverSwatches"></div>
+      <div class="cover-import">
+        <button type="button" class="import-btn" onclick="document.getElementById('coverFile').click()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          导入本地图片
+        </button>
+        <input type="file" id="coverFile" accept="image/*" hidden>
+        <button type="button" class="import-clear" id="coverImgClear" style="display:none" onclick="Editor.clearCoverImage()">移除图片</button>
+      </div>
+      <div class="cover-preview" id="coverPreview">
+        <div class="cp-line"></div>
+        <div class="cp-crest">
+          <svg viewBox="0 0 100 56" fill="none"><path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2.2"/><line x1="50" y1="40" x2="50" y2="52" stroke-width="2.2"/><circle cx="50" cy="52" r="3"/></svg>
+        </div>
+        <div class="cp-title" id="cpTitle">未命名作品</div>
+        <div class="cp-en" id="cpEn">OP LITERATURE CLUB</div>
+      </div>
+      <label>作品状态</label>
+      <div class="status-seg" id="statusSeg">
+        <button type="button" data-status="ongoing" onclick="Editor.setStatus('ongoing')">连载中</button>
+        <button type="button" data-status="finished" onclick="Editor.setStatus('finished')">已完结</button>
+      </div>
+      <span class="pend-tag" id="statusPendTag">待保存</span>
+      <span class="status-hint" id="statusHint"></span>
+      <label>底部标志语<small>（取代图书详情页底部那句默认语）</small></label>
+      <textarea id="mSlogan" rows="2" placeholder="例如：我不知道故事里的谁是骑士，谁是少女。"></textarea>
+      <label>简介</label>
+      <textarea id="mDesc" rows="4" placeholder="一句话简介，将显示在书架与详情页"></textarea>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="Editor.closeMetaModal()">取消</button>
+      <button class="btn primary" onclick="Editor.saveMeta()">保存作品信息</button>
+    </div>
+  </div>
+</div>
+
+<!-- 删除本章确认弹窗（替代原生 confirm，避免预览沙箱拦截 confirm 导致"点了没反应"） -->
+<div class="modal-mask" id="delChMask" style="display:none">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-title">删除本章</div>
+    <div class="modal-body" id="delChText">确定删除本章？此操作不可撤销。</div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="delChCancel">取消</button>
+      <button class="btn danger" id="delChOk">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- 编辑页登录浮窗：未登录 / 非管理员时显示（不破坏底层编辑 DOM） -->
+<div class="modal-mask" id="editLockMask" style="display:none">
+  <div class="modal">
+    <div class="modal-title">编辑需要登录</div>
+    <div class="modal-sub">请使用管理员账号登录后再编辑（认证管理员还需已关联作者笔名，初始管理员可编辑全部作品）</div>
+    <input type="text" id="editLockUser" class="modal-input" placeholder="用户名" autocomplete="off">
+    <input type="password" id="editLockPwd" class="modal-input" placeholder="密码" autocomplete="off">
+    <div class="modal-err" id="editLockErr"></div>
+    <div class="modal-actions">
+      <a class="btn ghost" href="index.html">返回书架</a>
+      <button class="btn primary" onclick="Editor.loginFromLock()">登录</button>
+    </div>
+  </div>
+</div>
+
+<!-- 无编辑权限浮窗：未以认证/初始管理员身份打开编辑页时显示 -->
+<div class="modal-mask" id="workLockMask" style="display:none">
+  <div class="modal">
+    <div class="modal-title">无权编辑作品</div>
+    <div class="modal-sub">这部作品归属于其他作者。认证作者仅可编辑本人笔名下的作品，初始管理员可编辑全部作品。</div>
+    <div class="modal-actions">
+      <a class="btn primary" href="index.html">返回书架</a>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="noIdentityMask" style="display:none">
+  <div class="modal">
+    <div class="modal-title">尚未关联作者身份</div>
+    <div class="modal-sub">你的账号是认证管理员，但还未关联作者笔名，因此不能编辑或新建作品。请在书架「账号管理 → 作者身份」提交笔名申请，由初始管理员认证通过后，即可编辑本人笔名下的作品。</div>
+    <div class="modal-actions">
+      <a class="btn primary" href="index.html">返回书架</a>
+    </div>
+  </div>
+</div>
+
+<script src="assets/novel-data.js?v=20260927h"></script>
+<div class="modal-mask" id="agreementMask" style="display:none;z-index:80">
+  <div class="modal agreement-modal">
+    <div class="modal-title" id="agreementTitle">创作者内容责任协议</div>
+    <div class="modal-sub" id="agreementSub"></div>
+    <div class="agreement-body" id="agreementBody"><div class="device-loading">协议加载中…</div></div>
+    <div class="agreement-err" id="agreementErr"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="Editor.closeAgreement()">返回书架</button>
+      <button class="btn primary" id="agreementAccept" onclick="Editor.acceptAgreement()">我已阅读并同意</button>
+    </div>
+  </div>
+</div>
+
+<script src="assets/api.js?v=20260927h"></script>
+<script src="assets/edit.js?v=20260927h"></script>
+</body>
+</html>

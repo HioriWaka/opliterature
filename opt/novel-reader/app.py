@@ -1,0 +1,1306 @@
+#!/usr/bin/env python3
+# novel-reader 后端：静态站点 + 数据即真理（目录与正文分离）
+# 单端口（8082）同时提供静态页面与 /api/* 接口，同源无需 CORS。
+# 架构：
+#   assets/novel-data.js  -> window.NOVEL_DATA（轻量目录：含作品/章节元信息 + paraCount/charCount，不含正文）
+#   assets/content/<workId>.json -> 该本正文（按章节顺序的 paras 数组）
+#   阅读端首屏只下目录（~25KB），点开某本才按需拉其正文 -> 根治首屏慢。
+#   编辑端只保存“当前作品”（POST /api/work/<id>），增量更新、天然不互相覆盖。
+import json
+import os
+import re
+import shutil
+import base64
+import threading
+import hashlib
+import datetime
+import time
+import html as _html
+from html.parser import HTMLParser
+
+from flask import Flask, send_from_directory, request, jsonify, abort, session
+from flask_compress import Compress
+from werkzeug.security import generate_password_hash, check_password_hash
+import secrets
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA_JS = os.path.join(BASE, "assets", "novel-data.js")   # 轻量目录（无正文）
+CONTENT_DIR = os.path.join(BASE, "assets", "content")        # 每本正文
+CONTENT_BACKUP_DIR = "/var/lib/novel-reader/content-backups"  # 正文覆盖前自动留档
+COVERS_DIR = os.path.join(BASE, "assets", "covers")       # 封面图（从目录内嵌抽离到此，避免目录被大图撑爆）
+ANN_DIR = os.path.join(BASE, "assets", "ann")            # 公告内嵌图（data URI 解码到此，按内容 hash 复用）
+ENROLL_FILE = os.path.join(BASE, ".enroll")             # 初始终端登记窗口标记（存在=开启，内容 {"start": epoch}）
+COMMENT_FILE = "/var/lib/novel-reader/comments.json"     # 评论（web 根外，独立于 novel-data.js）
+MAX_COMMENT_LEN = 500                                    # 单条评论字数上限
+MAX_COMMENTS_PER_WORK = 500                              # 单部作品评论条数上限
+LOCK = threading.Lock()
+
+# 写入接口需携带的管理员 token（与前端管理员密码一致，可用环境变量覆盖）
+ADMIN_TOKEN = os.environ.get("NOVEL_ADMIN_TOKEN", "000000")
+
+# 评分开放开关（预留端口：默认仅管理员可评分；置为 1 则所有人可评分）。
+# 前端会读取 /api/rating-config 据此显示/隐藏评分控件。
+RATING_OPEN = os.environ.get("NOVEL_RATING_OPEN", "0") == "1"
+
+# 允许对外访问的静态文件白名单（防止泄露 app.py / 日志等）
+ALLOWED = {
+    "index.html",
+    "edit.html",
+    "apply-backup1.html",
+    "_zipdir.js",
+    "DEPLOY-README.md",
+}
+
+
+def _safe_id(wid):
+    return bool(wid) and "/" not in wid and ".." not in wid
+
+
+def read_novel_data():
+    """从 assets/novel-data.js 解析 window.NOVEL_DATA = {...} 为 dict（目录，无正文）。"""
+    try:
+        with open(DATA_JS, "r", encoding="utf-8") as f:
+            txt = f.read()
+        marker = "window.NOVEL_DATA = "
+        i = txt.index(marker) + len(marker)
+        body = txt[i:].rstrip()
+        if body.endswith(";"):
+            body = body[:-1]
+        d = json.loads(body)
+        if isinstance(d, dict):
+            d.setdefault("siteName", "OP文学社阅读器")
+            d.setdefault("works", [])
+            d.setdefault("announcement", {})   # 站点公告（管理员可编辑，所有访客可读）
+            d.setdefault("initialAdmins", [])  # 初始管理员终端 deviceId 列表（登记窗口内通过密码验证者）
+            d.setdefault("certifiedAdmins", [])  # 认证管理员终端 deviceId 列表（初始管理员可授权/撤销）
+            d.setdefault("adminLogins", {})     # 以管理员身份登录过的终端登记表 {deviceId:{firstSeen,lastLogin,ua}}
+            d.setdefault("deviceNotes", {})      # 各终端备注 {deviceId: "备注文本"}（仅初始管理员可写）
+            # 评分字段兜底：没有则视为未评分（0 分 / 0 人）
+            for w in d["works"]:
+                if isinstance(w, dict):
+                    w.setdefault("ratingSum", 0)
+                    w.setdefault("ratingCount", 0)
+                    # 评分锁版本号：管理员「清空评分」时 +1，供各终端释放本地锁
+                    w.setdefault("ratingEpoch", 0)
+                    # 最后修改时间：缺省兜底为极早值（避免排序跳动）；部署时已统一初始化为「现在」
+                    w.setdefault("lastModified", "1970-01-01 00:00:00")
+                    # raters：按终端(deviceId)记录其评分，是评分的唯一真源。
+                    # 支持「每终端可评分并可修改」——修改即覆盖该终端旧分，不重复计数。
+                    raters = w.get("raters")
+                    if isinstance(raters, dict):
+                        cleaned = {str(k): int(v) for k, v in raters.items()
+                                   if isinstance(v, (int, float)) and 1 <= int(v) <= 10}
+                        w["raters"] = cleaned
+                        if cleaned:
+                            # 以 raters 为准重算，确保 ratingSum/ratingCount 与之一致
+                            w["ratingSum"] = sum(cleaned.values())
+                            w["ratingCount"] = len(cleaned)
+                    else:
+                        w["raters"] = {}
+            return d
+    except Exception:
+        pass
+    return {"siteName": "OP文学社阅读器", "works": []}
+
+
+def enroll_active():
+    """初始终端登记窗口是否开启：.enroll 文件存在且距写入时刻 ≤ 120 秒。"""
+    try:
+        with open(ENROLL_FILE, "r", encoding="utf-8") as f:
+            meta = json.loads(f.read() or "{}")
+        start = float(meta.get("start", 0))
+        remain = int(120 - (time.time() - start))
+        return remain > 0, max(remain, 0)
+    except Exception:
+        return False, 0
+
+
+def read_content(work_id):
+    """读取某本正文：按章节顺序的 paras 数组。"""
+    if not _safe_id(work_id):
+        return None
+    p = os.path.join(CONTENT_DIR, work_id + ".json")
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def load_comments():
+    """评论：{workId: [{id, user, text, ts}]}；独立存盘，绝不写进 novel-data.js。"""
+    try:
+        with open(COMMENT_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_comments(d):
+    """原子写评论文件（tmp + os.replace），权限 600。"""
+    os.makedirs(os.path.dirname(COMMENT_FILE), exist_ok=True)
+    tmp = COMMENT_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, COMMENT_FILE)
+    try:
+        os.chmod(COMMENT_FILE, 0o600)
+    except Exception:
+        pass
+
+
+def data_version():
+    """版本号 = 目录文件 + 全部 content 文件内容的拼接哈希，供前端轮询。"""
+    h = hashlib.md5()
+    try:
+        with open(DATA_JS, "rb") as f:
+            h.update(f.read())
+    except Exception:
+        pass
+    try:
+        for fn in sorted(os.listdir(CONTENT_DIR)):
+            if fn.endswith(".json"):
+                with open(os.path.join(CONTENT_DIR, fn), "rb") as f:
+                    h.update(f.read())
+    except Exception:
+        pass
+    # 评论也计入版本号：评论变化后各终端轮询即可感知并刷新
+    try:
+        with open(COMMENT_FILE, "rb") as f:
+            h.update(f.read())
+    except Exception:
+        pass
+    return h.hexdigest()
+
+
+def write_content(work_id, contents):
+    """原子写某本正文 json。"""
+    os.makedirs(CONTENT_DIR, exist_ok=True)
+    p = os.path.join(CONTENT_DIR, work_id + ".json")
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(contents, f, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
+def content_has_text(ct):
+    """判断一份 content（按章 paras 数组）是否含任何正文文本。"""
+    if not isinstance(ct, list):
+        return False
+    for ch in ct:
+        if isinstance(ch, list):
+            for p in ch:
+                if str(p).strip():
+                    return True
+        elif isinstance(ch, dict):
+            if str(ch.get("text") or ch.get("content") or ch.get("body") or "").strip():
+                return True
+        elif str(ch).strip():
+            return True
+    return False
+
+
+def archive_content(work_id):
+    """正文被覆盖前先留档（防意外清空，可据此恢复）。"""
+    p = os.path.join(CONTENT_DIR, work_id + ".json")
+    if not os.path.isfile(p):
+        return
+    try:
+        os.makedirs(CONTENT_BACKUP_DIR, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(p, os.path.join(CONTENT_BACKUP_DIR, "%s.%s.json" % (work_id, ts)))
+    except Exception:
+        pass
+
+
+def repair_counts(toc_work, work_id):
+    """若目录项的 paraCount/charCount 为 0（调用方未携带正文），
+    用磁盘上的正文回填真实计数，避免「只保存目录」把字数统计清零。"""
+    disk = read_content(work_id)
+    if not isinstance(disk, list):
+        return
+    for i, ch in enumerate(toc_work.get("chapters") or []):
+        pc = int(ch.get("paraCount", 0) or 0)
+        cc = int(ch.get("charCount", 0) or 0)
+        if pc == 0 and cc == 0 and i < len(disk):
+            paras = disk[i] if isinstance(disk[i], list) else []
+            ch["paraCount"] = len(paras)
+            ch["charCount"] = sum(len(str(p)) for p in paras)
+
+
+def write_novel_data(obj):
+    """原子重写 assets/novel-data.js（轻量目录）。
+
+    顶层字段守护：除作品目录外，announcement（站点公告）等不随作品改动而
+    丢失的字段，若调用方未显式传入则自动沿用磁盘当前值，避免「保存作品后
+    公告被清空」这类回归（#见对话：保存作品状态后公告被清空）。
+    """
+    # 顶层管理/配置字段守护：若调用方未显式传入，则沿用磁盘当前值，
+    # 避免「整份保存/还原」时把认证、登录登记表、公告等一并清空。
+    _guarded = ("announcement", "initialAdmins", "certifiedAdmins", "adminLogins", "deviceNotes")
+    if any(f not in obj for f in _guarded):
+        try:
+            cur = read_novel_data()
+            obj = dict(obj)
+            for f in _guarded:
+                if f not in obj:
+                    obj[f] = cur.get(f)
+        except Exception:
+            pass
+    tmp = DATA_JS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("window.NOVEL_DATA = ")
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.write(";\n")
+    os.replace(tmp, DATA_JS)  # 原子替换，避免并发写损坏
+
+
+def _write_cover_file(work_id, data_uri):
+    """把封面 data URI 解码为静态文件 assets/covers/<id>.<ext>，返回可访问路径；失败返回 None。"""
+    os.makedirs(COVERS_DIR, exist_ok=True)
+    try:
+        hdr, b64 = data_uri.split(",", 1)
+        mime = hdr[len("data:"):].split(";")[0].lower()
+        ext = {"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg",
+                "image/webp": "webp", "image/gif": "gif"}.get(mime, "bin")
+        raw = base64.b64decode(b64)
+    except Exception:
+        return None
+    if not raw:
+        return None
+    fn = work_id + "." + ext
+    p = os.path.join(COVERS_DIR, fn)
+    tmp = p + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(raw)
+    os.replace(tmp, p)
+    return "/assets/covers/" + fn
+
+
+def _write_ann_image(data_uri):
+    """把公告内嵌的 data:image/... URI 解码为静态文件 assets/ann/<hash>.<ext>。
+    文件名取内容 sha1（相同图片复用，避免重复写入），返回可访问路径；失败返回 None。"""
+    os.makedirs(ANN_DIR, exist_ok=True)
+    try:
+        hdr, b64 = data_uri.split(",", 1)
+        mime = hdr[len("data:"):].split(";")[0].lower()
+        ext = {"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg",
+                "image/webp": "webp", "image/gif": "gif"}.get(mime, "png")
+        raw = base64.b64decode(b64)
+    except Exception:
+        return None
+    if not raw:
+        return None
+    fn = hashlib.sha1(raw).hexdigest()[:16] + "." + ext
+    p = os.path.join(ANN_DIR, fn)
+    if not os.path.exists(p):   # 相同内容复用已有文件
+        tmp = p + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(raw)
+        os.replace(tmp, p)
+    return "/assets/ann/" + fn
+
+
+_ANN_IMG_RE = re.compile(r'<img\b[^>]*\bsrc="(data:image/[^"]+)"[^>]*>', re.I)
+def normalize_ann_images(raw):
+    """公告正文归一化：把内嵌 data:image/... 解码为 /assets/ann/<hash>.<ext> 静态文件，
+    避免目录被大图撑爆，也不受正文长度上限截断。解码失败则丢弃该图。"""
+    if not raw or "data:image/" not in raw:
+        return raw
+    def repl(m):
+        path = _write_ann_image(m.group(1))
+        return '<img src="%s">' % path if path else ""
+    return _ANN_IMG_RE.sub(repl, raw)
+
+
+def normalize_cover(cover, work_id):
+    """封面归一化：内嵌 data URI -> 静态文件路径（防止目录被大图撑爆）。
+    已是路径或非 image 类型则原样返回。"""
+    if not isinstance(cover, dict):
+        return cover
+    img = cover.get("image")
+    if isinstance(img, str) and img.startswith("data:"):
+        path = _write_cover_file(work_id, img)
+        if path:
+            c = dict(cover)
+            c["image"] = path
+            return c
+    return cover
+
+
+def split_works(works):
+    """把含 paras 的完整 works 拆成 (目录 works, {workId: contents})。"""
+    toc_works = []
+    contents = {}
+    for w in works:
+        wc = dict(w)
+        if w.get("id"):
+            wc["cover"] = normalize_cover(w.get("cover"), w["id"])
+        chs = []
+        ct = []
+        for c in w.get("chapters", []):
+            cc = dict(c)
+            paras = cc.pop("paras", []) if isinstance(cc.get("paras"), list) else []
+            cc["paraCount"] = len(paras)
+            cc["charCount"] = sum(len(str(p)) for p in paras)
+            chs.append(cc)
+            ct.append(paras)
+        wc["chapters"] = chs
+        toc_works.append(wc)
+        if w.get("id"):
+            contents[w["id"]] = ct
+    return toc_works, contents
+
+
+app = Flask(__name__, static_folder=None)
+
+# ---------- 账号体系（注册/登录，角色：regular / certified / initial） ----------
+# 账号与密码哈希存于 Web 根目录之外，绝不被静态服务暴露。
+ACCOUNTS_FILE = "/var/lib/novel-reader/accounts.json"
+SECRET_FILE = os.path.join(BASE, ".secret_key")
+
+def _load_secret():
+    if not os.path.exists(SECRET_FILE):
+        with open(SECRET_FILE, "w") as f:
+            f.write(secrets.token_hex(32))
+        os.chmod(SECRET_FILE, 0o600)
+    with open(SECRET_FILE) as f:
+        return f.read().strip()
+
+app.secret_key = _load_secret()
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = True   # 站点已启用 HTTPS(www.opliterature.com)，Cookie 仅经 HTTPS 传输
+
+AGREEMENT_FILE = "/var/lib/novel-reader/agreement.json"   # 创作者协议（版本号化，改版可强制重签）
+CHANGELOG_FILE = "/var/lib/novel-reader/changelog.json"   # 作品修改记录（web 根外，供后台查阅）
+MAX_CHANGELOG = 3000                                      # 修改记录最多保留条数（超出丢最早的）
+
+
+def load_agreement():
+    """读取当前生效的创作者协议（版本 + 条款）。存于 web 根外，便于后续修订。"""
+    try:
+        with open(AGREEMENT_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"version": "2026-09-27", "title": "创作者内容责任协议", "sections": []}
+
+
+def agreement_version():
+    return str((load_agreement().get("version") or "2026-09-27")).strip()
+
+
+def agreement_accepted(acct):
+    """该账号是否已签署「当前版本」的创作者协议（版本不一致 = 未签署）。"""
+    a = (acct or {}).get("agreement")
+    if not isinstance(a, dict):
+        return False
+    return str(a.get("version") or "").strip() == agreement_version()
+
+
+def load_accounts():
+    try:
+        with open(ACCOUNTS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+def save_accounts(acc):
+    os.makedirs(os.path.dirname(ACCOUNTS_FILE), exist_ok=True)
+    with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(acc, f, ensure_ascii=False, indent=2)
+    os.chmod(ACCOUNTS_FILE, 0o600)
+
+def current_user():
+    return session.get("user")
+
+def current_role():
+    u = current_user()
+    if not u:
+        return None
+    return (load_accounts().get(u) or {}).get("role")
+
+def current_author():
+    u = current_user()
+    if not u:
+        return None
+    return (load_accounts().get(u) or {}).get("author")
+
+def author_identities():
+    """已关联作者身份的账号笔名集合（用于判定某作品是否被某作者「认领」）。"""
+    return [a.get("author") for a in load_accounts().values() if a.get("author")]
+
+# ---------- 作品修改记录（后台「修改记录」数据源） ----------
+FIELD_LABELS = [
+    ("title", "标题"), ("author", "作者笔名"), ("status", "状态"),
+    ("meta", "标签"), ("slogan", "副标题"), ("cover", "封面"), ("desc", "简介"),
+]
+STATUS_LABEL = {"ongoing": "连载中", "finished": "已完结", "paused": "暂停", "hiatus": "暂停"}
+
+
+def load_changelog():
+    """读取修改记录；文件缺失/损坏时返回空结构，绝不影响主流程。"""
+    try:
+        with open(CHANGELOG_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get("entries"), list):
+            return d
+    except Exception:
+        pass
+    return {"entries": [], "seq": 0}
+
+
+def save_changelog(cl):
+    os.makedirs(os.path.dirname(CHANGELOG_FILE), exist_ok=True)
+    tmp = CHANGELOG_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cl, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, CHANGELOG_FILE)
+    try:
+        os.chmod(CHANGELOG_FILE, 0o600)
+    except Exception:
+        pass
+
+
+def append_change(work_id, title, action, detail="", fields=None, user=None):
+    """追加一条修改记录。任何异常都吞掉——记录失败不应阻断业务写入。"""
+    try:
+        cl = load_changelog()
+        cl["seq"] = int(cl.get("seq", 0)) + 1
+        cl["entries"].append({
+            "id": cl["seq"],
+            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "user": user or current_user() or "匿名",
+            "work_id": work_id or "",
+            "title": title or "",
+            "action": action,
+            "detail": detail or "",
+            "fields": list(fields or []),
+        })
+        if len(cl["entries"]) > MAX_CHANGELOG:
+            cl["entries"] = cl["entries"][-MAX_CHANGELOG:]
+        save_changelog(cl)
+    except Exception as e:
+        try:
+            app.logger.warning("changelog append failed: %s", e)
+        except Exception:
+            pass
+
+
+def diff_fields(old, new):
+    """比对作品前后快照，产出人类可读的变更列表（后台展示用）。"""
+    if not isinstance(old, dict):
+        return ["新建作品"]
+    out = []
+    for key, label in FIELD_LABELS:
+        ov, nv = old.get(key), new.get(key)
+        if ov == nv:
+            continue
+        if key == "status":
+            out.append("状态：%s→%s" % (STATUS_LABEL.get(ov, ov or "空"),
+                                       STATUS_LABEL.get(nv, nv or "空")))
+        elif key in ("cover", "desc"):
+            out.append(label)          # 结构/长文本：只报字段名，避免记录过胖
+        else:
+            sv = str(ov)[:24] if ov not in (None, "") else "空"
+            nv2 = str(nv)[:24] if nv not in (None, "") else "空"
+            out.append("%s：%s→%s" % (label, sv, nv2))
+    oc = len(old.get("chapters") or [])
+    nc = len(new.get("chapters") or [])
+    if oc != nc:
+        out.append("章节数：%d→%d" % (oc, nc))
+    return out
+
+
+def can_edit_work(w):
+    """每部作品独立的编辑权限（与前端 canEditWork 严格对齐）：
+       - initial 初始管理员：全部作品
+       - 该作品 creator（最初创建者）对应的账号：仅本部作品
+       - 新建作品（w is None）：认证作者允许，服务端记 creator=本人
+       - 未关联作者身份的认证管理员 / regular / 匿名：一律不可编辑
+    """
+    role = current_role()
+    if role == "initial":
+        # 初始管理员同样须签署当期创作者协议（可在账号弹窗中一键确认）
+        return agreement_accepted(load_accounts().get(current_user()) or {})
+    if role == "certified":
+        acct = load_accounts().get(current_user()) or {}
+        if not agreement_accepted(acct):
+            return False            # 未签署当期创作者协议：无编辑权
+        my_author = acct.get("author")
+        if not my_author:
+            return False            # 未关联作者身份的认证管理员无编辑权
+        if w is None:
+            return True             # 新建作品：允许（creator 记为本人）
+        # 双通道归属：本部作品的创建者本人，或本部作品作者笔名 == 本人已认证笔名
+        return w.get("creator") == current_user() or (w.get("author") or None) == my_author
+    return False
+Compress(app)  # 开启 gzip/brotli：目录 25KB、正文按需，加载时间大幅缩短
+
+
+@app.after_request
+def _cache_policy(resp):
+    # 静态资源：no-cache + ETag（Werkzeug 已自动加），没变秒开/304、被改立即拉新。
+    # API 接口：no-store，保证实时数据。
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    else:
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.route("/api/data", methods=["GET"])
+def api_data_get():
+    # 返回轻量目录（无正文）；正文走 /api/content/<wid> 按需获取
+    with LOCK:
+        d = read_novel_data()
+        d["authorIdentities"] = author_identities()   # 关联作者笔名集合（供前端判定作品归属）
+        # 评论随目录下发（独立存盘，不进 novel-data.js）
+        cs = load_comments()
+        for w in d.get("works", []):
+            w["comments"] = cs.get(w.get("id")) or []
+        return jsonify(d)
+
+
+@app.route("/api/register", methods=["POST"])
+def api_register():
+    # 开放注册：新账号默认角色 regular（普通用户，仅浏览/评分）。
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+    except Exception:
+        body = {}
+    username = (body.get("username") or "").strip()
+    password = body.get("password") or ""
+    if not re.match(r"^[A-Za-z0-9_\u4e00-\u9fa5]{3,32}$", username):
+        return jsonify({"ok": False, "error": "用户名需为3-32位（字母/数字/下划线/中文）"}), 400
+    if not isinstance(password, str) or len(password) < 6:
+        return jsonify({"ok": False, "error": "密码至少6位"}), 400
+    with LOCK:
+        acc = load_accounts()
+        if username in acc:
+            return jsonify({"ok": False, "error": "用户名已存在"}), 409
+        acc[username] = {
+            "pw": generate_password_hash(password),
+            "role": "regular",
+            "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_accounts(acc)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/login", methods=["POST"])
+def api_login():
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+    except Exception:
+        body = {}
+    username = (body.get("username") or "").strip()
+    password = body.get("password") or ""
+    acc = load_accounts()
+    u = acc.get(username)
+    if not u or not check_password_hash(u.get("pw", ""), password):
+        return jsonify({"ok": False, "error": "用户名或密码错误"}), 403
+    session["user"] = username
+    session.permanent = True
+    return jsonify({"ok": True, "username": username, "role": u.get("role", "regular")})
+
+
+@app.route("/api/logout", methods=["POST"])
+def api_logout():
+    session.pop("user", None)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/me", methods=["GET"])
+def api_me():
+    u = current_user()
+    ver = agreement_version()
+    if not u:
+        return jsonify({"username": None, "role": None, "author": None,
+                        "author_request": None, "allWorks": False,
+                        "agreement": None, "agreement_version": ver, "agreement_ok": True})
+    a = load_accounts().get(u) or {}
+    return jsonify({"username": u, "role": a.get("role", "regular"),
+                    "author": a.get("author"), "author_request": a.get("author_request"),
+                    "allWorks": bool(a.get("allWorks")),
+                    "agreement": a.get("agreement"), "agreement_version": ver,
+                    "agreement_ok": agreement_accepted(a)})
+
+
+@app.route("/api/agreement", methods=["GET"])
+def api_agreement():
+    """当前生效的创作者协议（含条款）与本人签署状态；匿名可读，便于随时查阅。"""
+    ag = load_agreement()
+    u = current_user()
+    acct = (load_accounts().get(u) or {}) if u else {}
+    agm = acct.get("agreement") if isinstance(acct.get("agreement"), dict) else {}
+    return jsonify({"ok": True,
+                    "version": agreement_version(),
+                    "title": ag.get("title", "创作者内容责任协议"),
+                    "subtitle": ag.get("subtitle", ""),
+                    "preamble": ag.get("preamble", ""),
+                    "sections": ag.get("sections", []),
+                    "updated_at": ag.get("updated_at", ""),
+                    "accepted": agreement_accepted(acct),
+                    "accepted_at": agm.get("accepted_at")})
+
+
+@app.route("/api/agreement/accept", methods=["POST"])
+def api_agreement_accept():
+    """签署当期创作者协议：记录账号、协议版本与时间（重复签署会覆盖为最新时间）。"""
+    u = current_user()
+    if not u:
+        return jsonify({"ok": False, "error": "login required"}), 401
+    acc = load_accounts()
+    a = acc.get(u)
+    if not isinstance(a, dict):
+        return jsonify({"ok": False, "error": "no account"}), 404
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    a["agreement"] = {"version": agreement_version(), "accepted_at": now, "username": u}
+    save_accounts(acc)
+    return jsonify({"ok": True, "version": agreement_version(), "accepted_at": now})
+
+
+@app.route("/api/admin-accounts", methods=["GET"])
+def api_admin_accounts():
+    # 初始管理员专用：列出全部账号及其角色。
+    if current_role() != "initial":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    acc = load_accounts()
+    rows = [{"username": un, "role": a.get("role", "regular"),
+             "created_at": a.get("created_at", ""),
+             "author": a.get("author"),
+             "author_request": a.get("author_request"),
+             "allWorks": bool(a.get("allWorks")),
+             "agreement": a.get("agreement"),
+             "agreement_ok": agreement_accepted(a)} for un, a in acc.items()]
+    rows.sort(key=lambda r: (r["role"] != "initial", r["role"] != "certified", r["username"]))
+    return jsonify({"ok": True, "accounts": rows})
+
+
+@app.route("/api/admin-account-role", methods=["POST"])
+def api_admin_account_role():
+    # 初始管理员专用：将某账号 设为/取消 认证管理员（不可改初始管理员）。
+    if current_role() != "initial":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+    except Exception:
+        body = {}
+    operator = current_user()
+    target = (body.get("target") or "").strip()
+    action = body.get("action", "")
+    if not target or target == operator:
+        return jsonify({"ok": False, "error": "bad target"}), 400
+    if action not in ("grant", "revoke"):
+        return jsonify({"ok": False, "error": "bad action"}), 400
+    with LOCK:
+        acc = load_accounts()
+        if target not in acc:
+            return jsonify({"ok": False, "error": "no such account"}), 404
+        if acc[target].get("role") == "initial":
+            return jsonify({"ok": False, "error": "initial immutable"}), 400
+        acc[target]["role"] = "certified" if action == "grant" else "regular"
+        if action == "revoke":
+            # 一并收回「全部作品编辑权」，避免日后重新授权时该权限静默复现
+            acc[target].pop("allWorks", None)
+        save_accounts(acc)
+    return jsonify({"ok": True, "accounts": [
+        {"username": un, "role": a.get("role", "regular")} for un, a in acc.items()]})
+
+
+
+
+
+@app.route("/api/author-request", methods=["POST"])
+def api_author_request():
+    # 认证管理员申请关联作者身份（笔名），由初始管理员审批
+    if current_role() != "certified":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+    except Exception:
+        body = {}
+    pen = (body.get("penName") or "").strip()
+    if not pen or len(pen) > 32:
+        return jsonify({"ok": False, "error": "笔名需为1-32位"}), 400
+    with LOCK:
+        acc = load_accounts()
+        u = current_user()
+        if acc[u].get("author"):
+            return jsonify({"ok": False, "error": "已是作者"}), 400
+        acc[u]["author_request"] = {
+            "penName": pen,
+            "requested_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_accounts(acc)
+    return jsonify({"ok": True, "author_request": acc[u]["author_request"]})
+
+
+@app.route("/api/author-requests", methods=["GET"])
+def api_author_requests():
+    # 初始管理员专用：列出待审批的作者身份申请
+    if current_role() != "initial":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    acc = load_accounts()
+    rows = [{"username": un, "penName": a.get("author_request", {}).get("penName", ""),
+             "requested_at": a.get("author_request", {}).get("requested_at", "")}
+            for un, a in acc.items() if a.get("author_request")]
+    return jsonify({"ok": True, "requests": rows})
+
+
+@app.route("/api/author-approve", methods=["POST"])
+def api_author_approve():
+    # 初始管理员专用：批准/驳回作者身份申请
+    if current_role() != "initial":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+    except Exception:
+        body = {}
+    operator = current_user()
+    target = (body.get("target") or "").strip()
+    action = body.get("action", "")
+    if not target or target == operator:
+        return jsonify({"ok": False, "error": "bad target"}), 400
+    if action not in ("approve", "reject"):
+        return jsonify({"ok": False, "error": "bad action"}), 400
+    with LOCK:
+        acc = load_accounts()
+        if target not in acc:
+            return jsonify({"ok": False, "error": "no such account"}), 404
+        req = acc[target].get("author_request")
+        if not req:
+            return jsonify({"ok": False, "error": "no pending request"}), 400
+        if action == "approve":
+            acc[target]["author"] = req["penName"]
+        acc[target].pop("author_request", None)
+        save_accounts(acc)
+    return jsonify({"ok": True, "accounts": [
+        {"username": un, "role": a.get("role", "regular"),
+         "author": a.get("author"), "author_request": a.get("author_request")}
+        for un, a in acc.items()]})
+
+
+@app.route("/api/data-version", methods=["GET"])
+def api_data_version():
+    with LOCK:
+        return jsonify({"version": data_version()})
+
+
+@app.route("/api/content/<work_id>", methods=["GET"])
+def api_content_get(work_id):
+    with LOCK:
+        ct = read_content(work_id)
+    if ct is None:
+        abort(404)
+    return jsonify(ct)
+
+
+@app.route("/api/data", methods=["POST"])
+def api_data_post():
+    # 整份替换（拆分写目录 + 全部 content）。仅初始管理员可用（无法逐本校验归属，故不下放）。
+    if current_role() != "initial":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad body"}), 400
+    obj = body.get("data") if isinstance(body.get("data"), dict) else body
+    works = obj.get("works")
+    if not isinstance(works, list):
+        return jsonify({"ok": False, "error": "bad shape"}), 400
+    toc_works, contents = split_works(works)
+    with LOCK:
+        # 整份替换（如还原备份）时，按 id 兜底保留现有评分记录 raters，避免评分被清零
+        old_map = {x.get("id"): x for x in read_novel_data().get("works", []) if isinstance(x, dict)}
+        for wc in toc_works:
+            if "raters" not in wc:
+                ow = old_map.get(wc.get("id"))
+                if ow and isinstance(ow.get("raters"), dict):
+                    wc["raters"] = ow["raters"]
+        # 创建者守护：整份替换时未携带 creator 的作品沿用磁盘值，防止创建者丢失
+        for wc in toc_works:
+            if not wc.get("creator"):
+                ow = old_map.get(wc.get("id"))
+                if ow and ow.get("creator"):
+                    wc["creator"] = ow["creator"]
+        # 整份替换时显式保留管理类字段（认证/登录登记/公告），
+        # 即便调用方未携带，也以磁盘当前值为准，杜绝认证被清空。
+        cur_data = read_novel_data()
+        for wc in toc_works:
+            if wc.get("id"):
+                repair_counts(wc, wc["id"])
+        write_novel_data({
+            "siteName": obj.get("siteName", "OP文学社阅读器"),
+            "works": toc_works,
+            "current": obj.get("current"),
+            "announcement": obj.get("announcement", cur_data.get("announcement", {})),
+            "initialAdmins": obj.get("initialAdmins", cur_data.get("initialAdmins", [])),
+            "certifiedAdmins": obj.get("certifiedAdmins", cur_data.get("certifiedAdmins", [])),
+            "adminLogins": obj.get("adminLogins", cur_data.get("adminLogins", {})),
+        })
+        allow_empty = bool(body.get("allowEmptyContent"))
+        for wid, ct in contents.items():
+            # 安全保护：本次提交未携带正文（例如只提交目录/元数据）时，
+            # 绝不覆盖磁盘上已有的正文，避免整站正文被清空。
+            if (not allow_empty) and (not content_has_text(ct)) and content_has_text(read_content(wid)):
+                continue
+            archive_content(wid)
+            write_content(wid, ct)
+        return jsonify({"ok": True, "version": data_version()})
+
+
+@app.route("/api/work/<work_id>", methods=["POST"])
+def api_work_post(work_id):
+    # 单作品增量更新：只动这一本，天然不覆盖其他作品
+    if current_role() not in ("initial", "certified"):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    if not _safe_id(work_id):
+        return jsonify({"ok": False, "error": "bad id"}), 400
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad body"}), 400
+    work = body.get("work") if isinstance(body.get("work"), dict) else body
+    if not isinstance(work, dict) or work.get("id") != work_id:
+        return jsonify({"ok": False, "error": "id mismatch"}), 400
+    toc_works, contents = split_works([work])
+    # 保留评分字段：编辑器保存时可能未带回 ratingSum/ratingCount，从现有目录条目兜底，避免评分被清零
+    with LOCK:
+        d = read_novel_data()
+        old = next((x for x in d.get("works", []) if x.get("id") == work_id), None)
+        if not can_edit_work(old):
+            return jsonify({"ok": False, "error": "no permission to edit this work"}), 403
+        # 作者身份归属规则：
+        # - 新建作品：若当前账号已关联笔名，则以该笔名认领本作品；
+        # - 已有作品：保留服务端既有 author（所有权锁不可被客户端覆盖，
+        #   否则作者本人在编辑时会把笔名改成客户端自由文本，导致
+        #   「仅作者+初始管理员可编辑」的归属保护在首次保存后失效）。
+        if old is None:
+            my_author = (load_accounts().get(current_user()) or {}).get("author")
+            if my_author:
+                toc_works[0]["author"] = my_author
+        else:
+            if old.get("author") is not None:
+                toc_works[0]["author"] = old["author"]
+        # 最初创建者：新建作品记录当前登录账号为 creator；已有作品永远保留
+        # 服务端既有 creator，客户端提交的值一律不采信（防止篡改创建归属）。
+        toc_works[0]["creator"] = current_user() if old is None else (old.get("creator") or "")
+        if isinstance(old, dict):
+            wc = toc_works[0]
+            if "ratingSum" not in wc:
+                wc["ratingSum"] = int(old.get("ratingSum", 0) or 0)
+            if "ratingCount" not in wc:
+                wc["ratingCount"] = int(old.get("ratingCount", 0) or 0)
+            # 评分锁版本号：编辑器保存时通常不带回，从现有条目兜底，避免锁状态被重置
+            if "ratingEpoch" not in wc:
+                wc["ratingEpoch"] = int(old.get("ratingEpoch", 0) or 0)
+            # 评分记录 raters：编辑器保存时通常不带回，从现有条目兜底，避免评分被清零
+            if "raters" not in wc:
+                wc["raters"] = old.get("raters", {}) or {}
+        # 最后修改时间：每次保存作品视为一次修改，刷新为当前服务器时间
+        toc_works[0]["lastModified"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        repair_counts(toc_works[0], work_id)
+        works = d.get("works", [])
+        idx = next((i for i, w in enumerate(works) if w.get("id") == work_id), None)
+        if idx is None:
+            works.append(toc_works[0])
+        else:
+            works[idx] = toc_works[0]
+        write_novel_data({
+            "siteName": d.get("siteName", "OP文学社阅读器"),
+            "works": works,
+            "current": d.get("current"),
+        })
+        allow_empty = bool(body.get("allowEmptyContent"))
+        new_ct = contents[work_id]
+        if (not allow_empty) and (not content_has_text(new_ct)) and content_has_text(read_content(work_id)):
+            # 安全保护：请求未携带正文（如只保存目录/评分）时保留既有正文，避免整本被清空
+            pass
+        else:
+            archive_content(work_id)
+            write_content(work_id, new_ct)
+        # 修改记录：新建 / 编辑（含变更字段）
+        try:
+            fields = diff_fields(old, toc_works[0])
+            if old is None:
+                append_change(work_id, toc_works[0].get("title"), "create",
+                              "创建作品", fields)
+            elif fields:
+                append_change(work_id, toc_works[0].get("title"), "edit",
+                              "；".join(fields), fields)
+        except Exception:
+            pass
+        return jsonify({"ok": True, "version": data_version()})
+
+
+@app.route("/api/work/<work_id>", methods=["DELETE"])
+def api_work_delete(work_id):
+    if current_role() not in ("initial", "certified"):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    if not _safe_id(work_id):
+        return jsonify({"ok": False, "error": "bad id"}), 400
+    with LOCK:
+        d = read_novel_data()
+        old = next((x for x in d.get("works", []) if x.get("id") == work_id), None)
+        if old is None:
+            return jsonify({"ok": False, "error": "work not found"}), 404
+        if not can_edit_work(old):
+            return jsonify({"ok": False, "error": "no permission to delete this work"}), 403
+        works = [w for w in d.get("works", []) if w.get("id") != work_id]
+        write_novel_data({
+            "siteName": d.get("siteName", "OP文学社阅读器"),
+            "works": works,
+            "current": d.get("current"),
+        })
+        cp = os.path.join(CONTENT_DIR, work_id + ".json")
+        if os.path.exists(cp):
+            os.remove(cp)
+        append_change(work_id, old.get("title"), "delete", "删除作品")
+        return jsonify({"ok": True, "version": data_version()})
+
+
+@app.route("/api/dashboard", methods=["GET"])
+def api_dashboard():
+    """创作后台数据：所有（或本部）作品的评分明细 + 修改记录。
+       权限与编辑权一致但不强制签署协议（只读查看）：
+       - 初始管理员：全部作品
+       - 已认证笔名的认证管理员：仅 creator==本人 或 author==本人笔名 的作品
+       - 未关联笔名的认证管理员 / 普通账号 / 匿名：403
+    """
+    u = current_user()
+    role = current_role()
+    if not u or role not in ("initial", "certified"):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    acct = load_accounts().get(u) or {}
+    my_author = acct.get("author")
+    if role == "certified" and not my_author:
+        return jsonify({"ok": False, "error": "no author identity"}), 403
+    scope_all = (role == "initial")
+    with LOCK:
+        d = read_novel_data()
+        works = [w for w in d.get("works", []) if isinstance(w, dict)]
+        if scope_all:
+            mine = works
+        else:
+            mine = [w for w in works
+                    if w.get("creator") == u or (w.get("author") or None) == my_author]
+        items = []
+        for w in mine:
+            raters = w.get("raters") or {}
+            lst = []
+            for k, v in raters.items():
+                if isinstance(k, str) and k.startswith("u:"):
+                    lst.append({"label": k[2:], "kind": "user", "score": v})
+                else:
+                    lst.append({"label": "游客终端 " + str(k)[:8], "kind": "guest", "score": v})
+            try:
+                lst.sort(key=lambda x: (-int(x["score"]), x["label"]))
+            except Exception:
+                pass
+            cnt = int(w.get("ratingCount", 0) or 0)
+            sm = int(w.get("ratingSum", 0) or 0)
+            items.append({
+                "id": w.get("id"),
+                "title": w.get("title") or "(无标题)",
+                "author": w.get("author"),
+                "creator": w.get("creator"),
+                "status": w.get("status"),
+                "lastModified": w.get("lastModified"),
+                "rating": {"sum": sm, "count": cnt,
+                           "avg": round(sm / cnt, 1) if cnt else 0,
+                           "raters": lst},
+            })
+        try:
+            items.sort(key=lambda x: (-(x["rating"]["count"]), x["title"]))
+        except Exception:
+            pass
+        ids = set(w.get("id") for w in mine)
+        cl = load_changelog()
+        changes = [c for c in cl.get("entries", [])
+                   if scope_all or (c.get("work_id") in ids)]
+        changes = list(reversed(changes))[:300]
+    return jsonify({"ok": True,
+                    "scope": "all" if scope_all else "mine",
+                    "username": u, "role": role,
+                    "works": items, "changes": changes,
+                    "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+
+
+@app.route("/api/rating-config", methods=["GET"])
+def api_rating_config():
+    # 前端据此决定是否向非管理员展示评分控件（开放权限开关）
+    return jsonify({"open": RATING_OPEN})
+
+
+@app.route("/api/rate/<work_id>/clear", methods=["POST"])
+def api_rate_clear(work_id):
+    # 清空某作品的全部评分记录（仅管理员）。
+    # 清空评分仅对初始管理员开放（认证作者不可清空本部作品评分）。
+    if current_role() != "initial":
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    if not _safe_id(work_id):
+        return jsonify({"ok": False, "error": "bad id"}), 400
+    with LOCK:
+        d = read_novel_data()
+        works = d.get("works", [])
+        idx = next((i for i, w in enumerate(works) if w.get("id") == work_id), None)
+        if idx is None:
+            return jsonify({"ok": False, "error": "work not found"}), 404
+        before_count = int(works[idx].get("ratingCount", 0) or 0)
+        before_sum = int(works[idx].get("ratingSum", 0) or 0)
+        works[idx]["ratingSum"] = 0
+        works[idx]["ratingCount"] = 0
+        works[idx]["raters"] = {}   # 清空所有终端的评分记录
+        # 评分锁版本号 +1：各终端轮询发现本作品 epoch 高于本地记录即释放锁，重获评分权
+        works[idx]["ratingEpoch"] = int(works[idx].get("ratingEpoch", 0) or 0) + 1
+        write_novel_data({
+            "siteName": d.get("siteName", "OP文学社阅读器"),
+            "works": works,
+            "current": d.get("current"),
+        })
+        # 埋点必须在 return 之前，否则永远不可达
+        append_change(work_id, works[idx].get("title"), "rate-clear",
+                      "清空评分（清空前 %d 人 / 总分 %d）" % (before_count, before_sum))
+        return jsonify({
+            "ok": True,
+            "avg": 0,
+            "sum": 0,
+            "count": 0,
+            "ratingEpoch": works[idx]["ratingEpoch"],
+            "version": data_version(),
+        })
+
+
+@app.route("/api/rate/<work_id>", methods=["POST"])
+def api_rate_post(work_id):
+    """评分：仅已登录账号可评（1-10 分）；每个账号对同一作品只计一人次，
+    但可以修改自己的评分（覆盖旧分，不额外增加评分人数）。
+    游客（未登录）无评分权 —— 返回 403。
+    评分记入 raters["u:<username>"]；历史上按终端 deviceId 记录的评分保留原键、
+    仍计入统计（不破坏既有真实数据）。"""
+    # 游客不可评分：必须登录后才允许提交
+    user = current_user()
+    if not user:
+        return jsonify({"ok": False, "error": "login required"}), 403
+    if not _safe_id(work_id):
+        return jsonify({"ok": False, "error": "bad id"}), 400
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad body"}), 400
+    try:
+        score = int(body.get("score"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "score must be integer 1-10"}), 400
+    if score < 1 or score > 10:
+        return jsonify({"ok": False, "error": "score out of range 1-10"}), 400
+    key = "u:" + user          # 账号维度：同一账号对同一作品只记一条
+    with LOCK:
+        d = read_novel_data()
+        works = d.get("works", [])
+        idx = next((i for i, w in enumerate(works) if w.get("id") == work_id), None)
+        if idx is None:
+            return jsonify({"ok": False, "error": "work not found"}), 404
+        w = works[idx]
+        raters = w.setdefault("raters", {})
+        # 每账号只计一人次：已评则覆盖旧分（允许修改），评分人数不重复累加
+        updated = key in raters
+        raters[key] = score
+        w["ratingSum"] = sum(raters.values())
+        w["ratingCount"] = len(raters)
+        write_novel_data({
+            "siteName": d.get("siteName", "OP文学社阅读器"),
+            "works": works,
+            "current": d.get("current"),
+        })
+        avg = round(w["ratingSum"] / w["ratingCount"], 1) if w["ratingCount"] else 0
+        append_change(work_id, w.get("title"), "rate",
+                      "%s %d 分" % ("修改评分为" if updated else "评分为", score))
+        return jsonify({
+            "ok": True,
+            "updated": updated,
+            "mine": score,
+            "avg": avg,
+            "sum": w["ratingSum"],
+            "count": w["ratingCount"],
+            "mine": score,
+            "ratingEpoch": int(w.get("ratingEpoch", 0) or 0),
+            "version": data_version(),
+        })
+
+
+
+@app.route("/api/comment/<work_id>", methods=["POST"])
+def api_comment_post(work_id):
+    # 发表评论：仅已登录账号可发（游客 403）；游客不可匿名留言。
+    user = current_user()
+    if not user:
+        return jsonify({"ok": False, "error": "login required"}), 403
+    if not _safe_id(work_id):
+        return jsonify({"ok": False, "error": "bad id"}), 400
+    body = request.get_json(force=True, silent=True) or {}
+    text = str(body.get("text", "") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "empty"}), 400
+    if len(text) > MAX_COMMENT_LEN:
+        return jsonify({"ok": False, "error": "too long"}), 400
+    with LOCK:
+        cs = load_comments()
+        lst = cs.setdefault(work_id, [])
+        if len(lst) >= MAX_COMMENTS_PER_WORK:
+            return jsonify({"ok": False, "error": "full"}), 400
+        c = {
+            "id": secrets.token_hex(6),
+            "user": user,
+            "text": text[:MAX_COMMENT_LEN],
+            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        lst.append(c)
+        save_comments(cs)
+        return jsonify({"ok": True, "comment": c,
+                         "comments": cs.get(work_id) or [],
+                         "version": data_version()})
+
+
+@app.route("/api/comment/<work_id>/<cid>", methods=["DELETE"])
+def api_comment_delete(work_id, cid):
+    # 删除评论：本人可删自己的；初始管理员可删任意一条。
+    user = current_user()
+    if not user:
+        return jsonify({"ok": False, "error": "login required"}), 403
+    if not _safe_id(work_id):
+        return jsonify({"ok": False, "error": "bad id"}), 400
+    with LOCK:
+        cs = load_comments()
+        lst = cs.get(work_id) or []
+        idx = next((i for i, c in enumerate(lst) if c.get("id") == cid), None)
+        if idx is None:
+            return jsonify({"ok": False, "error": "not found"}), 404
+        if lst[idx].get("user") != user and current_role() != "initial":
+            return jsonify({"ok": False, "error": "forbidden"}), 403
+        lst.pop(idx)
+        if lst:
+            cs[work_id] = lst
+        else:
+            cs.pop(work_id, None)
+        save_comments(cs)
+        return jsonify({"ok": True, "comments": cs.get(work_id) or [],
+                         "version": data_version()})
+
+
+def sanitize_ann_html(raw):
+    """公告正文净化：仅放行 <span class="f-*/c-*">、<br> 与 <img src=白名单>，其余标签去标签留文本。
+
+    字号/颜色经 class 编码（f-s|f-m|f-l|f-xl、c-black|c-white|c-red）；
+    图片仅允许 src 为 data:image/（保存时已由 normalize_ann_images 解码为静态文件）、
+    https:// 外链、/assets/ 同域路径；避免任何内联 style / 事件属性 / javascript: 导致的 XSS。"""
+    _FS = re.compile(r"^f-(s|m|l|xl)$")
+    _COLOR = re.compile(r"^c-(black|white|red)$")
+    _SKIP = {"script", "style"}
+    _IMG_SRC_OK = re.compile(r"^(data:image/|https://|/assets/)", re.I)
+
+    class _S(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.out = []
+            self.skip = False
+
+        def handle_starttag(self, tag, attrs):
+            tag = tag.lower()
+            if tag in _SKIP:
+                self.skip = True
+                return
+            if tag == "img":
+                d = dict((k.lower(), v) for k, v in attrs)
+                src = d.get("src", "")
+                if src and _IMG_SRC_OK.match(src):
+                    self.out.append('<img src="%s">' % _html.escape(src, quote=True))
+                return
+            if tag == "span":
+                toks = [c for k, v in attrs if k.lower() == "class"
+                         for c in v.split() if _FS.match(c) or _COLOR.match(c)]
+                self.out.append('<span class="%s">' % " ".join(toks) if toks else "<span>")
+            elif tag == "br":
+                self.out.append("<br>")
+
+        def handle_startendtag(self, tag, attrs):
+            if tag.lower() == "br":
+                self.out.append("<br>")
+
+        def handle_endtag(self, tag):
+            tag = tag.lower()
+            if tag in _SKIP:
+                self.skip = False
+                return
+            if tag == "span":
+                self.out.append("</span>")
+
+        def handle_data(self, data):
+            if not self.skip:
+                self.out.append(_html.escape(data))
+
+        def handle_entityref(self, name):
+            if not self.skip:
+                self.out.append("&%s;" % name)
+
+        def handle_charref(self, name):
+            if not self.skip:
+                self.out.append("&#%s;" % name)
+
+    if not raw:
+        return ""
+    p = _S()
+    try:
+        p.feed(raw)
+    except Exception:
+        return _html.escape(raw)
+    return "".join(p.out)
+
+
+@app.route("/api/announcement", methods=["POST"])
+def api_announcement_post():
+    # 站点公告：仅管理员可更新（token 校验）。所有访客通过 GET /api/data 读取。
+    if current_role() not in ("initial", "certified"):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "bad body"}), 400
+    ann = body.get("announcement")
+    if not isinstance(ann, dict):
+        return jsonify({"ok": False, "error": "bad shape"}), 400
+    # 正文为富文本 HTML（class 化 span + br + img）。先归一化内嵌图（data URI 解码为
+    # 静态文件，避免大图撑爆目录、也避免被下方长度上限截断），再净化后存储。
+    raw_content = ann.get("content")
+    if raw_content:
+        raw_content = normalize_ann_images(str(raw_content))
+    content = sanitize_ann_html(str(raw_content or "")[:6000]) if raw_content else ""
+    ann = {
+        "title": str(ann.get("title", "") or "")[:120],
+        "content": content,
+        "updatedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }
+    with LOCK:
+        d = read_novel_data()
+        d["announcement"] = ann
+        write_novel_data({
+            "siteName": d.get("siteName", "OP文学社阅读器"),
+            "works": d.get("works", []),
+            "current": d.get("current"),
+            "announcement": ann,
+        })
+        return jsonify({"ok": True, "announcement": ann, "version": data_version()})
+
+
+@app.route("/", defaults={"p": "index.html"})
+@app.route("/<path:p>")
+def static_route(p):
+    if p not in ALLOWED and not p.startswith("assets/"):
+        abort(404)
+    full = os.path.join(BASE, p)
+    if not os.path.isfile(full):
+        abort(404)
+    return send_from_directory(BASE, p)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8086, threaded=True)

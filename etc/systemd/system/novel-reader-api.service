@@ -1,0 +1,14 @@
+[Unit]
+Description=Novel Reader API Server
+After=network.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/novel-reader-api
+ExecStart=/usr/bin/python3 /opt/novel-reader-api/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

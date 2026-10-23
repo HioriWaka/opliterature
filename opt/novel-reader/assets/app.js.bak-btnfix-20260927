@@ -1,0 +1,1449 @@
+/* ===== 少女骑士病 · 阅读器逻辑 ===== */
+(function () {
+  let RAW = window.NOVEL_DATA;            // 数据文件即真理（轮询更新时重指向）
+  window.NOVEL_CONTENT = window.NOVEL_CONTENT || {};  // 按需缓存：{ workId: [ [ch1 paras], [ch2 paras], ... ] }
+  // 合并后的运行时作品列表（单一数据源，引用稳定）
+  let WORKS = [];
+  const LS = {
+    theme: 'skd_theme',
+    fs: 'skd_fs',
+    lh: 'skd_lh',
+    progress: 'skd_progress', // 每部作品单独的阅读进度（按 id 存，个人偏好不共享）
+    rated: 'skd_rated',       // 本终端已评分的作品：{ [workId]: { score, epoch } }
+    device: 'skd_device',     // 本终端唯一标识（用于服务端按终端去重/修改评分）
+  };
+
+  /* ---------- 本地/站点 编辑范围切换（多级管理员权限） ----------
+     - 普通管理员（000000 进入、非认证/初始）：永远只能「本地」，
+       其「站点」按钮置灰，无法触碰后端数据。
+     - 认证/初始管理员：可切「本地」(本机沙盒) 与「站点」(真正写后端)。
+     - 分级判定始终读服务端 RAW（initialAdmins/certifiedAdmins），
+       本地快照不可伪造权限。 */
+  const LS_MODE = 'skd_edit_mode';
+  const LS_LOCAL = 'skd_local_data';
+  // 写权限（可进入编辑页）：初始管理员，或「已关联作者笔名的认证管理员」。
+  // 未关联笔名的认证管理员不算写作者 —— 服务端 can_edit_work 同样拒绝其写入。
+  function isWriter() {
+    return AUTH.role === 'initial' || (AUTH.role === 'certified' && !!AUTH.author);
+  }
+  function canWriteSite() {
+    return isWriter();
+  }
+  // 作者归属编辑权限：与后端 can_edit_work 严格对齐
+  // - initial：全部作品
+  // - 已关联笔名的认证作者：仅本人笔名下的作品
+  // - 未关联笔名的认证管理员 / 普通用户 / 匿名：一律无编辑权
+  function canEditWork(D) {
+    if (AUTH.role === 'initial') return true;
+    if (!AUTH.username || !D) return false;
+    // 双通道归属：本部作品的创建者本人，或作品作者笔名 == 本人已认证笔名
+    if (D.creator === AUTH.username) return true;
+    return !!(AUTH.author && D.author === AUTH.author);
+  }
+  /* 编辑范围：站点数据是唯一真源 → 默认一律「站点」；
+     仅当用户显式点过「本机」时才进入本地沙盒。
+     历史回归：账号体系重写时这里被写成 `=== 'site' ? 'site' : 'local'`，
+     于是所有终端的缺省值都变成「本机」——书架/公告会渲染 localStorage 里的冻结快照，
+     即使轮询把服务端最新数据取回 RAW 也永不用于渲染，
+     表现就是「本机改动在其他终端难以察觉、且其他终端的改动在本机也看不到」。 */
+  function getEditMode() {
+    if (!canWriteSite()) return 'site';          // 无写权限：一律读站点数据（只读）
+    return localStorage.getItem(LS_MODE) === 'local' ? 'local' : 'site';
+  }
+  // 是否真的处于「本机沙盒」：必须显式选择本机 且 具备写权限
+  function inLocalSandbox() {
+    return canWriteSite() && localStorage.getItem(LS_MODE) === 'local';
+  }
+  function _loadLocal() { try { return JSON.parse(localStorage.getItem(LS_LOCAL)); } catch (e) { return null; } }
+  // 只读视图（书架/公告）只有在「显式沙盒」里才读本机快照；
+  // 其余一切情况（含所有普通/匿名终端）一律读服务端 RAW，保证多端一致。
+  function activeWorks() {
+    if (inLocalSandbox()) { const l = _loadLocal(); if (l && Array.isArray(l.works)) return l.works; }
+    return RAW.works || [];
+  }
+  function activeAnn() {
+    if (inLocalSandbox()) { const l = _loadLocal(); if (l && l.announcement) return l.announcement; }
+    return (RAW && RAW.announcement) || {};
+  }
+  function saveLocalData(obj) { try { localStorage.setItem(LS_LOCAL, JSON.stringify(obj)); } catch (e) {} }
+  function ensureLocal() {
+    let l = _loadLocal();
+    if (!l || !Array.isArray(l.works)) { l = JSON.parse(JSON.stringify(RAW || { works: [], announcement: {} })); saveLocalData(l); }
+    return l;
+  }
+  function renderModeSwitch() {
+    const sw = $('modeSwitch');
+    if (sw) {
+      sw.style.display = ADMIN ? 'flex' : 'none';
+      if (ADMIN) {
+        const m = getEditMode();
+        const lb = $('modeLocal'), sb = $('modeSite');
+        if (lb) lb.classList.toggle('active', m === 'local');
+        if (sb) {
+          const priv = canWriteSite();
+          sb.classList.toggle('active', m === 'site');
+          sb.disabled = !priv;
+          sb.title = priv ? '更改将写入站点（服务器）数据' : '仅认证/初始管理员可更改站点数据';
+        }
+      }
+    }
+    renderSandboxBar();   // 范围切换后同步更新沙盒警示条
+    renderSyncStamp();    // 左下角同步时间戳（沙盒态追加警示）
+  }
+  function setEditMode(m) {
+    localStorage.setItem(LS_MODE, m);
+    if (m === 'local') ensureLocal();
+    rebuildWorks();
+    renderShelf();
+    if (D && D.id) renderDetail(D.id);
+    renderAnnouncement();
+    renderModeSwitch();
+    if (m === 'local') showSyncToast('已切换到本机沙盒：改动只存本机，其他终端看不到');
+  }
+
+  /* ---------- 本机沙盒警示条 ----------
+     沙盒 = 本机草稿：不写服务器、其他终端完全看不到，且初始快照不含正文。
+     只要处于沙盒，就在页面顶部挂一条醒目横幅，彻底避免「以为已同步」的误判。 */
+  const SANDBOX_BTN_CSS = 'cursor:pointer;border:1px solid rgba(255,255,255,.8);background:rgba(255,255,255,.12);color:#fff;border-radius:6px;padding:3px 10px;font-size:12.5px;font-family:inherit;white-space:nowrap';
+  function renderSandboxBar() {
+    let bar = $('sandboxBar');
+    if (!inLocalSandbox()) { if (bar) { bar.remove(); document.body.style.paddingTop = ''; } return; }
+    if (bar) return;
+    bar = document.createElement('div');
+    bar.id = 'sandboxBar';
+    bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:500;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:8px 14px;font-family:var(--sans,system-ui);font-size:13px;line-height:1.5;background:#8a5a00;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.22)';
+    bar.innerHTML =
+      '<b>本机沙盒</b>' +
+      '<span style="opacity:.94">当前显示/保存的是本机草稿，<b>不写服务器、其他终端看不到</b></span>' +
+      '<button type="button" id="sandboxExitBtn" style="' + SANDBOX_BTN_CSS + '">退出沙盒，回到站点</button>' +
+      '<button type="button" id="sandboxUpBtn" style="' + SANDBOX_BTN_CSS + '">把本机草稿上传到站点</button>';
+    document.body.appendChild(bar);
+    document.body.style.paddingTop = '46px';
+    $('sandboxExitBtn').onclick = exitSandbox;
+    $('sandboxUpBtn').onclick = uploadSandboxToSite;
+  }
+  // 退出沙盒：切回站点模式（本机草稿仍留在 localStorage，不删除）
+  function exitSandbox() {
+    setEditMode('site');
+    showSyncToast('已退出本机沙盒：现在显示的是站点数据');
+  }
+  // 把本机草稿逐个写回站点（仅限当前账号有编辑权的作品；后端会保留未携带正文的作品原文）
+  async function uploadSandboxToSite() {
+    const l = _loadLocal();
+    if (!l || !Array.isArray(l.works)) { showSyncToast('本机没有沙盒草稿'); return; }
+    const srv = {};
+    (RAW.works || []).forEach(w => { srv[w.id] = JSON.stringify(w); });
+    const diffs = l.works.filter(w => srv[w.id] !== JSON.stringify(w));
+    if (!diffs.length) { showSyncToast('本机草稿与站点一致，无需上传'); return; }
+    if (!confirm('将把本机沙盒中 ' + diffs.length + ' 部作品写入站点（仅限你有编辑权的作品）。\n确定继续？')) return;
+    let ok = 0, fail = 0;
+    for (const w of diffs) {
+      let r = false;
+      try { r = await SKD.saveWork(w); } catch (e) { r = false; }
+      if (r) ok++; else fail++;
+    }
+    showSyncToast('上传完成：成功 ' + ok + ' 部' + (fail ? '，失败 ' + fail + ' 部（可能无编辑权限）' : ''));
+    await pollData(true);
+  }
+
+  /* ---------- 同步状态提示 ---------- */
+  function showSyncToast(msg) {
+    let t = $('syncToast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'syncToast';
+      t.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:26px;z-index:600;max-width:86vw;padding:9px 16px;border-radius:10px;font-family:var(--sans,system-ui);font-size:13.5px;line-height:1.5;background:rgba(20,20,22,.92);color:#f5f3ef;box-shadow:0 6px 24px rgba(0,0,0,.28);opacity:0;transition:opacity .25s;pointer-events:none;text-align:center';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    clearTimeout(showSyncToast._t);
+    showSyncToast._t = setTimeout(() => { t.style.opacity = '0'; }, 2800);
+  }
+  // 左下角常驻「同步于 HH:MM:SS」小字：一眼判断某终端是否在跟服务端同步
+  let _lastSyncAt = null;
+  function renderSyncStamp() {
+    let s = $('syncStamp');
+    if (!s) {
+      s = document.createElement('div');
+      s.id = 'syncStamp';
+      s.style.cssText = 'position:fixed;left:10px;bottom:8px;z-index:400;font-family:var(--sans,system-ui);font-size:11.5px;color:var(--ink-3,#888);opacity:.75;pointer-events:none';
+      document.body.appendChild(s);
+    }
+    const t = _lastSyncAt
+      ? _lastSyncAt.toTimeString().slice(0, 8)
+      : '--:--:--';
+    s.textContent = '站点数据 · 同步于 ' + t + (inLocalSandbox() ? ' · ⚠沙盒显示' : '');
+  }
+
+  /* 重建运行时作品列表：直接读 window.NOVEL_DATA.works（= assets/novel-data.js，
+     所有编辑已直接写进该文件）。这是唯一数据源，无需再合并 localStorage 覆盖层。 */
+  function rebuildWorks() {
+    const list = (activeWorks()).map(w => JSON.parse(JSON.stringify(w)));
+    WORKS = list;
+    return WORKS;
+  }
+  function allWorks() { return WORKS.length ? WORKS : rebuildWorks(); }
+
+  // 预留多作品端口：当前取 current 指向的作品
+  rebuildWorks();
+  let D = WORKS.find(w => w.id === RAW.current) || WORKS[0];
+  let curWorkId = D.id;
+  const SITE = RAW.siteName || 'OP文学社阅读器';
+
+  // 书架筛选状态（创作者 / 连载·完结）
+  let filterAuthor = 'all';
+  let filterStatus = 'all';
+  let filterSort = 'default';   // 评分排序：default 综合 / rateDesc 高分优先 / rateAsc 低分优先
+
+  function selectWork(id) {
+    const w = allWorks().find(x => x.id === id);
+    if (!w) return;
+    D = w; curWorkId = id;
+  }
+  /* 阅读进度按作品分别存储，避免多部作品相互混淆。
+     结构：localStorage['skd_progress'] = JSON.stringify({ [workId]: chapterIndex, ... }) */
+  function getProgress(workId) {
+    let all = {};
+    try { all = JSON.parse(localStorage.getItem(LS.progress) || '{}'); } catch (e) {}
+    const v = all[workId];
+    return (typeof v === 'number' && v > 0) ? v : 0;
+  }
+  function setProgress(workId, idx) {
+    let all = {};
+    try { all = JSON.parse(localStorage.getItem(LS.progress) || '{}'); } catch (e) {}
+    all[workId] = idx;
+    localStorage.setItem(LS.progress, JSON.stringify(all));
+  }
+  const cnNum = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  // 中文数字（支持 11~99，超出回退阿拉伯数字）：用于「继续阅读」等章节标签
+  function num2cn(n) {
+    n = parseInt(n, 10);
+    if (!n || n < 1) return '';
+    if (n <= 10) return cnNum[n - 1];
+    if (n < 20) return '十' + cnNum[n - 11];
+    if (n < 100) return cnNum[Math.floor(n / 10) - 1] + '十' + (n % 10 ? cnNum[n % 10 - 1] : '');
+    return '' + n;
+  }
+  const pad2 = n => (n < 10 ? '0' + n : '' + n);
+
+  let curChapter = 1; // 1-based
+
+  /* 从存储重建运行数据（源数据 + 用户作品 + 编辑覆盖），并保持 D 指向刷新后的对象 */
+  function mergeEdit() {
+    rebuildWorks();
+    const refreshed = WORKS.find(w => w.id === curWorkId);
+    if (refreshed) D = refreshed;
+  }
+
+  const $ = id => document.getElementById(id);
+  const covCrest = `<div class="cv-line"></div><div class="cv-inner">
+      <svg class="cv-crest" viewBox="0 0 100 56" fill="none"><path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2.2"/><line x1="50" y1="40" x2="50" y2="52" stroke-width="2.2"/><circle cx="50" cy="52" r="3"/></svg>
+      <div class="cv-title">少女骑士病</div>
+    </div><div class="cv-en">OP LITERATURE CLUB</div>`;
+
+  // 封面色：优先用作品导入图片 cover.image，其次 cover.css，否则回退按 id 的预设渐变
+  function coverStyle(w) {
+    if (w.cover && w.cover.kind === 'image' && w.cover.image) {
+      return ` style="background:center/cover no-repeat url('${w.cover.image}')"`;
+    }
+    if (w.cover && w.cover.css) return ` style="background:${w.cover.css}"`;
+    return ''; // 无自定义 → 由 .book-cover--{id} 或默认渐变接管
+  }
+
+  // 封面文字渲染：有文字→依文字填充；显式空串('')→移除标题（仅徽标+英文名）；未设置(label 缺失)→回退书名
+  // titleColor：'black' 用深色文字，'white'(默认) 用浅色文字
+  function coverCrestHTML(w) {
+    const label = w.cover && w.cover.label;        // 可能是 undefined / '' / 文字
+    const col = (w.cover && w.cover.titleColor === 'black') ? '#141414' : '#ffffff';
+    let html;
+    if (label === '') {
+      html = covCrest.replace('少女骑士病', w.title).replace(/<div class="cv-title">[^<]*<\/div>/, '');
+    } else {
+      const text = (label && label.trim()) ? label : w.title;
+      html = covCrest.replace('少女骑士病', text);
+    }
+    // 给封面文字统一上色（同时调整英文名，使浅/深底协调）
+    return html
+      .replace(/(<div class="cv-title")>([^<]*)<\/div>/,
+        `$1 style="color:${col}">$2</div>`)
+      .replace(/(<div class="cv-en")>([^<]*)<\/div>/,
+        `$1 style="color:${col === '#141414' ? 'rgba(20,20,20,.6)' : 'rgba(255,255,255,.65)'}">$2</div>`);
+  }
+
+  /* ---------- 主题 ---------- */
+  function applyTheme(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    localStorage.setItem(LS.theme, t);
+    document.querySelectorAll('.theme-chip').forEach(c =>
+      c.classList.toggle('active', c.dataset.theme === t));
+  }
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute('data-theme');
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+  }
+
+  /* ---------- 阅读偏好 ---------- */
+  function applyReadingPrefs() {
+    const fs = localStorage.getItem(LS.fs) || '20';
+    const lh = localStorage.getItem(LS.lh) || '2.05';
+    document.documentElement.style.setProperty('--fs', fs + 'px');
+    document.documentElement.style.setProperty('--fs-m', (Math.max(16, fs - 2)) + 'px');
+    document.documentElement.style.setProperty('--lh', lh);
+    $('fsVal').textContent = fs + 'px';
+    $('lhVal').textContent = lh;
+    document.querySelectorAll('#fsSeg button').forEach(b => b.classList.toggle('active', b.dataset.fs === fs));
+    document.querySelectorAll('#lhSeg button').forEach(b => b.classList.toggle('active', b.dataset.lh === lh));
+  }
+
+  /* ---------- 视图切换 ---------- */
+  function showView(name) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    $('view-' + name).classList.add('active');
+    const isReader = name === 'reader';
+    $('mainTopbar').style.display = isReader ? 'none' : 'flex';
+    $('progressTrack').style.display = isReader ? 'block' : 'none';
+    // 公告栏小窗：仅书架/详情页可见（阅读器为沉浸式全屏，隐藏）
+    const aw = $('annWidget');
+    if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
+    // 动态品牌名：书架显示站名，详情/阅读显示当前作品
+    const bn = $('brandName'), bp = $('brandPort');
+    if (name === 'shelf') {
+      bn.innerHTML = 'OP<em>文学社</em>';
+      bp.textContent = SITE;
+    } else {
+      bn.innerHTML = (D.title || '少女骑士病').replace(/骑士/, '<em>骑士</em>');
+      bp.textContent = SITE;
+    }
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 书架（多作品） ---------- */
+  function statusLabel(w) {
+    return (w.status === 'finished') ? '已完结' : '连载中';
+  }
+
+  // 依据当前数据构建创作者下拉选项（保留已选值；作者消失则回退「全部」）
+  function buildAuthorFilter() {
+    const sel = $('filterAuthor');
+    if (!sel) return;
+    const authors = [...new Set(WORKS
+      .map(w => (w.author || '').trim())
+      .filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+    const cur = filterAuthor;
+    sel.innerHTML = `<option value="all">全部创作者</option>` +
+      authors.map(a => `<option value="${escapeAttr(a)}">${escapeHtml(a)}</option>`).join('');
+    if (authors.includes(cur)) sel.value = cur;
+    else { sel.value = 'all'; filterAuthor = 'all'; }
+  }
+
+  function renderShelf() {
+    rebuildWorks();            // 每次渲染前从存储刷新，确保编辑器改动实时可见
+    buildAuthorFilter();       // 重建创作者选项（保留已选）
+    // 应用筛选：创作者 + 连载/完结
+    let works = WORKS;
+    if (filterAuthor !== 'all') works = works.filter(w => (w.author || '') === filterAuthor);
+    if (filterStatus !== 'all') works = works.filter(w => w.status === filterStatus);
+    // 排序：评分（高分/低分，未评分始终排末尾）或 最后修改时间（最近/最早）
+    if (filterSort === 'rateDesc' || filterSort === 'rateAsc') {
+      const rated = works.filter(w => ratingAvg(w).count > 0);
+      const unrated = works.filter(w => ratingAvg(w).count === 0);
+      rated.sort((a, b) => {
+        const d = ratingAvg(a).avg - ratingAvg(b).avg;
+        return filterSort === 'rateDesc' ? -d : d;
+      });
+      works = rated.concat(unrated);
+    } else if (filterSort === 'updatedDesc' || filterSort === 'updatedAsc') {
+      works = works.slice().sort((a, b) => {
+        const ta = a.lastModified || '';
+        const tb = b.lastModified || '';
+        if (ta === tb) return 0;
+        const cmp = ta < tb ? -1 : 1;   // 字符串按字典序即时间序（格式固定）
+        return filterSort === 'updatedDesc' ? -cmp : cmp;  // 最近=降序，最早=升序
+      });
+    }
+
+    const cards = works.map(w => `
+      <div class="book-card" onclick="Reader.goDetail('${w.id}')">
+        <div class="book-cover book-cover--${w.id}"${coverStyle(w)}>${coverCrestHTML(w)}</div>
+        <div class="book-info">
+          ${ratingHtml(w)}
+          <div class="t">${w.title}</div>
+          <div class="a">${w.author}</div>
+          <span class="m">${w.chapters.length} 章 · ${w.chapters.reduce((s,c)=>s+(c.charCount||0),0)} 字</span>
+          <span class="status-badge ${w.status === 'finished' ? 'done' : 'ongoing'}">${statusLabel(w)}</span>
+        </div>
+      </div>`).join('');
+    // 「新建作品」卡片仅在管理员模式可见
+    const addCard = ADMIN
+      ? `<div class="book-card add-card" onclick="Reader.goNewWork()">
+           <div class="add-plus">＋</div>
+           <div class="add-t">新建一部作品</div>
+         </div>`
+      : '';
+    const grid = $('shelfGrid');
+    grid.innerHTML = (works.length === 0 ? `<div class="shelf-empty">没有符合筛选条件的作品</div>` : cards) + addCard;
+    const fc = $('filterCount');
+    if (fc) fc.textContent = `共 ${works.length} 部`;
+    // 同步状态筛选按钮高亮
+    document.querySelectorAll('#filterStatus button').forEach(b =>
+      b.classList.toggle('active', b.dataset.status === filterStatus));
+    document.querySelectorAll('#filterSort button').forEach(b =>
+      b.classList.toggle('active', b.dataset.sort === filterSort));
+  }
+
+  /* ---------- 详情 + 目录 ---------- */
+  const DEFAULT_SLOGAN = '「我不知道故事里的谁是骑士，谁是少女。」';
+  function renderDetail(workId) {
+    if (workId) selectWork(workId);
+    $('detailCover').className = 'book-cover book-cover--' + D.id;
+    if (D.cover && D.cover.kind === 'image' && D.cover.image) {
+      $('detailCover').style.background = `center / cover no-repeat url('${D.cover.image}')`;
+    } else if (D.cover && D.cover.css) {
+      $('detailCover').style.background = D.cover.css;
+    } else {
+      $('detailCover').style.background = '';
+    }
+    // 封面文字：有文字依文字；显式空串移除标题；未设置回退书名（与编辑页一致）
+    $('detailCover').innerHTML = coverCrestHTML(D);
+    $('detailTitle').textContent = D.title;
+    $('detailBy').textContent = '作者 · ' + D.author;
+    $('detailDesc').textContent = D.desc;
+    const ds = $('detailStatus');
+    ds.textContent = statusLabel(D);
+    ds.className = 'status-badge ' + (D.status === 'finished' ? 'done' : 'ongoing');
+    const dm = $('detailModified');
+    if (dm) {
+      // 最后修改时间旁展示该作品最初创建者的用户名（creator 由服务端写入/守护）
+      const segs = [];
+      if (D.lastModified) segs.push('最后修改 · ' + D.lastModified);
+      if (D.creator) segs.push('创建者 · ' + D.creator);
+      dm.textContent = segs.join('　·　');
+    }
+    // 底部标志语：优先用本作品自定义 slogan，否则回退默认语
+    const df = $('detailFooter');
+    if (df) df.textContent = (D.slogan && D.slogan.trim()) ? D.slogan.trim() : DEFAULT_SLOGAN;
+    $('detailTags').innerHTML = D.meta.split(' · ').map(t => `<span class="tag">${t}</span>`).join('');
+    renderRatingBlock();   // 渲染评分展示 + 管理员/开放模式下的评分控件
+    $('tocCount').textContent = '共 ' + D.chapters.length + ' 章';
+
+    const saved = getProgress(D.id);
+    $('continueBtn').style.display = saved ? 'inline-block' : 'none';
+    if (saved) {
+      const ch = D.chapters[saved - 1];
+      if (ch) {
+        let txt = '继续 · ' + (ch.title || ('第' + num2cn(saved) + '章'));
+        if (ch.subtitle) txt += ' · ' + ch.subtitle;
+        $('continueBtn').textContent = txt;
+      }
+    }
+
+    $('tocList').innerHTML = D.chapters.map(c => `
+      <div class="toc-item ${c.index === saved ? 'reading' : ''}" onclick="Reader.openChapter(${c.index})">
+        <div class="num">${pad2(c.index)}</div>
+        <div class="ti-body">
+          <div class="ti-t">${c.title}${c.subtitle ? ' · ' + c.subtitle : ''}</div>
+          <div class="ti-s">${c.paraCount || 0} 段 · 约 ${estWords(c)} 字</div>
+        </div>
+        <div class="ti-read">${c.index === saved ? '在读 ›' : '阅读 ›'}</div>
+      </div>`).join('');
+  }
+  function estWords(c) {
+    const n = (typeof c.charCount === 'number') ? c.charCount
+                : (c.paras ? c.paras.reduce((s, p) => s + p.length, 0) : 0);
+    return n > 999 ? (n / 1000).toFixed(1) + 'k' : n;
+  }
+
+  /* ---------- 评分展示 + 控件 ---------- */
+  // 详情页评分区：展示当前平均分；管理员或开放模式下显示 1-10 评分按钮
+  function renderRatingBlock() {
+    const el = $('detailRating');
+    if (!el) return;
+    const { avg, count } = ratingAvg(D);
+    const mine = getRatedMap()[D.id];   // 本终端对该作品的评分（未评为 undefined）
+    let html = `<div class="dr-score">`;
+    if (count === 0) {
+      html += `<span class="dr-avg none">★ 暂无评分</span>`;
+    } else {
+      html += `<span class="dr-avg">★ ${avg.toFixed(1)}</span><span class="dr-count">${count} 人评分</span>`;
+    }
+    html += `</div>`;
+    // 所有访客均可评分（默认开放）：已评则高亮当前分，点击按钮即可修改。
+    html += `<div class="dr-input">`;
+    if (mine != null) {
+      html += `<span class="dr-label">本终端已评：</span>` +
+              `<span class="dr-mine">${mine.score} 分</span>` +
+              `<span class="dr-tip">点击按钮可修改</span>`;
+    } else {
+      html += `<span class="dr-label">评分：</span>`;
+    }
+    html += `<div class="rate-btns">`;
+    for (let s = 1; s <= 10; s++) {
+      const sel = (mine != null && mine.score === s) ? ' selected' : '';
+      html += `<button type="button" class="rate-btn${sel}" data-score="${s}" onclick="Reader.rateCurrent(${s})">${s}</button>`;
+    }
+    html += `</div>`;
+    // 管理员专属：在评分控件旁提供「清空评分」按钮（仅管理员，清空对所有终端生效）
+    if (ADMIN) {
+      html += `<button type="button" class="rate-clear-btn" onclick="Reader.clearCurrentRating()">清空评分</button>`;
+    }
+    html += `</div>`;
+    el.innerHTML = html;
+  }
+
+  // 提交/修改评分（所有访客可调用；携带本终端 deviceId，服务端按终端覆盖旧分）
+  async function rateCurrent(score) {
+    const deviceId = getDeviceId();
+    const wasRated = hasRated(D.id);
+    const res = await SKD.rateWork(D.id, score, deviceId);
+    if (!res || !res.ok) {
+      flashAdmin('评分失败' + (res && res.status === 403 ? '（无权限）' : ''));
+      return;
+    }
+    // 立即更新本地数据模型（下次轮询也会同步）
+    D.ratingSum = res.sum != null ? res.sum : Math.round((res.avg || 0) * (res.count || 0));
+    D.ratingCount = res.count || 0;
+    if (res.ratingEpoch != null) D.ratingEpoch = res.ratingEpoch;
+    markRated(D.id, score, res.ratingEpoch);   // 更新本终端记录（已评则覆盖为最新分）
+    renderRatingBlock();
+    renderShelf();   // 同步刷新书架上的评分展示
+    flashAdmin((wasRated ? '已修改评分至 ' : '已评分 ') + score + ' 分 ✓');
+  }
+  // 清空当前作品的全部评分（仅管理员）
+  async function clearCurrentRating() {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const res = await SKD.clearRating(D.id);
+    if (!res || !res.ok) {
+      flashAdmin('清空失败' + (res && res.status === 403 ? '（无权限）' : ''));
+      return;
+    }
+    // 立即更新本地数据模型（下次轮询也会同步）
+    D.ratingSum = 0;
+    D.ratingCount = 0;
+    if (res.ratingEpoch != null) D.ratingEpoch = res.ratingEpoch;
+    unmarkRated(D.id);   // 释放本终端对该作品的评分锁，评分按钮重新出现
+    renderRatingBlock();
+    renderShelf();   // 同步刷新书架上的评分展示
+    flashAdmin('评分已清空 ✓（所有终端重获评分权）');
+  }
+
+  /* ---------- 阅读器渲染 ---------- */
+  const SCENE = /^…+$|^\.{4,}$|^—+$/;
+  // 按需加载某本正文并缓存：阅读端点开某作品才拉其正文，首屏不下载
+  async function ensureContent(workId) {
+    if (!workId || window.NOVEL_CONTENT[workId]) return;
+    const ct = await SKD.getContent(workId);
+    if (ct && Array.isArray(ct)) window.NOVEL_CONTENT[workId] = ct;
+  }
+  async function renderReader(idx) {
+    await ensureContent(curWorkId);          // 按需加载本章所属作品正文
+    const allParas = window.NOVEL_CONTENT[curWorkId];
+    const c = D.chapters.find(x => x.index === idx);
+    if (!c) return;
+    const chapParas = (allParas && allParas[idx - 1]) ? allParas[idx - 1] : [];
+    curChapter = idx;
+    setProgress(curWorkId, idx);   // 按作品分别记录在读章节
+
+    $('chNum').textContent = 'Chapter ' + pad2(idx);
+    $('chTitle').textContent = c.title;
+    $('chSub').textContent = c.subtitle || '';
+    $('chSub').style.display = c.subtitle ? 'block' : 'none';
+    $('rtBook').textContent = D.title;     // 左上角显示当前小说标题
+    $('rtChapter').textContent = c.title;
+    // 阅读器顶部封面：与书架/详情页同步（图片 / 渐变 css / 预设渐变），封面文字尊重「移除文字」
+    const rc = $('readerCover');
+    if (rc) {
+      if (D.cover && D.cover.kind === 'image' && D.cover.image) {
+        rc.style.background = `center / cover no-repeat url('${D.cover.image}')`;
+      } else if (D.cover && D.cover.css) {
+        rc.style.background = D.cover.css;
+      } else {
+        rc.style.background = '';
+      }
+      rc.innerHTML = coverCrestHTML(D);
+    }
+    // 阅读器底部：显示本书设定的「下方标志语」，未设置则回退默认语
+    const rf = $('readerFooter');
+    if (rf) rf.textContent = (D.slogan && D.slogan.trim()) ? D.slogan.trim() : DEFAULT_SLOGAN;
+
+    let firstDone = false;
+    $('readerContent').innerHTML = chapParas.map(p => {
+      const t = p.trim();
+      if (SCENE.test(t)) return `<p class="scene-break">◆ ◆ ◆</p>`;
+      // 视角标签（如「苏钥视角」）：渲染为居中的小标签分隔，而非正文
+      const pov = t.match(/^@@POV:(.+?)@@$/);
+      if (pov) return `<p class="pov-break">— ${escapeHtml(pov[1])} —</p>`;
+      let cls = '';
+      if (!firstDone && t.length > 6) { cls = 'first-para'; firstDone = true; }
+      return `<p class="${cls}">${escapeHtml(t)}</p>`;
+    }).join('');
+
+    // 上下章导航
+    const prev = D.chapters.find(x => x.index === idx - 1);
+    const next = D.chapters.find(x => x.index === idx + 1);
+    $('btnPrev').disabled = !prev;
+    $('btnNext').disabled = !next;
+    $('prevTitle').textContent = prev ? prev.title : '已是首章';
+    $('nextTitle').textContent = next ? next.title : '已是末章';
+
+    buildDrawer(idx);
+    updateProgress();
+  }
+  function escapeHtml(s) {
+    // 容错：null/undefined 与对象（如 {penName,...}）也安全，避免 .replace 抛错中断渲染
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
+
+  /* ---------- 评分 ---------- */
+  let RATING_OPEN = false;   // 服务端评分开放开关（init 时拉取）
+  // 评分聚合：ratingSum/ratingCount 累加，最终得分为平均值
+  function ratingAvg(w) {
+    const sum = Number(w.ratingSum) || 0;
+    const cnt = Number(w.ratingCount) || 0;
+    return { avg: cnt > 0 ? sum / cnt : 0, count: cnt };
+  }
+  // 书架卡片：封面下方的评分行
+  function ratingHtml(w) {
+    const { avg, count } = ratingAvg(w);
+    if (count === 0) return `<div class="book-rating none">★ 暂无评分</div>`;
+    return `<div class="book-rating">★ ${avg.toFixed(1)} <span class="rc">· ${count} 人评分</span></div>`;
+  }
+  // 本终端已评分记录（每终端对某作品限评一次，存于 localStorage）。
+  // 结构：{ [workId]: { score, epoch } }，epoch 为该终端评分时服务端 ratingEpoch 值。
+  // 服务端 ratingEpoch 在「清空评分」时 +1；轮询发现服务端 epoch 高于本机记录，即释放该锁（所有终端重获权限）。
+  function getRatedMap() {
+    let m = {};
+    try { m = JSON.parse(localStorage.getItem(LS.rated) || '{}'); } catch (e) { m = {}; }
+    // 兼容旧格式：{ [workId]: score(数字) } -> { [workId]: { score, epoch:0 } }
+    let migrated = false;
+    for (const k of Object.keys(m)) {
+      if (typeof m[k] === 'number') { m[k] = { score: m[k], epoch: 0 }; migrated = true; }
+    }
+    if (migrated) localStorage.setItem(LS.rated, JSON.stringify(m));
+    return m;
+  }
+  function hasRated(workId) { return Object.prototype.hasOwnProperty.call(getRatedMap(), workId); }
+  // 本终端唯一设备标识：首次访问生成并持久化，用于服务端区分各终端的评分（支持修改而不重复计数）
+  function getDeviceId() {
+    let id = '';
+    try { id = localStorage.getItem(LS.device) || ''; } catch (e) {}
+    if (!id) {
+      try {
+        id = (window.crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : ('d' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+      } catch (e) {
+        id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      }
+      try { localStorage.setItem(LS.device, id); } catch (e) {}
+    }
+    return id;
+  }
+  function markRated(workId, score, epoch) {
+    const m = getRatedMap();
+    let ep = (typeof epoch === 'number') ? epoch : 0;
+    if (typeof epoch !== 'number') {
+      const w = (RAW.works || []).find(x => x.id === workId);
+      ep = w ? (Number(w.ratingEpoch) || 0) : 0;
+    }
+    m[workId] = { score, epoch: ep };
+    localStorage.setItem(LS.rated, JSON.stringify(m));
+  }
+  function unmarkRated(workId) {
+    const m = getRatedMap();
+    if (Object.prototype.hasOwnProperty.call(m, workId)) {
+      delete m[workId];
+      localStorage.setItem(LS.rated, JSON.stringify(m));
+    }
+  }
+  // 轮询/初始化时比对服务端 ratingEpoch：高于本机记录则释放该作品的评分锁（清空后所有终端重获权限）
+  function syncRatedLocks() {
+    const m = getRatedMap();
+    let changed = false;
+    (RAW.works || []).forEach(w => {
+      const id = w.id, sev = Number(w.ratingEpoch) || 0;
+      if (m[id] && sev > (m[id].epoch || 0)) { delete m[id]; changed = true; }
+    });
+    if (changed) localStorage.setItem(LS.rated, JSON.stringify(m));
+    return changed;
+  }
+
+  /* ---------- 侧边目录 ---------- */
+  function buildDrawer(active) {
+    $('drawerSub').textContent = D.title + ' · 共 ' + D.chapters.length + ' 章';
+    $('drawerList').innerHTML = D.chapters.map(c => `
+      <div class="drawer-item ${c.index === active ? 'active' : ''}" onclick="Reader.openChapter(${c.index}, true)">
+        <div class="di-num">${pad2(c.index)}</div>
+        <div>
+          <div class="di-t">${c.title}</div>
+          <div class="di-s">${c.subtitle || ''}</div>
+        </div>
+      </div>`).join('');
+  }
+  function openDrawer() { $('drawer').classList.add('open'); $('drawerMask').classList.add('open'); }
+  function closeDrawer() { $('drawer').classList.remove('open'); $('drawerMask').classList.remove('open'); }
+
+  /* ---------- 进度条 ---------- */
+  function updateProgress() {
+    const shell = document.querySelector('.reader-shell');
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    const pct = h > 0 ? (window.scrollY / h) * 100 : 0;
+    $('progressBar').style.width = Math.min(100, Math.max(0, pct)) + '%';
+  }
+
+  /* ---------- 设置面板 ---------- */
+  function toggleSettings(e) {
+    if (e) e.stopPropagation();
+    $('settingsPop').classList.toggle('open');
+  }
+
+  /* ---------- 账号 / 登录态 ---------- */
+  let ADMIN = false;            // 当前会话是否具备写权限（由 AUTH.role 派生）
+  let AUTH_IDENTITIES = [];     // 服务端已关联作者身份（笔名）列表，由 /api/data 注入
+
+  function syncAdminUI() {
+    const btn = $('adminBtn'), txt = $('adminBtnText');
+    if (!btn) return;
+    btn.classList.remove('on', 'admin-initial', 'admin-certified', 'admin-regular');
+    if (AUTH.username) {
+      btn.classList.add('on');
+      if (AUTH.role === 'initial') {
+        btn.classList.add('admin-initial');
+        txt.textContent = '初始管理员';
+      } else if (AUTH.role === 'certified') {
+        btn.classList.add('admin-certified');
+        txt.textContent = '认证管理员';
+      } else {
+        btn.classList.add('admin-regular');
+        txt.textContent = AUTH.username;
+      }
+    } else {
+      txt.textContent = '登录';
+    }
+    // 「账号管理」入口：所有已登录用户可见
+    const dmBtn = $('accountMgrBtn');
+    if (dmBtn) dmBtn.style.display = AUTH.username ? 'inline-flex' : 'none';
+    // 编辑功能入口：按「写权限 + 作者归属」双重显隐
+    // 注意：#editEntryBtn 是阅读器里的圆形 .icon-btn（其居中依赖 CSS 的 display:grid; place-items:center），
+    // 若显示时强行改成 inline-flex 会破坏内部 SVG 居中导致图标偏移；因此这里对它清空内联 display，
+    // 交还给 CSS（.icon-btn 的 grid 居中）。#editEntryBtn2 是详情页的文字按钮 .btn.ghost，用 inline-flex 即可。
+    // 「编辑作品」入口：仅当对本部作品确有编辑权限时出现（初始管理员 / 本部创建者）
+    const canEdit = !!D && canEditWork(D);
+    const iconBtn = $('editEntryBtn');
+    if (iconBtn) iconBtn.style.display = canEdit ? '' : 'none';
+    const textBtn = $('editEntryBtn2');
+    if (textBtn) textBtn.style.display = canEdit ? 'inline-flex' : 'none';
+    // 公告浮窗「编辑」按钮按管理员态显隐
+    const annEditBtn = $('annEditBtn');
+    if (annEditBtn) annEditBtn.style.display = ADMIN ? 'inline-flex' : 'none';
+    renderModeSwitch();
+  }
+
+  function setAuthMode(mode) {
+    document.querySelectorAll('.auth-mode-seg button').forEach(b => b.classList.toggle('active', b.dataset.auth === mode));
+  }
+  function openAuth() {
+    $('authErr').textContent = '';
+    $('authUser').value = '';
+    $('authPwd').value = '';
+    $('authMask').style.display = 'flex';
+    setTimeout(() => $('authUser').focus(), 50);
+  }
+  function closeAuth() {
+    $('authMask').style.display = 'none';
+  }
+  async function submitAuth() {
+    const activeBtn = document.querySelector('.auth-mode-seg button.active');
+    const mode = activeBtn ? activeBtn.dataset.auth : 'login';
+    const username = ($('authUser').value || '').trim();
+    const password = $('authPwd').value || '';
+    if (!username || !password) { $('authErr').textContent = '请输入用户名和密码'; return; }
+    let res;
+    if (mode === 'register') {
+      res = await SKD.register(username, password);
+      if (res && res.ok) {
+        res = await SKD.login(username, password);   // 注册成功自动登录
+      } else {
+        $('authErr').textContent = (res && res.error) || '注册失败';
+        return;
+      }
+    } else {
+      res = await SKD.login(username, password);
+    }
+    if (!res || !res.ok) { $('authErr').textContent = (res && res.error) || '登录失败'; return; }
+    await SKD.me();
+    ADMIN = canWriteSite();
+    // 登录后回到「站点」范围：避免带着本机沙盒状态继续编辑，导致改动只留在本机、
+    // 其他终端看不到（这是「多端不一致」最主要的来源）。
+    if (canWriteSite()) localStorage.setItem(LS_MODE, 'site');
+    closeAuth();
+    syncAdminUI();
+    renderShelf();          // 刷新书架以显示「新建」入口
+    if (D) renderDetail(D.id); // 刷新详情以显示编辑按钮
+    renderModeSwitch();        // 同步「范围」按钮与沙盒警示条
+    const roleTxt = AUTH.role === 'initial' ? '初始管理员'
+      : AUTH.role === 'certified' ? '认证管理员' : '已登录';
+    flashAdmin(roleTxt + ' ✓');
+  }
+  function toggleAuth() {
+    if (AUTH.username) openAccountMgr();
+    else openAuth();
+  }
+  function flashAdmin(msg) {
+    let h = $('adminHint');
+    if (!h) {
+      h = document.createElement('div');
+      h.id = 'adminHint';
+      h.className = 'save-hint show';
+      $('mainTopbar').appendChild(h);
+    }
+    h.textContent = msg;
+    h.classList.add('show');
+    clearTimeout(flashAdmin._t);
+    flashAdmin._t = setTimeout(() => h.classList.remove('show'), 1800);
+  }
+
+  /* ---------- 账号管理（仅初始管理员） ---------- */
+  const ROLE_LABEL = { initial: '初始管理员', certified: '认证管理员', regular: '普通用户' };
+  function openAccountMgr() {
+    $('accountMgrMask').style.display = 'flex';
+    $('acctInfo').innerHTML = '当前登录：<b>' + escapeHtml(AUTH.username) + '</b> · 角色：' + (ROLE_LABEL[AUTH.role] || AUTH.role)
+      + (AUTH.author ? ' · 笔名：' + escapeHtml(AUTH.author) : '');
+    const wrap = $('acctListWrap');
+    const applyWrap = $('authorApplyWrap');
+    if (AUTH.role === 'initial') {
+      if (wrap) wrap.style.display = 'block';
+      if (applyWrap) applyWrap.style.display = 'none';
+      renderAccountList();
+    } else if (AUTH.role === 'certified') {
+      if (wrap) wrap.style.display = 'none';
+      if (applyWrap) { applyWrap.style.display = 'block'; renderAuthorApply(); }
+    } else {
+      if (wrap) wrap.style.display = 'none';
+      if (applyWrap) applyWrap.style.display = 'none';
+    }
+  }
+  function closeAccountMgr() {
+    $('accountMgrMask').style.display = 'none';
+  }
+  async function renderAccountList() {
+    const box = $('acctList');
+    if (!box) return;
+    box.innerHTML = '<div class="device-loading">加载中…</div>';
+    try {
+      const d = await SKD.adminAccounts();
+      if (!d || d.ok !== true) { box.innerHTML = '<div class="device-loading">无权访问</div>'; return; }
+      const rows = d.accounts || [];
+      if (!rows.length) { box.innerHTML = '<div class="device-loading">暂无账号</div>'; return; }
+      const isInitial = AUTH.role === 'initial';
+      box.innerHTML = rows.map(r => {
+        const role = r.role || 'regular';
+        const badgeClass = role === 'initial' ? 'init' : role === 'certified' ? 'cert' : 'normal';
+        // 角色操作（授权 / 撤销）
+        let actionBtn = '';
+        if (role !== 'initial') {
+          if (role === 'certified') {
+            actionBtn += '<button class="dev-act revoke" onclick="Reader.openRoleConfirm(\'' + escapeHtml(r.username) + '\',\'revoke\')">撤销</button>';
+          } else {
+            actionBtn += '<button class="dev-act grant" onclick="Reader.openRoleConfirm(\'' + escapeHtml(r.username) + '\',\'grant\')">授权</button>';
+          }
+        }
+        // 作者身份待认证：初始管理员可批准 / 驳回（同样先弹确认窗）
+        // author_request 现为对象 { penName, requested_at }，兼容旧的纯字符串写法
+        const reqPen = (r.author_request
+          ? (typeof r.author_request === 'string' ? r.author_request : (r.author_request.penName || ''))
+          : '');
+        let reqBtn = '';
+        if (isInitial && reqPen) {
+          reqBtn += '<button class="dev-act grant" onclick="Reader.openAuthorConfirm(\'' + escapeHtml(r.username) + '\',\'approve\')">认证笔名</button>';
+          reqBtn += '<button class="dev-act revoke" onclick="Reader.openAuthorConfirm(\'' + escapeHtml(r.username) + '\',\'reject\')">驳回</button>';
+        }
+        const authorMeta = r.author
+          ? '笔名：' + escapeHtml(r.author)
+          : (reqPen ? '申请笔名：' + escapeHtml(reqPen) + '（待认证）' : '未关联作者');
+        return '<div class="device-row">' +
+          '<div class="dev-main"><div class="dev-id">' + escapeHtml(r.username) + ' <span class="dev-badge ' + badgeClass + '">' + (ROLE_LABEL[role] || role) + '</span></div>' +
+          '<div class="dev-meta">注册 ' + escapeHtml(r.created_at || '-') + ' · ' + authorMeta + '</div></div>' +
+          '<div class="dev-act-wrap">' + actionBtn + reqBtn + '</div>' +
+          '</div>';
+      }).join('');
+    } catch (e) {
+      box.innerHTML = '<div class="device-loading">加载失败</div>';
+    }
+  }
+  async function setAccountRole(target, action) {
+    try {
+      const res = await SKD.setAccountRole(target, action);
+      if (res && res.ok === true) {
+        syncAdminUI();           // 若操作的是本账号，按钮文案即时更新
+        renderAccountList();     // 刷新列表
+      } else {
+        alert('操作失败：' + ((res && res.error) || '未知错误'));
+      }
+    } catch (e) {
+      alert('网络错误，请重试');
+    }
+  }
+  // 认证管理员：申请关联作者身份（笔名），由初始管理员审批
+  async function requestAuthor() {
+    const input = $('authorPenName');
+    const status = $('authorApplyStatus');
+    const pen = (input && input.value || '').trim();
+    if (!pen) { if (status) status.textContent = '请输入笔名'; return; }
+    if (!status) return;
+    status.textContent = '提交中…';
+    const res = await SKD.authorRequest(pen);
+    if (res && res.ok) {
+      status.textContent = '已提交申请，等待初始管理员认证 ✓';
+      if (input) input.value = '';
+      await SKD.me();   // 刷新本地 author_request 状态
+      renderAuthorApply();
+    } else {
+      status.textContent = '提交失败：' + ((res && res.error) || '未知错误');
+    }
+  }
+  // 初始管理员：批准 / 驳回作者身份申请
+  async function approveAuthor(target, action) {
+    const res = await SKD.authorApprove(target, action);
+    if (res && res.ok) { renderAccountList(); }
+    else { alert('操作失败：' + ((res && res.error) || '未知错误')); }
+  }
+  /* ---------- 账号管理操作确认窗 ----------
+     初始管理员执行「授权 / 撤销认证管理员」「认证 / 驳回笔名」前，先弹出独立确认窗口，
+     避免误触。confirmRoleAction 统一派发到实际处理函数。 */
+  let pendingRoleOp = null;   // { target, action, kind: 'role' | 'author' }
+  function openRoleConfirm(target, action) {
+    pendingRoleOp = { target, action, kind: 'role' };
+    const grant = action === 'grant';
+    $('roleConfirmTitle').textContent = grant ? '授予认证管理员' : '撤销认证管理员';
+    $('roleConfirmMsg').innerHTML = '确认将用户「<b>' + escapeHtml(target) + '</b>」'
+      + (grant ? '授予「认证管理员」权限吗？' : '的「认证管理员」权限撤销吗？')
+      + '<br><span style="font-size:12px;color:var(--ink-3)">'
+      + (grant ? '授权后该用户可编辑站点内全部作品，并可提交笔名申请。'
+               : '撤销后该用户降为普通用户，仅能在本机编辑。')
+      + '</span>';
+    const ok = $('roleConfirmOk');
+    if (ok) ok.textContent = grant ? '确认授权' : '确认撤销';
+    $('roleConfirmMask').style.display = 'flex';
+  }
+  function openAuthorConfirm(target, action) {
+    pendingRoleOp = { target, action, kind: 'author' };
+    const approve = action === 'approve';
+    $('roleConfirmTitle').textContent = approve ? '认证作者笔名' : '驳回笔名申请';
+    $('roleConfirmMsg').innerHTML = '确认' + (approve ? '认证' : '驳回') + '用户「<b>' + escapeHtml(target) + '</b>」的'
+      + (approve ? '笔名申请吗？<br><span style="font-size:12px;color:var(--ink-3)">认证后该用户新建的作品将自动归属其笔名展示。</span>'
+                 : '笔名申请吗？');
+    const ok = $('roleConfirmOk');
+    if (ok) ok.textContent = approve ? '确认认证' : '确认驳回';
+    $('roleConfirmMask').style.display = 'flex';
+  }
+  function closeRoleConfirm() {
+    pendingRoleOp = null;
+    $('roleConfirmMask').style.display = 'none';
+  }
+  async function confirmRoleAction() {
+    const op = pendingRoleOp;
+    closeRoleConfirm();
+    if (!op) return;
+    if (op.kind === 'role') { await setAccountRole(op.target, op.action); }
+    else { await approveAuthor(op.target, op.action); }
+  }
+  // 渲染认证管理员的「关联作者身份」面板（按本地 AUTH.author / author_request 状态切换）
+  function renderAuthorApply() {
+    const status = $('authorApplyStatus');
+    const input = $('authorPenName');
+    const submit = $('authorApplySubmit');
+    if (!status) return;
+    const reqPen = (AUTH.author_request && AUTH.author_request.penName) || '';
+    if (AUTH.author) {
+      status.innerHTML = '已关联作者身份：<b>' + escapeHtml(AUTH.author) + '</b>（你新建的作品将归属此笔名展示）';
+      if (input) input.style.display = 'none';
+      if (submit) submit.style.display = 'none';
+    } else if (reqPen) {
+      status.textContent = '申请已提交：笔名「' + reqPen + '」，等待初始管理员认证…';
+      if (input) input.style.display = 'none';
+      if (submit) submit.style.display = 'none';
+    } else {
+      status.textContent = '填写你希望关联的作品笔名，提交后由初始管理员认证。';
+      if (input) input.style.display = 'block';
+      if (submit) submit.style.display = 'inline-flex';
+    }
+  }
+  async function logout() {
+    await SKD.logout();
+    AUTH.username = null; AUTH.role = null; ADMIN = false;
+    $('accountMgrMask').style.display = 'none';
+    syncAdminUI();
+    renderShelf();
+    if (D) renderDetail(D.id);
+    renderModeSwitch();   // 退出登录后不可能处于沙盒：同步移除警示条
+    flashAdmin('已退出登录');
+  }
+
+  /* ---------- 站点公告（右侧小窗 + 浮窗，编辑仅管理员） ---------- */
+  // 富文本公告：选中内容后单独设置字号/颜色，存为 class 化 <span> 标签（安全可白名单化）。
+  // 字号：f-s/f-m/f-l/f-xl；颜色：c-black/c-white/c-red。
+  // 公告图片 src 白名单：内嵌 data URI（保存时服务端解码为静态文件）、
+  // 同域 /assets/ 路径（已归一化的图）、https 外链。其余（javascript: 等）一律拒绝。
+  function isValidAnnImgSrc(src) {
+    return /^data:image\//i.test(src) || /^https:\/\//i.test(src) || /^\/assets\//i.test(src);
+  }
+  // 公告 HTML 净化：仅放行 <span class="f-*/c-*">、<br> 与 <img src=白名单>，杜绝 XSS。
+  function sanitizeAnnHtml(html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html || '';
+    const walk = (node) => {
+      Array.from(node.childNodes).forEach(child => {
+        if (child.nodeType !== 1) return;
+        const tag = child.tagName.toLowerCase();
+        if (tag === 'img') {
+          const src = child.getAttribute('src') || '';
+          if (isValidAnnImgSrc(src)) {
+            const img = document.createElement('img');
+            img.setAttribute('src', src);
+            child.parentNode.replaceChild(img, child);
+          } else {
+            child.remove();   // 非法图片（javascript: 等）直接丢弃
+          }
+        } else if (tag === 'span') {
+          const cls = (child.getAttribute('class') || '').split(/\s+/).filter(c =>
+            /^f-(s|m|l|xl)$/.test(c) || /^c-(black|white|red)$/.test(c));
+          if (cls.length) child.setAttribute('class', cls.join(' '));
+          else child.removeAttribute('class');
+          Array.from(child.attributes).forEach(a => { if (a.name !== 'class') child.removeAttribute(a.name); });
+          walk(child);
+        } else if (tag === 'br') {
+          Array.from(child.attributes).forEach(a => child.removeAttribute(a.name));
+        } else if (tag === 'script' || tag === 'style') {
+          child.remove();   // 整段丢弃，含内部文字（防 XSS 注入）
+        } else {
+          walk(child);  // 先净化其子孙
+          const parent = child.parentNode;   // 再脱去非法标签，保留内部已净化的内容
+          while (child.firstChild) parent.insertBefore(child.firstChild, child);
+          parent.removeChild(child);
+        }
+      });
+    };
+    walk(tpl.content);
+    return tpl.innerHTML;
+  }
+  // 渲染用 HTML：已是 HTML → 净化；旧版纯文本（含 \n）→ 转义 + 换行。
+  function annHtml(raw) {
+    if (!raw) return '';
+    if (/<[a-z]/.test(raw)) return sanitizeAnnHtml(raw);
+    return escapeHtml(raw).replace(/\n/g, '<br>');
+  }
+  // 公告数据取自 RAW.announcement（与作品目录同源，由 GET /api/data 下发）
+  function getAnnounce() {
+    const a = activeAnn();
+    return {
+      title: typeof a.title === 'string' ? a.title : '',
+      content: typeof a.content === 'string' ? a.content : '',
+      updatedAt: typeof a.updatedAt === 'string' ? a.updatedAt : '',
+    };
+  }
+  function renderAnnouncement() {
+    const a = getAnnounce();
+    const titleEl = $('annTitle');
+    const view = $('annView');
+    const updated = $('annUpdated');
+    const wTitle = $('annWidgetTitle');
+    const wPrev = $('annWidgetPreview');
+    if (titleEl) titleEl.textContent = a.title ? a.title : '站点公告';
+    // 浮窗正文：净化后的 HTML 直接渲染（含选中段的字号/颜色 span）
+    if (view) {
+      const html = annHtml(a.content);
+      if (!a.content && !a.title) {
+        view.innerHTML = `<div class="ann-empty">暂无公告。${ADMIN ? '点击右上角「编辑」发布第一条公告。' : ''}</div>`;
+      } else if (html) {
+        view.innerHTML = `<div class="ann-content">${html}</div>`;
+      } else {
+        view.innerHTML = `<div class="ann-empty">（内容为空）</div>`;
+      }
+    }
+    // 底部更新时间
+    if (updated) updated.textContent = a.updatedAt ? '更新于 ' + a.updatedAt : '';
+    // 右侧小窗预览：渲染净化 HTML（颜色可见），由 CSS 行截断
+    if (wTitle) wTitle.textContent = a.title ? a.title : '站点公告';
+    if (wPrev) {
+      const hasC = (a.content || '').trim().length > 0;
+      // 小窗预览为文字摘要，去掉图片标签避免布局异常
+      wPrev.innerHTML = hasC ? stripAnnImgs(annHtml(a.content)) : (a.title ? '点击查看详情 ›' : '暂无公告，点击查看');
+    }
+    // 编辑按钮按管理员态显隐（非管理员不展示编辑入口）
+    const editBtn = $('annEditBtn');
+    if (editBtn) editBtn.style.display = ADMIN ? 'inline-flex' : 'none';
+  }
+  function openAnnouncement() {
+    $('annMask').style.display = 'flex';
+    cancelAnnEdit();        // 打开时强制回到查看态
+    renderAnnouncement();
+  }
+  function closeAnnouncement(e) {
+    if (e && e.target !== e.currentTarget) return;  // 仅点击遮罩本身才关闭
+    $('annMask').style.display = 'none';
+    cancelAnnEdit();
+  }
+  // 把当前选区（须在内容编辑框内）包成 <span class="..."> 并应用所选样式
+  function wrapAnnSelection(classes) {
+    const ed = $('annContentInput');
+    if (!ed) return false;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) { flash('请先选中要设置的文字'); return false; }
+    const range = sel.getRangeAt(0);
+    if (!ed.contains(range.commonAncestorContainer)) { flash('请选中公告内容内的文字'); return false; }
+    const span = document.createElement('span');
+    span.className = classes.join(' ');
+    span.appendChild(range.extractContents());
+    range.insertNode(span);
+    sel.removeAllRanges();
+    return true;
+  }
+  // 选中文字后设置字号/颜色（class 化，安全可净化）
+  function setAnnSelectionFormat(kind, val) {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const cls = kind === 'fs' ? ('f-' + val) : ('c-' + val);
+    wrapAnnSelection([cls]);
+  }
+  // 清除选中文字的 span 格式（保留文字与换行）
+  function clearAnnSelectionFormat() {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const ed = $('annContentInput');
+    if (!ed) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) { flash('请先选中要清除格式的文字'); return; }
+    const range = sel.getRangeAt(0);
+    if (!ed.contains(range.commonAncestorContainer)) return;
+    const frag = range.extractContents();
+    const spans = [];
+    (function collect(n) {
+      if (n.nodeType === 1 && n.tagName === 'SPAN') spans.push(n);
+      else if (n.nodeType === 1) Array.from(n.childNodes).forEach(collect);
+    })(frag);
+    spans.forEach(s => {
+      const p = s.parentNode;
+      while (s.firstChild) p.insertBefore(s.firstChild, s);
+      p.removeChild(s);
+    });
+    range.insertNode(frag);
+    sel.removeAllRanges();
+  }
+  // 去掉 HTML 中的 <img> 标签（小窗文字预览用）
+  function stripAnnImgs(html) {
+    return (html || '').replace(/<img\b[^>]*>/gi, '');
+  }
+  // 在公告编辑框内插入图片（src 经白名单校验），优先插入到当前选区，否则追加到末尾
+  function insertAnnImage(src) {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    if (!isValidAnnImgSrc(src)) { flash('不支持的图片来源'); return; }
+    const ed = $('annContentInput');
+    if (!ed) return;
+    const img = document.createElement('img');
+    img.setAttribute('src', src);
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed &&
+        ed.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      range.insertNode(img);
+      img.after(document.createTextNode('​'));  // 图后零宽空格便于继续输入
+      sel.removeAllRanges();
+    } else {
+      ed.appendChild(img);
+      ed.appendChild(document.createTextNode('​'));
+    }
+  }
+  // 切换图片面板显隐
+  function toggleAnnImgPanel() {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const p = $('annImgPanel');
+    if (p) p.style.display = p.style.display === 'none' ? 'flex' : 'none';
+  }
+  // 从 https 链接插入图片
+  function insertAnnImageFromUrl() {
+    const inp = $('annImgUrl');
+    const url = (inp && inp.value || '').trim();
+    if (!/^https:\/\//i.test(url)) { flash('仅支持 https 图片链接'); return; }
+    insertAnnImage(url);
+    if (inp) inp.value = '';
+    const p = $('annImgPanel'); if (p) p.style.display = 'none';
+  }
+  // 本地选图 → 读为 data URI → 插入（保存时服务端会解码为静态文件）
+  function onAnnImgFile(e) {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    if (!/^image\//.test(f.type)) { flash('请选择图片文件'); return; }
+    const r = new FileReader();
+    r.onload = () => {
+      insertAnnImage(r.result);
+      const p = $('annImgPanel'); if (p) p.style.display = 'none';
+      const fi = $('annImgFile'); if (fi) fi.value = '';
+    };
+    r.readAsDataURL(f);
+  }
+  function toggleAnnEdit() {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const edit = $('annEdit'), view = $('annView'), btn = $('annEditBtn');
+    if (!edit || !view) return;
+    if (edit.style.display !== 'none') { cancelAnnEdit(); return; }  // 已在编辑态 → 收起
+    const a = getAnnounce();
+    $('annTitleInput').value = a.title || '';
+    $('annContentInput').innerHTML = annHtml(a.content);  // 载入为可编辑 HTML
+    edit.style.display = 'block';
+    view.style.display = 'none';
+    btn.textContent = '收起';
+    setTimeout(() => $('annContentInput').focus(), 50);
+  }
+  function cancelAnnEdit() {
+    const edit = $('annEdit'), view = $('annView'), btn = $('annEditBtn');
+    if (edit) edit.style.display = 'none';
+    if (view) view.style.display = 'block';
+    if (btn) { btn.textContent = '编辑'; btn.style.display = ADMIN ? 'inline-flex' : 'none'; }
+  }
+  async function saveAnnouncement() {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const title = $('annTitleInput').value.trim();
+    const content = sanitizeAnnHtml($('annContentInput').innerHTML);  // 净化后再存储
+    // 本地模式：仅写入本机 localStorage 快照，不触碰后端
+    if (getEditMode() === 'local') {
+      const snap = ensureLocal();
+      snap.announcement = { title, content };
+      saveLocalData(snap);
+      cancelAnnEdit();
+      renderAnnouncement();
+      flashAdmin('已保存到本机（仅本地可见）');
+      return;
+    }
+    const saveBtn = $('annSaveBtn');
+    const oldText = saveBtn.textContent;
+    saveBtn.disabled = true; saveBtn.textContent = '保存中…';
+    let res;
+    try {
+      res = await fetch('/api/announcement', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ announcement: { title, content } })
+      });
+    } catch (err) {
+      saveBtn.disabled = false; saveBtn.textContent = oldText;
+      flashAdmin('保存失败（网络错误）');
+      return;
+    }
+    saveBtn.disabled = false; saveBtn.textContent = oldText;
+    if (!res.ok) {
+      flashAdmin('保存失败' + (res.status === 403 ? '（无权限）' : ''));
+      return;
+    }
+    const d = await res.json().catch(() => null);
+    if (!d || !d.ok) { flashAdmin('保存失败'); return; }
+    // 更新本地数据模型并立即重绘（下次轮询也会同步给其他终端）
+    if (!RAW.announcement) RAW.announcement = {};
+    RAW.announcement = d.announcement;
+    cancelAnnEdit();
+    renderAnnouncement();
+    flashAdmin('公告已更新 ✓');
+  }
+
+  /* ---------- 公开 API ---------- */
+  window.Reader = {
+    goShelf() { renderShelf(); showView('shelf'); },
+    goNewWork() {
+      if (!ADMIN) {
+        flashAdmin(AUTH.username && AUTH.role === 'certified' && !AUTH.author
+          ? '你的账号尚未关联作者身份，需由初始管理员认证笔名后才能新建作品'
+          : '请先以管理员身份登录');
+        return;
+      }
+      location.href = 'edit.html?work=new';
+    },
+    goDetail(workId) { renderDetail(workId); showView('detail'); },
+    async openChapter(idx, fromDrawer) {
+      if (fromDrawer) closeDrawer();
+      await renderReader(idx);
+      showView('reader');
+    },
+    async startReading() { await renderReader(1); showView('reader'); },
+    async continueReading() {
+      const saved = getProgress(curWorkId) || 1;  // 取当前作品的在读章节
+      await renderReader(saved); showView('reader');
+    },
+    async prevChapter() { if (curChapter > 1) { await renderReader(curChapter - 1); window.scrollTo(0, 0); } },
+    async nextChapter() { const n = curChapter + 1; if (D.chapters.find(x => x.index === n)) { await renderReader(n); window.scrollTo(0, 0); } },
+    openDrawer, closeDrawer, toggleSettings, toggleTheme,
+    rateCurrent, clearCurrentRating,
+    openAnnouncement, closeAnnouncement, toggleAnnEdit, cancelAnnEdit, saveAnnouncement,
+    setAnnSelectionFormat, clearAnnSelectionFormat,
+    toggleAnnImgPanel, insertAnnImageFromUrl, onAnnImgFile,
+    setTheme(t) { applyTheme(t); },
+    editCurrent() {
+      if (!ADMIN) {
+        flashAdmin(AUTH.username && AUTH.role === 'certified' && !AUTH.author
+          ? '你的账号尚未关联作者身份，需由初始管理员认证笔名后才能编辑作品'
+          : '请先以管理员身份登录');
+        return;
+      }
+      if (D && !canEditWork(D)) { flashAdmin('你没有这部作品的编辑权限（仅初始管理员或本部作品的创建者账号可编辑）'); return; }
+      // 先合并当前编辑保存的数据，确保打开的是最新版
+      mergeEdit();
+      // 跳转编辑页：query 在前、hash 在后，否则 URLSearchParams 读不到 work
+      location.href = 'edit.html?work=' + encodeURIComponent(curWorkId) + '#ch' + curChapter;
+    },
+    toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout, setEditMode,
+    openAccountMgr, closeAccountMgr, setAccountRole,
+    openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction,
+    requestAuthor, approveAuthor
+  };
+
+  /* 兼容旧数据：早期 skd_progress 存的是全局数字（非按作品），
+     首次加载时把它迁移成 { [currentWorkId]: 旧值 } 结构，避免覆盖其他作品。 */
+  function migrateProgress() {
+    const raw = localStorage.getItem(LS.progress);
+    if (!raw) return;
+    let val;
+    try { val = JSON.parse(raw); } catch (e) { return; }
+    if (typeof val === 'number') {           // 旧格式：纯数字
+      const migrated = {};
+      migrated[curWorkId] = val;
+      localStorage.setItem(LS.progress, JSON.stringify(migrated));
+    }
+    // 已是对象则不动
+  }
+
+  /* ---------- 初始化 ---------- */
+  // 记录上次服务端状态指纹，仅在状态变化时重建渲染（避免无谓刷新）
+  let _lastVersion = '';
+
+  // 近实时同步：轮询 / 切回标签页时调用。
+  // 比对数据文件版本号，变化才拉取完整数据并重绘（不打断阅读）。
+  // 因数据文件 = 唯一真源，人人下载同一份 → 天然一套数据。
+  async function pollData(force) {
+    const v = await SKD.getDataVersion();
+    if (!v) return;
+    if (!force && v === _lastVersion) return;   // 无变化，跳过
+    const first = !_lastVersion;                // 首轮不弹提示（那只是初始化）
+    const d = await SKD.getData();
+    if (!d) return;
+    const keepId = D && D.id;                   // 记住当前正在看的作品，刷新后不跳走
+    window.NOVEL_DATA = d;   // 覆盖脚本加载时的值
+    RAW = d;
+    AUTH_IDENTITIES = d.authorIdentities || [];
+    _lastVersion = v;
+    _lastSyncAt = new Date();
+    renderAnnouncement();   // 公告可能随目录一起更新，重绘小窗与浮窗
+    window.NOVEL_CONTENT = {};   // 清空正文缓存，下次阅读按需拉取最新
+    const locksChanged = syncRatedLocks();   // 比对服务端 epoch，释放已被清空作品的本地锁
+    rebuildWorks();          // 先刷新数据模型（三个视图共用）
+    if (keepId) { const nd = WORKS.find(w => w.id === keepId); if (nd) D = nd; }
+    // 按当前所在视图就地刷新：其他终端的改动不再需要手动刷新页面
+    const cur = ['shelf', 'detail', 'reader'].find(n => $('view-' + n) && $('view-' + n).classList.contains('active')) || 'shelf';
+    if (cur === 'shelf') {
+      renderShelf();                       // 书架：立即重绘
+    } else if (cur === 'detail') {
+      if (D && D.id) renderDetail(D.id);   // 详情/目录：重绘以反映他人改动
+      if (locksChanged) renderRatingBlock();
+    } else {
+      // 阅读态：不打断阅读，但把本节正文就地换成最新（保留滚动位置）
+      if (D && D.id) {
+        const y = window.scrollY;
+        const chs = D.chapters || [];
+        const idx = chs.some(c => c.index === curChapter) ? curChapter
+                  : (chs[0] ? chs[0].index : 1);   // 当前章被其他终端删掉时回退到首章
+        await renderReader(idx);
+        window.scrollTo(0, y);
+      }
+      if (locksChanged) renderRatingBlock();
+    }
+    renderSyncStamp();
+    if (!first) showSyncToast('已同步其他终端的改动 ✓');
+  }
+
+  async function init() {
+    _lastVersion = await SKD.getDataVersion() || '';   // 记初始版本，避免首轮误拉
+    // 启动即拉取服务端数据（含 authorIdentities 等运行时注入字段），覆盖静态快照
+    const d0 = await SKD.getData();
+    if (d0) {
+      window.NOVEL_DATA = d0;
+      RAW = d0;
+      AUTH_IDENTITIES = d0.authorIdentities || [];
+    }
+    applyTheme(localStorage.getItem(LS.theme) || 'light');
+    applyReadingPrefs();
+    migrateProgress();                        // 旧进度数据迁移（必须在读取进度前）
+    // 读取服务端会话中的登录态（账号角色），并据此派生本地写权限标志
+    await SKD.me();
+    ADMIN = canWriteSite();
+    // 读取评分开放配置（决定是否向非管理员展示评分控件）
+    RATING_OPEN = (await SKD.getRatingConfig()).open || false;
+    syncRatedLocks();   // 初始化即比对服务端 epoch，释放已被清空作品的本地锁
+    // 首次访问（从未选过编辑范围）→ 显式落盘为「站点」，与默认值一致，便于后续判断
+    if (canWriteSite() && !localStorage.getItem(LS_MODE)) localStorage.setItem(LS_MODE, 'site');
+    _lastSyncAt = new Date();
+    renderShelf();
+    showView('shelf');   // 初始化品牌名（书架态显示「OP文学社」），避免首屏闪现旧标题
+    syncAdminUI();
+    renderSandboxBar();   // 若处于本机沙盒，立即挂警示条
+    renderSyncStamp();    // 左下角同步时间戳
+    // 若编辑器有保存过修改，则合并到运行数据
+    mergeEdit();
+    if (D) renderDetail(D.id); // 刷新详情页使编辑按钮按模式显隐
+    renderAnnouncement();      // 渲染公告小窗 + 浮窗（按管理员态显隐编辑按钮）
+
+    // 字号/行距事件
+    document.querySelectorAll('#fsSeg button').forEach(b => b.addEventListener('click', () => {
+      localStorage.setItem(LS.fs, b.dataset.fs); applyReadingPrefs();
+    }));
+    document.querySelectorAll('#lhSeg button').forEach(b => b.addEventListener('click', () => {
+      localStorage.setItem(LS.lh, b.dataset.lh); applyReadingPrefs();
+    }));
+    // 公告富文本编辑：让内容框回车产生 <br> 而非 <div>（便于白名单净化）
+    try { document.execCommand('defaultParagraphSeparator', false, 'br'); } catch (e) {}
+    // 公告图片：本地选图 → data URI 插入（保存时服务端解码为静态文件）
+    const annImgFile = document.getElementById('annImgFile');
+    if (annImgFile) annImgFile.addEventListener('change', onAnnImgFile);
+
+    // 书架筛选：创作者下拉
+    const fAuthor = $('filterAuthor');
+    if (fAuthor) fAuthor.addEventListener('change', e => { filterAuthor = e.target.value; renderShelf(); });
+    // 书架筛选：连载/完结 分段按钮
+    document.querySelectorAll('#filterStatus button').forEach(b => b.addEventListener('click', () => {
+      filterStatus = b.dataset.status; renderShelf();
+    }));
+    // 书架排序：评分 高→低 / 低→高
+    document.querySelectorAll('#filterSort button').forEach(b => b.addEventListener('click', () => {
+      filterSort = b.dataset.sort; renderShelf();
+    }));
+    // 重置筛选与排序
+    const fReset = $('filterReset');
+    if (fReset) fReset.addEventListener('click', () => {
+      filterAuthor = 'all'; filterStatus = 'all'; filterSort = 'default'; renderShelf();
+    });
+
+    // 滚动进度
+    window.addEventListener('scroll', () => {
+      if ($('view-reader').classList.contains('active')) updateProgress();
+    }, { passive: true });
+
+    // 点击空白关闭设置面板
+    document.addEventListener('click', e => {
+      const pop = $('settingsPop');
+      if (pop.classList.contains('open') && !pop.contains(e.target)) pop.classList.remove('open');
+    });
+
+    // 键盘翻章
+    document.addEventListener('keydown', e => {
+      if (!$('view-reader').classList.contains('active')) return;
+      if (e.key === 'ArrowLeft') Reader.prevChapter();
+      if (e.key === 'ArrowRight') Reader.nextChapter();
+      if (e.key === 'Escape') { closeDrawer(); $('settingsPop').classList.remove('open'); }
+    });
+
+    // 近实时同步：每 10s 轮询一次；切回标签页立即拉取，使其他终端的修改即时可见
+    setInterval(() => pollData(), 10000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollData(); });
+    // 阅读/浏览时滚动到底也不触发，靠上面的定时轮询即可；此处再加窗口 focus 兜底
+    window.addEventListener('focus', () => pollData());
+  }
+  document.addEventListener('DOMContentLoaded', init);
+})();

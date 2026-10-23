@@ -1,0 +1,16 @@
+[Unit]
+Description=Novel Reader (static + Flask API, port 8082)
+After=network.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/novel-reader
+ExecStart=/usr/bin/python3 app.py
+Restart=always
+RestartSec=3
+StandardOutput=append:/opt/novel-reader/server.log
+StandardError=append:/opt/novel-reader/server.log
+
+[Install]
+WantedBy=multi-user.target

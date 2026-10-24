@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="app-base" content="{{ app_base }}">
+<title>故事接龙 · Story Relay</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ app_base }}/static/style.css?v=13">
+</head>
+<body>
+
+<!-- 顶栏 -->
+<header class="topbar">
+  <!-- 站点菜单（与主站一致的站点导航） -->
+  <div class="site-nav">
+    <button class="icon-btn site-nav-btn" type="button" aria-label="站点菜单" aria-haspopup="true" aria-expanded="false" onclick="toggleSiteNav(this,event)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+    </button>
+    <div class="site-nav-menu" role="menu" aria-label="站点导航">
+      <a class="site-nav-item" href="/" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v9h5v-5h4v5h5v-9"/></svg>
+        <span>主站</span>
+      </a>
+      <a class="site-nav-item" href="/tagbattle/" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="3"/><line x1="7" y1="12" x2="11" y2="12"/><line x1="13" y1="10" x2="13" y2="14"/><circle cx="16.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+        <span>小游戏</span>
+      </a>
+      <a class="site-nav-item is-active" href="/storyrelay/" role="menuitem" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.6 3.4a2.1 2.1 0 0 1 3 3L7.4 18.6 3 20l1.4-4.4Z"/></svg>
+        <span>写作接龙</span>
+      </a>
+    </div>
+  </div>
+  <div class="brand" onclick="App.go('home', '/')">
+    <svg class="crest" viewBox="0 0 100 56" fill="none">
+      <path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2"/>
+      <line x1="50" y1="40" x2="50" y2="52" stroke-width="2"/>
+      <circle cx="50" cy="52" r="2.5"/>
+    </svg>
+    <div class="name">故事<em>接龙</em></div>
+    <span class="tag">Story Relay</span>
+  </div>
+  <div class="top-actions">
+    <button class="icon-btn" id="dmBtn" title="私信" onclick="App.goMessages()" style="display:none">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span id="dmBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:var(--danger);color:#fff;font-size:10px;border-radius:10px;padding:1px 5px;"></span>
+    </button>
+    <button class="btn primary sm" id="newStoryBtn" onclick="App.openCreateStory()" style="display:none">＋ 创建接龙</button>
+    <button class="icon-btn" title="切换昼夜" onclick="App.toggleTheme()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+    <button class="btn sm" id="authBtn" onclick="App.openAuth()">登录 / 注册</button>
+    <button class="btn sm" id="meBtn" onclick="App.goProfileMe()" style="display:none"></button>
+  </div>
+</header>
+
+<!-- 视图：首页 -->
+<section class="view active" id="view-home">
+  <div class="wrap">
+    <div class="hero">
+      <div class="eyebrow">Collaborative Storytelling</div>
+      <h1>故 事 接 龙</h1>
+      <div class="sub">一人起头，众人接力；每个节点都可分叉，最终拼成属于你们的故事</div>
+      <div class="divider"></div>
+    </div>
+    <div class="filterbar">
+      <input class="search-input" id="searchInput" placeholder="搜索接龙标题 / 标签 / 简介…" oninput="App.debounceSearch()">
+      <div class="seg" id="sortSeg">
+        <button data-sort="new" class="active" onclick="App.setSort('new',this)">最新</button>
+        <button data-sort="hot" onclick="App.setSort('hot',this)">最热</button>
+        <button data-sort="active" onclick="App.setSort('active',this)">最活跃</button>
+      </div>
+    </div>
+    <div class="shelf-grid" id="storyGrid"></div>
+  </div>
+  <div class="footer">故事接龙 · Story Relay ｜ 朋友 / 班级 / 团队轻量共创</div>
+</section>
+
+<!-- 视图：接龙详情 -->
+<section class="view" id="view-story">
+  <div class="wrap" id="storyView"></div>
+</section>
+
+<!-- 视图：写作页 -->
+<section class="view" id="view-write">
+  <div class="wrap" id="writeView"></div>
+</section>
+
+<!-- 视图：创建接龙 -->
+<section class="view" id="view-create">
+  <div class="wrap" id="createView"></div>
+</section>
+
+<!-- 视图：编辑接龙 -->
+<section class="view" id="view-edit">
+  <div class="wrap" id="editView"></div>
+</section>
+
+<!-- 视图：拼接阅读 -->
+<section class="view" id="view-read">
+  <div class="reader-shell" id="readView"></div>
+</section>
+
+<!-- 视图：个人主页 -->
+<section class="view" id="view-profile">
+  <div class="wrap" id="profileView"></div>
+</section>
+
+<!-- 视图：私信 -->
+<section class="view" id="view-messages">
+  <div class="wrap" id="messagesView"></div>
+</section>
+
+<!-- 弹窗容器（动态注入） -->
+<div id="modalRoot"></div>
+<div class="toast" id="toast"></div>
+
+<!-- 站点菜单开关（与主站一致） -->
+<script>
+(function(){
+  window.toggleSiteNav = function(btn, e){
+    if (e) e.stopPropagation();
+    var nav = btn.closest('.site-nav');
+    if (!nav) return;
+    var open = nav.classList.toggle('open');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  document.addEventListener('click', function(e){
+    document.querySelectorAll('.site-nav.open').forEach(function(nav){
+      if (!nav.contains(e.target)) {
+        nav.classList.remove('open');
+        var b = nav.querySelector('.site-nav-btn'); if (b) b.setAttribute('aria-expanded','false');
+      }
+    });
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.site-nav.open').forEach(function(nav){
+        nav.classList.remove('open');
+        var b = nav.querySelector('.site-nav-btn'); if (b) b.setAttribute('aria-expanded','false');
+      });
+    }
+  });
+})();
+</script>
+<script src="{{ app_base }}/static/app.js?v=13"></script>
+</body>
+</html>

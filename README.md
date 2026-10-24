@@ -8,27 +8,30 @@ opliterature-deploy/
 ├── opt/
 │   ├── novel-reader/       主站 OP文学社阅读器（静态页 + Flask API）
 │   ├── novel-reader-api/   主站配套 API 服务
-│   └── tag-battle/         ACGN Tag 大师（标签对决小游戏）
+│   ├── tag-battle/         ACGN Tag 大师（标签对决小游戏）
+│   └── story-relay/        故事接龙 Story Relay（多人协作续写）
 ├── etc/                    systemd unit / nginx 配置备份
 ├── var/                    运行数据
 └── requirements.txt
 ```
 
-## 三个应用
+## 四个应用
 
 | 应用 | systemd 服务 | 监听端口 | 对外访问 |
 |---|---|---|---|
 | novel-reader | `novel-reader.service` | `0.0.0.0:8086` | `https://www.opliterature.com/` |
 | tag-battle | `tag-battle.service` | `0.0.0.0:8087` | `https://www.opliterature.com/tagbattle/` |
+| story-relay | `story-relay.service` | `0.0.0.0:8088` | `https://www.opliterature.com/storyrelay/` |
 | novel-reader-api | `novel-reader-api.service` | `127.0.0.1:8085` | 仅本机调用，不对外 |
 
 > 注意：`novel-reader.service` 的 unit 描述里写的是 "port 8082"，那是**过时描述**，实际监听 8086。以 `ss -ltnp` 为准。
 
-nginx 关键路由（`/etc/nginx/conf.d/`）：
+nginx 关键路由（`/etc/nginx/sites-available/novel-reader`）：
 
 ```nginx
-location /            { proxy_pass http://127.0.0.1:8086; }   # 主站
-location /tagbattle/  { proxy_pass http://127.0.0.1:8087/; }  # 小游戏（带尾斜杠，剥前缀）
+location /              { proxy_pass http://127.0.0.1:8086; }   # 主站
+location /tagbattle/    { proxy_pass http://127.0.0.1:8087/; }  # 小游戏（带尾斜杠，剥前缀）
+location /storyrelay/   { proxy_pass http://127.0.0.1:8088/; }  # 写作接龙（带尾斜杠，剥前缀）
 ```
 
 各应用自己的详细说明见：`opt/tag-battle/README.md`、`opt/novel-reader/DEPLOY-README.md`。
@@ -38,6 +41,10 @@ location /tagbattle/  { proxy_pass http://127.0.0.1:8087/; }  # 小游戏（带�
 ```bash
 # 小游戏（在项目目录内）
 cd opt/tag-battle && bash deploy.sh          # 同步代码并重启，保留 tags.db
+bash deploy.sh --full                        # 连 venv 一起重建
+
+# 写作接龙（在项目源码目录 E:\新建文件夹\vibe\op文学社\story-relay 内）
+bash deploy.sh                               # 同步代码并重启，保留 story_relay.db 与上传封面
 bash deploy.sh --full                        # 连 venv 一起重建
 
 # 主站

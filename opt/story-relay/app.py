@@ -1,0 +1,1095 @@
+# -*- coding: utf-8 -*-
+"""
+故事接龙 · Story Relay
+多人按顺序接力写故事的网站 —— 发起人创建接龙（帖子），每人可在任意节点续写，
+最终拼接成完整故事，支持多分支剧情、评论、点赞、关注、私信与富文本编辑器。
+
+技术栈：Flask + SQLite（无外部依赖，纯标准库 + Flask/werkzeug）。
+"""
+import os
+import sqlite3
+import secrets
+import html as html_module
+import re
+import json
+from datetime import datetime, timezone
+
+from flask import Flask, request, jsonify, g, send_from_directory, Response, render_template
+from werkzeug.security import generate_password_hash, check_password_hash
+from html.parser import HTMLParser
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "story_relay.db")
+COVER_DIR = os.path.join(BASE_DIR, "static", "uploads", "covers")
+IMG_EXT = {"png": "png", "jpg": "jpg", "jpeg": "jpg", "webp": "webp", "gif": "gif"}
+COVER_MAX_BYTES = 6 * 1024 * 1024
+
+app = Flask(__name__, static_folder="static", template_folder="templates")
+app.config["SECRET_KEY"] = os.environ.get("SR_SECRET", secrets.token_hex(24))
+
+# ---------------------------------------------------------------------------
+# 子路径部署（APP_BASE，如 /storyrelay）
+# 同时挂载到前缀下：nginx 剥前缀转发走根挂载，直连 IP:PORT/storyrelay/ 走前缀挂载
+# 注意：模板/静态资源一律用 {{ app_base }}/... 前缀，禁止 url_for('static')
+# ---------------------------------------------------------------------------
+APP_BASE = os.environ.get("APP_BASE", "").rstrip("/")
+if APP_BASE:
+    from werkzeug.middleware.dispatcher import DispatcherMiddleware
+    app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {APP_BASE: app.wsgi_app})
+
+@app.context_processor
+def _inject_app_base():
+    return {"app_base": APP_BASE}
+
+# 主站（novel-reader）账号核验端点：同机内网互调，默认 8086
+MAIN_SITE_ME = os.environ.get("MAIN_SITE_ME", "http://127.0.0.1:8086/api/me")
+
+# ---------------------------------------------------------------------------
+# 数据库
+# ---------------------------------------------------------------------------
+
+def get_db():
+    db = getattr(g, "_db", None)
+    if db is None:
+        db = g._db = sqlite3.connect(DB_PATH)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+@app.teardown_appcontext
+def close_db(exc):
+    db = getattr(g, "_db", None)
+    if db is not None:
+        db.close()
+
+def init_db():
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
+    db.commit()
+    # 仅在数据库为空时灌入演示数据
+    cur = db.execute("SELECT COUNT(*) AS c FROM users")
+    if cur.fetchone()["c"] == 0:
+        seed(db)
+    db.close()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT UNIQUE NOT NULL,
+    display_name  TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    bio           TEXT DEFAULT '',
+    avatar_color  TEXT DEFAULT '#5B7A99',
+    created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tokens (
+    token      TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS stories (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    title         TEXT NOT NULL,
+    intro         TEXT NOT NULL,
+    intro_html    TEXT NOT NULL DEFAULT '',
+    creator_id    INTEGER NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'ongoing',   -- ongoing | finished
+    tags          TEXT DEFAULT '',
+    cover         TEXT DEFAULT '',
+    created_at    TEXT NOT NULL,
+    FOREIGN KEY (creator_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS nodes (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    story_id     INTEGER NOT NULL,
+    parent_id    INTEGER,                             -- NULL = 紧接开篇 intro 的续写
+    author_id    INTEGER NOT NULL,
+    content_html TEXT NOT NULL,
+    content_text TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (parent_id) REFERENCES nodes(id) ON DELETE CASCADE,
+    FOREIGN KEY (author_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS comments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    story_id   INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS likes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    target_type TEXT NOT NULL,                        -- story | node
+    target_id  INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, target_type, target_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS follows (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    follower_id INTEGER NOT NULL,
+    followee_id INTEGER NOT NULL,
+    created_at  TEXT NOT NULL,
+    UNIQUE (follower_id, followee_id),
+    FOREIGN KEY (follower_id) REFERENCES users(id),
+    FOREIGN KEY (followee_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id    INTEGER NOT NULL,
+    to_id      INTEGER NOT NULL,
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    `read`     INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (from_id) REFERENCES users(id),
+    FOREIGN KEY (to_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_nodes_story ON nodes(story_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
+CREATE INDEX IF NOT EXISTS idx_likes_target ON likes(target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_msgs_peer ON messages(from_id, to_id);
+"""
+
+# ---------------------------------------------------------------------------
+# 富文本净化（防止存储型 XSS）
+# ---------------------------------------------------------------------------
+
+ALLOWED_TAGS = {
+    "p", "br", "strong", "b", "em", "i", "u", "s", "strike",
+    "h2", "h3", "h4", "blockquote", "ul", "ol", "li",
+    "a", "hr", "div", "span", "pre", "code",
+}
+TAGS_WITH_STYLE = {"p", "div", "span", "h2", "h3", "h4", "blockquote", "li", "pre", "code"}
+
+def sanitize_style(style):
+    if not style:
+        return ""
+    out = []
+    for part in style.split(";"):
+        if ":" not in part:
+            continue
+        prop, val = part.split(":", 1)
+        prop, val = prop.strip().lower(), val.strip()
+        if prop in ("color", "background-color"):
+            if re.match(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", val) or \
+               re.match(r"^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$", val):
+                out.append(f"{prop}:{val}")
+        elif prop == "text-align" and val in ("left", "center", "right", "justify"):
+            out.append(f"text-align:{val}")
+        elif prop == "font-weight" and re.match(r"^(bold|normal|bolder|lighter|[1-9]00)$", val):
+            out.append(f"font-weight:{val}")
+        elif prop == "font-style" and val in ("italic", "normal", "oblique"):
+            out.append(f"font-style:{val}")
+    return ";".join(out)
+
+class _Sanitizer(HTMLParser):
+    # 这些标签的内容整体丢弃（不允许出现在富文本里）
+    IGNORE = {"script", "style", "textarea", "noscript", "template"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+        self.stack = []
+        self.ignore = []  # 进入 script/style 等时压栈，期间忽略所有内容
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.IGNORE:
+            self.ignore.append(tag)
+            return
+        if tag not in ALLOWED_TAGS:
+            return
+        if tag == "a":
+            d = dict(attrs)
+            href = d.get("href", "")
+            if href and not (href.startswith(("http://", "https://", "mailto:", "/"))):
+                href = "#"
+            self.out.append(f'<a href="{html_module.escape(href)}" target="_blank" rel="noopener noreferrer">')
+            self.stack.append(tag)
+            return
+        extra = ""
+        if tag in TAGS_WITH_STYLE:
+            style = sanitize_style(dict(attrs).get("style", ""))
+            if style:
+                extra = f' style="{html_module.escape(style)}"'
+        self.out.append(f"<{tag}{extra}>")
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.ignore and self.ignore[-1] == tag:
+            self.ignore.pop()
+            return
+        if tag in self.IGNORE:
+            # 兜底：忽略栈里残留的该标签
+            while self.ignore and self.ignore[-1] != tag:
+                self.ignore.pop()
+            if self.ignore:
+                self.ignore.pop()
+            return
+        if tag not in ALLOWED_TAGS:
+            return
+        if tag in self.stack:
+            while self.stack and self.stack[-1] != tag:
+                t = self.stack.pop()
+                self.out.append(f"</{t}>")
+            if self.stack:
+                self.stack.pop()
+                self.out.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if self.ignore:
+            return
+        self.out.append(html_module.escape(data))
+
+    def handle_entityref(self, name):
+        self.out.append(f"&{name};")
+
+    def handle_charref(self, name):
+        self.out.append(f"&#{name};")
+
+def sanitize_html(raw):
+    if not raw:
+        return ""
+    s = _Sanitizer()
+    s.feed(raw)
+    while s.stack:
+        t = s.stack.pop()
+        s.out.append(f"</{t}>")
+    return "".join(s.out)
+
+def strip_tags(html_text):
+    if not html_text:
+        return ""
+    return re.sub(r"<[^>]+>", "", html_text).strip()
+
+def plain_preview(html_text, limit=140):
+    t = strip_tags(html_text)
+    if len(t) > limit:
+        t = t[:limit] + "…"
+    return t
+
+# ---------------------------------------------------------------------------
+# 工具
+# ---------------------------------------------------------------------------
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def main_site_username():
+    """读取入站 Cookie 头，转发给主站 /api/me 核验登录态（服务端可信，不信任客户端自报）。
+    命中返回主站用户名，否则 None。任何异常（主站未启动/超时）都静默降级。"""
+    cookie = request.headers.get("Cookie", "")
+    if not cookie:
+        return None
+    try:
+        import urllib.request
+        req = urllib.request.Request(MAIN_SITE_ME, headers={"Cookie": cookie})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=3) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data.get("username") or None
+    except Exception:
+        return None
+
+def ensure_main_user(username):
+    """按主站用户名在本库 upsert 用户（首次自动建档）。密码哈希用随机值——
+    本地登录永远不匹配，认证一律走主站 session。"""
+    db = get_db()
+    row = db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+    if row:
+        return row
+    cur = db.execute(
+        "INSERT INTO users (username, display_name, password_hash, bio, avatar_color, created_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (username, username, generate_password_hash(secrets.token_hex(32)),
+         "", avatar_color_for(username), now_iso()),
+    )
+    db.commit()
+    return db.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone()
+
+def current_user():
+    """两级认证：① 本地 token（兼容老客户端）；② 主站 session 同步——
+    主站（novel-reader）登录后，本站自动视为同一账号登录，免重复注册。"""
+    token = request.headers.get("X-Auth-Token") or request.cookies.get("sr_token")
+    if token:
+        row = get_db().execute(
+            "SELECT u.* FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?",
+            (token,),
+        ).fetchone()
+        if row:
+            return row
+    # 每个请求只向主站核验一次
+    if not getattr(g, "_main_checked", False):
+        g._main_checked = True
+        mu = main_site_username()
+        if mu:
+            return ensure_main_user(mu)
+    return None
+
+def require_user():
+    u = current_user()
+    if not u:
+        return None, jsonify({"error": "请先登录"}), 401
+    return u, None, None
+
+def user_json(u):
+    return {
+        "id": u["id"],
+        "username": u["username"],
+        "display_name": u["display_name"],
+        "bio": u["bio"],
+        "avatar_color": u["avatar_color"],
+        "created_at": u["created_at"],
+    }
+
+def avatar_color_for(name):
+    palette = ["#5B7A99", "#B08A4A", "#7FA6CC", "#C9A45E", "#8a6fc0",
+               "#2f9e8f", "#d05a5a", "#e07b39", "#3C556E", "#a85d8e"]
+    h = sum(ord(c) for c in name)
+    return palette[h % len(palette)]
+
+# ---------------------------------------------------------------------------
+# 认证
+# ---------------------------------------------------------------------------
+
+@app.route("/api/auth/register", methods=["POST"])
+def api_register():
+    data = request.get_json(force=True, silent=True) or {}
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
+    display_name = (data.get("display_name") or "").strip() or username
+    if not re.match(r"^[\w一-龥]{3,32}$", username):
+        return jsonify({"error": "用户名需为 3-32 位字母/数字/中文"}), 400
+    if len(password) < 6:
+        return jsonify({"error": "密码至少 6 位"}), 400
+    db = get_db()
+    if db.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone():
+        return jsonify({"error": "用户名已被占用"}), 409
+    cur = db.execute(
+        "INSERT INTO users (username, display_name, password_hash, bio, avatar_color, created_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (username, display_name, generate_password_hash(password),
+         "", avatar_color_for(username), now_iso()),
+    )
+    uid = cur.lastrowid
+    token = secrets.token_hex(24)
+    db.execute("INSERT INTO tokens (token, user_id, created_at) VALUES (?,?,?)",
+               (token, uid, now_iso()))
+    db.commit()
+    return jsonify({"token": token, "user": user_json(db.execute(
+        "SELECT * FROM users WHERE id=?", (uid,)).fetchone())})
+
+@app.route("/api/auth/login", methods=["POST"])
+def api_login():
+    data = request.get_json(force=True, silent=True) or {}
+    username = (data.get("username") or "").strip()
+    password = data.get("password") or ""
+    db = get_db()
+    u = db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+    if not u or not check_password_hash(u["password_hash"], password):
+        return jsonify({"error": "用户名或密码错误"}), 401
+    token = secrets.token_hex(24)
+    db.execute("INSERT INTO tokens (token, user_id, created_at) VALUES (?,?,?)",
+               (token, u["id"], now_iso()))
+    db.commit()
+    return jsonify({"token": token, "user": user_json(u)})
+
+@app.route("/api/auth/main", methods=["POST"])
+def api_auth_main():
+    """主站账号一键同步：服务端核验主站 session Cookie，命中则签发本地 token。
+    未命中返回 401，前端据此引导用户先去主站登录。"""
+    mu = main_site_username()
+    if not mu:
+        return jsonify({"error": "未检测到主站登录态，请先在主站登录", "main_site": True}), 401
+    u = ensure_main_user(mu)
+    db = get_db()
+    token = secrets.token_hex(24)
+    db.execute("INSERT INTO tokens (token, user_id, created_at) VALUES (?,?,?)",
+               (token, u["id"], now_iso()))
+    db.commit()
+    return jsonify({"token": token, "user": user_json(u), "source": "main"})
+
+@app.route("/api/auth/logout", methods=["POST"])
+def api_logout():
+    token = request.headers.get("X-Auth-Token")
+    if token:
+        get_db().execute("DELETE FROM tokens WHERE token=?", (token,))
+        get_db().commit()
+    return jsonify({"ok": True})
+
+@app.route("/api/me")
+def api_me():
+    u = current_user()
+    if not u:
+        return jsonify({"user": None})
+    return jsonify({"user": user_json(u)})
+
+# ---------------------------------------------------------------------------
+# 故事（接龙）
+# ---------------------------------------------------------------------------
+
+def _story_meta(row, db, me_id=None):
+    sid = row["id"]
+    node_count = db.execute(
+        "SELECT COUNT(*) AS c FROM nodes WHERE story_id=?", (sid,)).fetchone()["c"]
+    participants = db.execute(
+        "SELECT COUNT(DISTINCT author_id) AS c FROM nodes WHERE story_id=?", (sid,)
+    ).fetchone()["c"]
+    if not db.execute("SELECT 1 FROM nodes WHERE story_id=? AND author_id=? LIMIT 1",
+                      (sid, row["creator_id"])).fetchone():
+        participants += 1  # 发起人未参与续写时补上
+    like_count = db.execute(
+        "SELECT COUNT(*) AS c FROM likes WHERE target_type='story' AND target_id=?", (sid,)
+    ).fetchone()["c"]
+    liked = False
+    if me_id:
+        liked = db.execute(
+            "SELECT 1 FROM likes WHERE target_type='story' AND target_id=? AND user_id=?",
+            (sid, me_id)).fetchone() is not None
+    return {
+        "id": sid,
+        "title": row["title"],
+        "intro": row["intro"],
+        "intro_html": row["intro_html"],
+        "creator_id": row["creator_id"],
+        "creator_name": row["creator_name"],
+        "status": row["status"],
+        "tags": [t for t in (row["tags"] or "").split(",") if t],
+        "cover": row["cover"],
+        "created_at": row["created_at"],
+        "node_count": node_count,
+        "participants": participants,
+        "like_count": like_count,
+        "liked": liked,
+    }
+
+@app.route("/api/stories")
+def api_stories():
+    db = get_db()
+    me = current_user()
+    q = (request.args.get("q") or "").strip()
+    sort = request.args.get("sort") or "new"
+    sql = (
+        "SELECT s.*, u.display_name AS creator_name FROM stories s "
+        "JOIN users u ON u.id=s.creator_id "
+    )
+    args = []
+    if q:
+        sql += "WHERE s.title LIKE ? OR s.intro LIKE ? OR s.tags LIKE ? "
+        like = f"%{q}%"
+        args += [like, like, like]
+    sql += "ORDER BY "
+    sql += {
+        "new": "s.created_at DESC",
+        "old": "s.created_at ASC",
+        "hot": "(SELECT COUNT(*) FROM likes WHERE target_type='story' AND target_id=s.id) DESC",
+        "active": "(SELECT COUNT(*) FROM nodes WHERE story_id=s.id) DESC",
+    }.get(sort, "s.created_at DESC")
+    rows = db.execute(sql, args).fetchall()
+    me_id = me["id"] if me else None
+    return jsonify({"stories": [_story_meta(r, db, me_id) for r in rows]})
+
+@app.route("/api/stories", methods=["POST"])
+def api_create_story():
+    u, err, code = require_user()
+    if err:
+        return err, code
+    data = request.get_json(force=True, silent=True) or {}
+    title = (data.get("title") or "").strip()
+    intro = (data.get("intro") or "").strip()
+    intro_html = sanitize_html(data.get("intro_html") or "")
+    tags = ",".join([t.strip() for t in (data.get("tags") or "").split(",") if t.strip()])[:200]
+    cover = (data.get("cover") or "").strip()
+    if len(title) < 2:
+        return jsonify({"error": "标题至少 2 个字"}), 400
+    if len(intro) < 5:
+        return jsonify({"error": "开篇简介至少 5 个字"}), 400
+    if not intro_html:
+        intro_html = html_module.escape(intro).replace("\n", "<br>")
+    cur = get_db().execute(
+        "INSERT INTO stories (title, intro, intro_html, creator_id, status, tags, cover, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (title, intro, intro_html, u["id"], "ongoing", tags, cover, now_iso()),
+    )
+    get_db().commit()
+    return jsonify({"id": cur.lastrowid}), 201
+
+def normalize_cover(url):
+    """只接受本站上传目录下的图片，或 http(s) 图片直链。"""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if re.match(r"^/static/uploads/covers/[A-Za-z0-9_.\-]+\.(png|jpe?g|webp|gif)$", url, re.I):
+        return url
+    if re.match(r"^https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$", url):
+        return url[:600]
+    return ""
+
+def drop_cover_file(url):
+    if not url or not url.startswith("/static/uploads/covers/"):
+        return
+    path = os.path.join(COVER_DIR, os.path.basename(url))
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+@app.route("/api/stories/<int:sid>", methods=["PUT"])
+def api_update_story(sid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    row = db.execute("SELECT * FROM stories WHERE id=?", (sid,)).fetchone()
+    if not row:
+        return jsonify({"error": "接龙不存在"}), 404
+    if row["creator_id"] != u["id"]:
+        return jsonify({"error": "只有发起人可以编辑"}), 403
+    data = request.get_json(force=True, silent=True) or {}
+
+    title = row["title"]
+    if isinstance(data.get("title"), str) and data["title"].strip():
+        title = data["title"].strip()
+    if len(title) < 2:
+        return jsonify({"error": "标题至少 2 个字"}), 400
+
+    intro, intro_html = row["intro"], row["intro_html"]
+    if isinstance(data.get("intro_html"), str):
+        cleaned = sanitize_html(data["intro_html"])
+        text = strip_tags(cleaned)
+        if len(text) < 5:
+            return jsonify({"error": "简介至少 5 个字"}), 400
+        intro, intro_html = text[:6000], cleaned
+    elif isinstance(data.get("intro"), str):
+        intro = data["intro"].strip()
+        if len(intro) < 5:
+            return jsonify({"error": "简介至少 5 个字"}), 400
+        intro_html = html_module.escape(intro).replace("\n", "<br>")
+
+    tags = row["tags"]
+    if isinstance(data.get("tags"), str):
+        tags = ",".join([t.strip() for t in data["tags"].split(",") if t.strip()])[:200]
+
+    cover = row["cover"]
+    if "cover" in data:
+        new_cover = normalize_cover(data.get("cover"))
+        if new_cover != (row["cover"] or ""):
+            drop_cover_file(row["cover"])
+        cover = new_cover
+
+    db.execute(
+        "UPDATE stories SET title=?, intro=?, intro_html=?, tags=?, cover=? WHERE id=?",
+        (title, intro, intro_html, tags, cover, sid),
+    )
+    db.commit()
+    fresh = db.execute(
+        "SELECT s.*, u.display_name AS creator_name FROM stories s "
+        "JOIN users u ON u.id=s.creator_id WHERE s.id=?", (sid,)
+    ).fetchone()
+    return jsonify({"story": _story_meta(fresh, db, u["id"])})
+
+@app.route("/api/stories/<int:sid>/cover", methods=["POST", "DELETE"])
+def api_story_cover(sid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    row = db.execute("SELECT * FROM stories WHERE id=?", (sid,)).fetchone()
+    if not row:
+        return jsonify({"error": "接龙不存在"}), 404
+    if row["creator_id"] != u["id"]:
+        return jsonify({"error": "只有发起人可以更换封面"}), 403
+
+    if request.method == "DELETE":
+        drop_cover_file(row["cover"])
+        db.execute("UPDATE stories SET cover='' WHERE id=?", (sid,))
+        db.commit()
+        return jsonify({"cover": ""})
+
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "没有收到图片"}), 400
+    ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+    if ext not in IMG_EXT:
+        ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
+               "image/gif": "gif"}.get((f.mimetype or "").lower(), "")
+    else:
+        ext = IMG_EXT[ext]
+    if not ext:
+        return jsonify({"error": "仅支持 JPG / PNG / WebP / GIF"}), 400
+
+    f.stream.seek(0, os.SEEK_END)
+    size = f.stream.tell()
+    f.stream.seek(0)
+    if size > COVER_MAX_BYTES:
+        return jsonify({"error": "图片超过 6MB"}), 413
+    if size == 0:
+        return jsonify({"error": "图片内容为空"}), 400
+
+    os.makedirs(COVER_DIR, exist_ok=True)
+    name = "%d_%s.%s" % (sid, secrets.token_hex(6), ext)
+    f.save(os.path.join(COVER_DIR, name))
+    drop_cover_file(row["cover"])
+    cover = "/static/uploads/covers/" + name
+    db.execute("UPDATE stories SET cover=? WHERE id=?", (cover, sid))
+    db.commit()
+    return jsonify({"cover": cover})
+
+@app.route("/api/stories/<int:sid>")
+def api_story_detail(sid):
+    db = get_db()
+    me = current_user()
+    me_id = me["id"] if me else None
+    row = db.execute(
+        "SELECT s.*, u.display_name AS creator_name FROM stories s "
+        "JOIN users u ON u.id=s.creator_id WHERE s.id=?", (sid,)
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "接龙不存在"}), 404
+    meta = _story_meta(row, db, me_id)
+
+    # 节点树
+    nodes_rows = db.execute(
+        "SELECT n.*, u.display_name AS author_name, u.avatar_color FROM nodes n "
+        "JOIN users u ON u.id=n.author_id WHERE n.story_id=? ORDER BY n.created_at ASC",
+        (sid,),
+    ).fetchall()
+    node_like_rows = db.execute(
+        "SELECT target_id, COUNT(*) AS c FROM likes WHERE target_type='node' "
+        "AND target_id IN (SELECT id FROM nodes WHERE story_id=?) GROUP BY target_id", (sid,)
+    ).fetchall()
+    like_counts = {r["target_id"]: r["c"] for r in node_like_rows}
+    my_likes = set()
+    if me_id:
+        lr = db.execute(
+            "SELECT target_id FROM likes WHERE target_type='node' AND user_id=? "
+            "AND target_id IN (SELECT id FROM nodes WHERE story_id=?)", (me_id, sid)
+        ).fetchall()
+        my_likes = {r["target_id"] for r in lr}
+
+    nodes = []
+    for n in nodes_rows:
+        nodes.append({
+            "id": n["id"],
+            "parent_id": n["parent_id"],
+            "author_id": n["author_id"],
+            "author_name": n["author_name"],
+            "avatar_color": n["avatar_color"],
+            "content_html": n["content_html"],
+            "preview": plain_preview(n["content_text"]),
+            "created_at": n["created_at"],
+            "like_count": like_counts.get(n["id"], 0),
+            "liked": n["id"] in my_likes,
+        })
+
+    # 参与者
+    part_rows = db.execute(
+        "SELECT DISTINCT n.author_id AS aid, u.display_name AS nm, u.avatar_color AS ac, "
+        "COUNT(*) AS cnt FROM nodes n JOIN users u ON u.id=n.author_id WHERE n.story_id=? "
+        "GROUP BY n.author_id", (sid,)
+    ).fetchall()
+    participants = [{
+        "id": r["aid"], "name": r["nm"], "avatar_color": r["ac"], "segments": r["cnt"]
+    } for r in part_rows]
+    # 发起人
+    if not any(p["id"] == row["creator_id"] for p in participants):
+        cu = db.execute("SELECT display_name, avatar_color FROM users WHERE id=?",
+                        (row["creator_id"],)).fetchone()
+        participants.insert(0, {"id": row["creator_id"], "name": cu["display_name"],
+                                "avatar_color": cu["avatar_color"], "segments": 0,
+                                "is_creator": True})
+
+    # 评论
+    comments = db.execute(
+        "SELECT c.*, u.display_name AS author_name, u.avatar_color FROM comments c "
+        "JOIN users u ON u.id=c.user_id WHERE c.story_id=? ORDER BY c.created_at ASC", (sid,)
+    ).fetchall()
+    comments_json = [{
+        "id": c["id"], "user_id": c["user_id"], "author_name": c["author_name"],
+        "avatar_color": c["avatar_color"], "content": c["content"],
+        "created_at": c["created_at"],
+    } for c in comments]
+
+    return jsonify({
+        "story": meta,
+        "nodes": nodes,
+        "participants": participants,
+        "comments": comments_json,
+        "is_creator": (me_id == row["creator_id"]) if me_id else False,
+    })
+
+@app.route("/api/stories/<int:sid>/nodes", methods=["POST"])
+def api_add_node(sid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    story = db.execute("SELECT id FROM stories WHERE id=?", (sid,)).fetchone()
+    if not story:
+        return jsonify({"error": "接龙不存在"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    parent_id = data.get("parent_id")
+    content_html = sanitize_html(data.get("content_html") or "")
+    content_text = strip_tags(content_html)
+    if not content_text or len(content_text) < 2:
+        return jsonify({"error": "续写内容至少 2 个字"}), 400
+    if parent_id is not None:
+        p = db.execute("SELECT id, story_id FROM nodes WHERE id=?", (int(parent_id),)).fetchone()
+        if not p or p["story_id"] != sid:
+            return jsonify({"error": "父节点不存在或不属于本接龙"}), 400
+    cur = db.execute(
+        "INSERT INTO nodes (story_id, parent_id, author_id, content_html, content_text, created_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (sid, parent_id, u["id"], content_html, content_text, now_iso()),
+    )
+    db.commit()
+    return jsonify({"id": cur.lastrowid,
+                    "node": {
+                        "id": cur.lastrowid, "parent_id": parent_id,
+                        "author_id": u["id"], "author_name": u["display_name"],
+                        "avatar_color": u["avatar_color"], "content_html": content_html,
+                        "preview": plain_preview(content_text),
+                        "created_at": now_iso(), "like_count": 0, "liked": False,
+                    }}), 201
+
+@app.route("/api/stories/<int:sid>/like", methods=["POST"])
+def api_like_story(sid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    if db.execute("SELECT 1 FROM stories WHERE id=?", (sid,)).fetchone() is None:
+        return jsonify({"error": "接龙不存在"}), 404
+    existing = db.execute(
+        "SELECT 1 FROM likes WHERE target_type='story' AND target_id=? AND user_id=?",
+        (sid, u["id"])).fetchone()
+    if existing:
+        db.execute("DELETE FROM likes WHERE target_type='story' AND target_id=? AND user_id=?",
+                   (sid, u["id"]))
+        liked = False
+    else:
+        db.execute("INSERT INTO likes (user_id, target_type, target_id, created_at) VALUES (?,?,?,?)",
+                   (u["id"], "story", sid, now_iso()))
+        liked = True
+    db.commit()
+    cnt = db.execute("SELECT COUNT(*) AS c FROM likes WHERE target_type='story' AND target_id=?",
+                     (sid,)).fetchone()["c"]
+    return jsonify({"liked": liked, "like_count": cnt})
+
+@app.route("/api/nodes/<int:nid>/like", methods=["POST"])
+def api_like_node(nid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    if db.execute("SELECT 1 FROM nodes WHERE id=?", (nid,)).fetchone() is None:
+        return jsonify({"error": "节点不存在"}), 404
+    existing = db.execute(
+        "SELECT 1 FROM likes WHERE target_type='node' AND target_id=? AND user_id=?",
+        (nid, u["id"])).fetchone()
+    if existing:
+        db.execute("DELETE FROM likes WHERE target_type='node' AND target_id=? AND user_id=?",
+                   (nid, u["id"]))
+        liked = False
+    else:
+        db.execute("INSERT INTO likes (user_id, target_type, target_id, created_at) VALUES (?,?,?,?)",
+                   (u["id"], "node", nid, now_iso()))
+        liked = True
+    db.commit()
+    cnt = db.execute("SELECT COUNT(*) AS c FROM likes WHERE target_type='node' AND target_id=?",
+                     (nid,)).fetchone()["c"]
+    return jsonify({"liked": liked, "like_count": cnt})
+
+@app.route("/api/stories/<int:sid>/comments", methods=["POST"])
+def api_add_comment(sid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    if db.execute("SELECT 1 FROM stories WHERE id=?", (sid,)).fetchone() is None:
+        return jsonify({"error": "接龙不存在"}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    content = (data.get("content") or "").strip()
+    if len(content) < 1:
+        return jsonify({"error": "评论不能为空"}), 400
+    cur = db.execute(
+        "INSERT INTO comments (story_id, user_id, content, created_at) VALUES (?,?,?,?)",
+        (sid, u["id"], content[:1000], now_iso()))
+    db.commit()
+    return jsonify({"id": cur.lastrowid, "content": content, "created_at": now_iso(),
+                    "author_name": u["display_name"], "avatar_color": u["avatar_color"],
+                    "user_id": u["id"]}), 201
+
+@app.route("/api/stories/<int:sid>/finish", methods=["POST"])
+def api_finish_story(sid):
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    story = db.execute("SELECT * FROM stories WHERE id=?", (sid,)).fetchone()
+    if not story:
+        return jsonify({"error": "接龙不存在"}), 404
+    if story["creator_id"] != u["id"]:
+        return jsonify({"error": "只有发起人可以完结接龙"}), 403
+    new_status = "ongoing" if story["status"] == "finished" else "finished"
+    db.execute("UPDATE stories SET status=? WHERE id=?", (new_status, sid))
+    db.commit()
+    return jsonify({"status": new_status})
+
+@app.route("/api/stories/<int:sid>/assemble")
+def api_assemble(sid):
+    """拼接从开篇到某节点（含其所有祖先）的完整故事。node_id 缺省取最新叶子分支。"""
+    db = get_db()
+    story = db.execute("SELECT * FROM stories WHERE id=?", (sid,)).fetchone()
+    if not story:
+        return jsonify({"error": "接龙不存在"}), 404
+    node_id = request.args.get("node_id", type=int)
+
+    nodes = {n["id"]: n for n in db.execute(
+        "SELECT * FROM nodes WHERE story_id=?", (sid,)).fetchall()}
+    if node_id is not None:
+        if node_id not in nodes:
+            return jsonify({"error": "节点不存在"}), 404
+        # 沿父链向上取路径
+        path = []
+        cur = nodes[node_id]
+        guard = 0
+        while cur and guard < 1000:
+            path.insert(0, cur)
+            cur = nodes.get(cur["parent_id"]) if cur["parent_id"] else None
+            guard += 1
+    else:
+        # 取最长分支：从每个根节点 DFS 找到最深叶子
+        children = {}
+        for n in nodes.values():
+            children.setdefault(n["parent_id"], []).append(n["id"])
+        best = []
+        def dfs(nid, acc):
+            nonlocal best
+            acc = acc + [nodes[nid]]
+            if len(acc) > len(best):
+                best = list(acc)
+            for c in children.get(nid, []):
+                dfs(c, acc)
+        for root in children.get(None, []):
+            dfs(root, [])
+        path = best
+
+    segments = [{
+        "type": "intro", "author_id": story["creator_id"],
+        "author_name": db.execute("SELECT display_name FROM users WHERE id=?",
+                                  (story["creator_id"],)).fetchone()["display_name"],
+        "content_html": story["intro_html"] or html_module.escape(story["intro"]).replace("\n", "<br>"),
+        "content_text": story["intro"], "created_at": story["created_at"],
+    }]
+    for n in path:
+        segments.append({
+            "type": "node", "id": n["id"], "author_id": n["author_id"],
+            "author_name": db.execute("SELECT display_name FROM users WHERE id=?",
+                                     (n["author_id"],)).fetchone()["display_name"],
+            "content_html": n["content_html"], "content_text": n["content_text"],
+            "created_at": n["created_at"],
+        })
+    return jsonify({"story_id": sid, "title": story["title"], "segments": segments})
+
+# ---------------------------------------------------------------------------
+# 用户 / 关注
+# ---------------------------------------------------------------------------
+
+@app.route("/api/users")
+def api_users():
+    q = (request.args.get("q") or "").strip()
+    db = get_db()
+    if q:
+        rows = db.execute("SELECT * FROM users WHERE username LIKE ? OR display_name LIKE ? "
+                          "ORDER BY id LIMIT 30", (f"%{q}%", f"%{q}%")).fetchall()
+    else:
+        rows = db.execute("SELECT * FROM users ORDER BY id LIMIT 50").fetchall()
+    return jsonify({"users": [user_json(r) for r in rows]})
+
+@app.route("/api/users/<int:uid>")
+def api_user_profile(uid):
+    db = get_db()
+    me = current_user()
+    u = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if not u:
+        return jsonify({"error": "用户不存在"}), 404
+    story_count = db.execute("SELECT COUNT(*) AS c FROM stories WHERE creator_id=?", (uid,)).fetchone()["c"]
+    seg_count = db.execute("SELECT COUNT(*) AS c FROM nodes WHERE author_id=?", (uid,)).fetchone()["c"]
+    followers = db.execute("SELECT COUNT(*) AS c FROM follows WHERE followee_id=?", (uid,)).fetchone()["c"]
+    following = db.execute("SELECT COUNT(*) AS c FROM follows WHERE follower_id=?", (uid,)).fetchone()["c"]
+    is_following = False
+    if me:
+        is_following = db.execute(
+            "SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?", (me["id"], uid)
+        ).fetchone() is not None
+    # 该用户的接龙
+    rows = db.execute(
+        "SELECT s.*, u.display_name AS creator_name FROM stories s "
+        "JOIN users u ON u.id=s.creator_id WHERE s.creator_id=? ORDER BY s.created_at DESC", (uid,)
+    ).fetchall()
+    me_id = me["id"] if me else None
+    stories = [_story_meta(r, db, me_id) for r in rows]
+    return jsonify({
+        "user": user_json(u), "story_count": story_count, "segment_count": seg_count,
+        "followers": followers, "following": following, "is_following": is_following,
+        "stories": stories,
+    })
+
+@app.route("/api/users/<int:uid>/follow", methods=["POST"])
+def api_follow(uid):
+    me, err, code = require_user()
+    if err:
+        return err, code
+    if uid == me["id"]:
+        return jsonify({"error": "不能关注自己"}), 400
+    db = get_db()
+    if db.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone() is None:
+        return jsonify({"error": "用户不存在"}), 404
+    existing = db.execute("SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?",
+                          (me["id"], uid)).fetchone()
+    if existing:
+        db.execute("DELETE FROM follows WHERE follower_id=? AND followee_id=?", (me["id"], uid))
+        following = False
+    else:
+        db.execute("INSERT INTO follows (follower_id, followee_id, created_at) VALUES (?,?,?)",
+                   (me["id"], uid, now_iso()))
+        following = True
+    db.commit()
+    cnt = db.execute("SELECT COUNT(*) AS c FROM follows WHERE followee_id=?", (uid,)).fetchone()["c"]
+    return jsonify({"following": following, "followers": cnt})
+
+# ---------------------------------------------------------------------------
+# 私信
+# ---------------------------------------------------------------------------
+
+@app.route("/api/messages", methods=["GET", "POST"])
+def api_messages():
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    if request.method == "POST":
+        data = request.get_json(force=True, silent=True) or {}
+        content = (data.get("content") or "").strip()
+        to_id = data.get("to_id")
+        if len(content) < 1:
+            return jsonify({"error": "消息不能为空"}), 400
+        if not to_id or db.execute("SELECT 1 FROM users WHERE id=?", (int(to_id),)).fetchone() is None:
+            return jsonify({"error": "收件人不存在"}), 404
+        if int(to_id) == u["id"]:
+            return jsonify({"error": "不能给自己发消息"}), 400
+        cur = db.execute(
+            "INSERT INTO messages (from_id, to_id, content, created_at, `read`) VALUES (?,?,?,?,0)",
+            (u["id"], int(to_id), content[:2000], now_iso()))
+        db.commit()
+        return jsonify({"id": cur.lastrowid, "content": content, "created_at": now_iso(),
+                        "from_id": u["id"], "to_id": int(to_id)}), 201
+    # 会话列表：与每个对方的最后一条消息 + 未读
+    peers = db.execute(
+        "SELECT DISTINCT CASE WHEN from_id=? THEN to_id ELSE from_id END AS peer "
+        "FROM messages WHERE from_id=? OR to_id=?", (u["id"], u["id"], u["id"])
+    ).fetchall()
+    convos = []
+    for p in peers:
+        peer = p["peer"]
+        last = db.execute(
+            "SELECT content, created_at FROM messages "
+            "WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) "
+            "ORDER BY created_at DESC LIMIT 1",
+            (u["id"], peer, peer, u["id"])).fetchone()
+        unread = db.execute(
+            "SELECT COUNT(*) AS c FROM messages WHERE from_id=? AND to_id=? AND `read`=0",
+            (peer, u["id"])).fetchone()["c"]
+        pu = db.execute("SELECT display_name, avatar_color FROM users WHERE id=?", (peer,)).fetchone()
+        convos.append({
+            "peer_id": peer, "peer_name": pu["display_name"], "avatar_color": pu["avatar_color"],
+            "last_content": last["content"], "last_at": last["created_at"], "unread": unread,
+        })
+    convos.sort(key=lambda x: x["last_at"], reverse=True)
+    return jsonify({"conversations": convos})
+
+@app.route("/api/messages/<int:peer_id>", methods=["GET", "POST"])
+def api_message_thread(peer_id):
+    me, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    if request.method == "POST":
+        data = request.get_json(force=True, silent=True) or {}
+        content = (data.get("content") or "").strip()
+        if len(content) < 1:
+            return jsonify({"error": "消息不能为空"}), 400
+        if db.execute("SELECT 1 FROM users WHERE id=?", (peer_id,)).fetchone() is None:
+            return jsonify({"error": "收件人不存在"}), 404
+        cur = db.execute(
+            "INSERT INTO messages (from_id, to_id, content, created_at, `read`) VALUES (?,?,?,?,0)",
+            (me["id"], peer_id, content[:2000], now_iso()))
+        db.commit()
+        return jsonify({"id": cur.lastrowid, "content": content, "created_at": now_iso(),
+                        "from_id": me["id"], "to_id": peer_id}), 201
+    # GET
+    db.execute("UPDATE messages SET `read`=1 WHERE from_id=? AND to_id=? AND `read`=0",
+               (peer_id, me["id"]))
+    db.commit()
+    rows = db.execute(
+        "SELECT * FROM messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) "
+        "ORDER BY created_at ASC", (me["id"], peer_id, peer_id, me["id"])
+    ).fetchall()
+    return jsonify({"peer_id": peer_id, "messages": [dict(r) for r in rows]})
+
+# ---------------------------------------------------------------------------
+# 首页 / 静态
+# ---------------------------------------------------------------------------
+
+@app.route("/")
+def index():
+    # render_template（而非 send_from_directory）以便注入 app_base 前缀
+    return render_template("index.html")
+
+# 子页面：全部回同一个 SPA，由前端按路径渲染
+@app.route("/create")
+@app.route("/user/<int:uid>")
+@app.route("/messages")
+@app.route("/messages/<int:peer_id>")
+@app.route("/story/<int:sid>")
+@app.route("/story/<int:sid>/<action>")
+def subpage(**kwargs):
+    return render_template("index.html")
+
+
+@app.route("/healthz")
+def healthz():
+    return jsonify({"ok": True})
+
+# ---------------------------------------------------------------------------
+# 演示数据
+# ---------------------------------------------------------------------------
+
+def seed(db):
+    users = [
+        ("demo", "演示员·小欧", "喜欢在午后的暖光里看故事。"),
+        ("lin", "林望川", "《少女骑士病》作者，接龙发起人。"),
+        ("yuki", "雪见", "写点轻松治愈的短篇。"),
+    ]
+    uid = {}
+    for uname, disp, bio in users:
+        cur = db.execute(
+            "INSERT INTO users (username, display_name, password_hash, bio, avatar_color, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (uname, disp, generate_password_hash("demo123"),
+             bio, avatar_color_for(uname), now_iso()))
+        uid[uname] = cur.lastrowid
+
+    db.commit()
+
+if __name__ == "__main__":
+    init_db()
+    PORT = int(os.environ.get("PORT", 8083))
+    app.run(host="0.0.0.0", port=PORT, debug=True)

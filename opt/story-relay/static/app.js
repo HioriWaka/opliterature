@@ -103,6 +103,7 @@ const App = (() => {
     if ((m = path.match(/^\/story\/(\d+)\/write$/))) return goWrite(+m[1], q.get('parent') ? +q.get('parent') : null);
     if ((m = path.match(/^\/story\/(\d+)\/read$/))) return goRead(+m[1], q.get('node') ? +q.get('node') : null);
     if ((m = path.match(/^\/story\/(\d+)\/edit$/))) return openEdit(+m[1]);
+    if ((m = path.match(/^\/node\/(\d+)\/edit$/))) return goNodeEdit(+m[1]);
     if ((m = path.match(/^\/story\/(\d+)$/))) return openStory(+m[1]);
     if (path === '/create') return openCreateStory();
     if ((m = path.match(/^\/user\/(\d+)$/))) return goProfile(+m[1]);
@@ -674,6 +675,7 @@ const App = (() => {
         <button class="mini" onclick="App.goWrite(${s.id}, ${isRoot ? 'null' : n.id})">${icon('pen', 13)} 续写</button>
         <button class="mini" onclick="App.goRead(${s.id}, ${isRoot ? 'null' : n.id})">${icon('book', 13)} 拼接</button>
         ${isRoot ? '' : `<button class="mini ${n.liked ? 'liked' : ''}" id="nlike-${n.id}" onclick="App.toggleNodeLike(${n.id})">${icon('heart', 12)} ${n.like_count}</button>`}
+        ${(!isRoot && state.user && n.author_id === state.user.id) ? `<button class="mini" onclick="App.goNodeEdit(${n.id})">${icon('edit', 13)} 编辑</button>` : ''}
       </div>
     </div>`;
   }
@@ -958,6 +960,67 @@ const App = (() => {
     } catch (e) { toast(e.message); }
   }
 
+  // ---------- 分支编辑（独立页面，非浮窗） ----------
+  async function goNodeEdit(nid) {
+    if (!requireLogin()) return;
+    try {
+      const d = await API('GET', '/api/nodes/' + nid);
+      if (!d.node || d.node.author_id !== (state.user && state.user.id)) {
+        toast('只有分支作者可以编辑'); return;
+      }
+      state.editNodeId = nid;
+      state.editNodeStoryId = d.story.id;
+      renderNodeEdit(d);
+      go('nodeedit', `/node/${nid}/edit`);
+    } catch (e) { toast(e.message); }
+  }
+  function renderNodeEdit(d) {
+    const n = d.node, s = d.story;
+    $('#nodeEditView').innerHTML = `
+      <div class="edit-page">
+        <button class="btn ghost sm" onclick="App.openStory(${s.id})">← 返回接龙</button>
+        <h2 style="font-family:var(--serif);font-size:28px;letter-spacing:3px;margin:16px 0 6px">编辑分支</h2>
+        <div class="ne-meta">
+          接龙《${esc(s.title)}》 · 我创建的分支 · 发布于 ${timeAgo(n.created_at)}${n.edited ? ' · <span class="ne-edited">已编辑</span>' : ''}
+        </div>
+        <div class="field" style="margin-top:18px"><label>分支正文（富文本）</label><div id="neEditorHost"></div></div>
+        <div class="modal-err" id="neErr"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap">
+          <button class="btn danger" onclick="App.deleteNode()">${icon('close', 14)} 删除该分支</button>
+          <div style="display:flex;gap:10px">
+            <button class="btn ghost" onclick="App.openStory(${s.id})">取消</button>
+            <button class="btn primary" id="neSaveBtn" onclick="App.saveNode()">保存修改</button>
+          </div>
+        </div>
+        <div class="ne-tip">删除前该分支下若有他人续写，将无法删除（会提示先处理子分支）</div>
+      </div>`;
+    state.nodeEditor = createEditor('编辑这一段故事内容…', n.content_html);
+    $('#neEditorHost').appendChild(state.nodeEditor);
+  }
+  async function saveNode() {
+    const html = state.nodeEditor.getHTML();
+    const text = state.nodeEditor.getText();
+    if (!text) { toast('内容不能为空'); return; }
+    const btn = $('#neSaveBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    try {
+      await API('PATCH', '/api/nodes/' + state.editNodeId, { content_html: html });
+      toast('分支已更新');
+      openStory(state.editNodeStoryId);
+    } catch (e) {
+      toast(e.message);
+      if (btn) { btn.disabled = false; btn.textContent = '保存修改'; }
+    }
+  }
+  async function deleteNode() {
+    if (!confirm('确定删除这个分支吗？删除后不可恢复。')) return;
+    try {
+      await API('DELETE', '/api/nodes/' + state.editNodeId);
+      toast('分支已删除');
+      openStory(state.editNodeStoryId);
+    } catch (e) { toast(e.message); }
+  }
+
   // ---------- 拼接阅读 ----------
   async function goRead(storyId, nodeId) {
     try {
@@ -1141,6 +1204,7 @@ const App = (() => {
       openStory, goWrite, goRead, toggleStoryLike, toggleNodeLike, toggleFollow, finishStory,
       submitComment, submitCreateStory, selectBranch, submitNode, goMessages, openDM, sendDM, newDM, toggleTheme, logout,
       openEdit, saveStory, pickCoverFile, removeCover, applyCoverUrl,
+      goNodeEdit, saveNode, deleteNode,
     });
   }
 

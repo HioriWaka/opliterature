@@ -66,6 +66,10 @@ def init_db():
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    # 轻量迁移：nodes.updated_at（分支编辑标记，老库补列）
+    cols = [r[1] for r in db.execute("PRAGMA table_info(nodes)").fetchall()]
+    if "updated_at" not in cols:
+        db.execute("ALTER TABLE nodes ADD COLUMN updated_at TEXT")
     db.commit()
     # 仅在数据库为空时灌入演示数据
     cur = db.execute("SELECT COUNT(*) AS c FROM users")
@@ -684,6 +688,8 @@ def api_story_detail(sid):
             "content_html": n["content_html"],
             "preview": plain_preview(n["content_text"]),
             "created_at": n["created_at"],
+            "updated_at": n["updated_at"] if "updated_at" in n.keys() else None,
+            "edited": bool(n["updated_at"]) if "updated_at" in n.keys() else False,
             "like_count": like_counts.get(n["id"], 0),
             "liked": n["id"] in my_likes,
         })
@@ -757,6 +763,76 @@ def api_add_node(sid):
                         "preview": plain_preview(content_text),
                         "created_at": now_iso(), "like_count": 0, "liked": False,
                     }}), 201
+
+@app.route("/api/nodes/<int:nid>", methods=["GET"])
+def api_node_detail(nid):
+    """分支详情（编辑页用）：节点全量 + 所属接龙标题。"""
+    db = get_db()
+    n = db.execute(
+        "SELECT n.*, u.display_name AS author_name, u.avatar_color FROM nodes n "
+        "JOIN users u ON u.id=n.author_id WHERE n.id=?", (nid,)).fetchone()
+    if not n:
+        return jsonify({"error": "分支不存在"}), 404
+    s = db.execute("SELECT id, title FROM stories WHERE id=?", (n["story_id"],)).fetchone()
+    if not s:
+        return jsonify({"error": "所属接龙不存在"}), 404
+    return jsonify({
+        "node": {
+            "id": n["id"], "story_id": n["story_id"], "parent_id": n["parent_id"],
+            "author_id": n["author_id"], "author_name": n["author_name"],
+            "avatar_color": n["avatar_color"], "content_html": n["content_html"],
+            "preview": plain_preview(n["content_text"]),
+            "created_at": n["created_at"],
+            "updated_at": n["updated_at"] if "updated_at" in n.keys() else None,
+            "edited": bool(n["updated_at"]) if "updated_at" in n.keys() else False,
+        },
+        "story": {"id": s["id"], "title": s["title"]},
+    })
+
+@app.route("/api/nodes/<int:nid>", methods=["PATCH"])
+def api_edit_node(nid):
+    """编辑分支正文：仅分支作者本人。"""
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    n = db.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone()
+    if not n:
+        return jsonify({"error": "分支不存在"}), 404
+    if n["author_id"] != u["id"]:
+        return jsonify({"error": "只有分支作者可以编辑"}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    content_html = sanitize_html(data.get("content_html") or "")
+    content_text = strip_tags(content_html)
+    if not content_text or len(content_text) < 2:
+        return jsonify({"error": "内容至少 2 个字"}), 400
+    db.execute("UPDATE nodes SET content_html=?, content_text=?, updated_at=? WHERE id=?",
+               (content_html, content_text, now_iso(), nid))
+    db.commit()
+    return jsonify({"ok": True, "node": {
+        "id": nid, "content_html": content_html,
+        "preview": plain_preview(content_text), "updated_at": now_iso(), "edited": True,
+    }})
+
+@app.route("/api/nodes/<int:nid>", methods=["DELETE"])
+def api_delete_node(nid):
+    """删除分支：仅分支作者本人；有子分支时拒绝（避免连带删掉他人续写）。"""
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    n = db.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone()
+    if not n:
+        return jsonify({"error": "分支不存在"}), 404
+    if n["author_id"] != u["id"]:
+        return jsonify({"error": "只有分支作者可以删除"}), 403
+    kids = db.execute("SELECT COUNT(*) AS c FROM nodes WHERE parent_id=?", (nid,)).fetchone()["c"]
+    if kids:
+        return jsonify({"error": f"该分支下还有 {kids} 条续写，无法删除；请先让子分支作者处理"}), 409
+    db.execute("DELETE FROM likes WHERE target_type='node' AND target_id=?", (nid,))
+    db.execute("DELETE FROM nodes WHERE id=?", (nid,))
+    db.commit()
+    return jsonify({"ok": True})
 
 @app.route("/api/stories/<int:sid>/like", methods=["POST"])
 def api_like_story(sid):
@@ -1060,6 +1136,8 @@ def index():
 @app.route("/messages/<int:peer_id>")
 @app.route("/story/<int:sid>")
 @app.route("/story/<int:sid>/<action>")
+@app.route("/node/<int:nid>")
+@app.route("/node/<int:nid>/edit")
 def subpage(**kwargs):
     return render_template("index.html")
 

@@ -1,0 +1,673 @@
+"""
+AI 问答助手 - Flask 后端
+================================
+功能：
+  1. 提供简洁美观的聊天界面（前端模板 templates/index.html）
+  2. 调用 OpenAI 兼容的 Chat Completions API（支持流式输出）
+  3. 预留 API 密钥 / 模型 / 地址 等配置途径（环境变量 或 .env 文件）
+  4. 提供 /health 健康检查接口，返回 JSON
+
+运行：
+  pip install -r requirements.txt
+  python app.py
+  # 配置密钥（任选其一）：
+  #   export OPENAI_API_KEY="sk-xxx"
+  #   或把 .env.example 复制为 .env 并填入后放在本目录
+"""
+
+import os
+import re
+import json
+import time
+import datetime
+
+import requests
+from flask import Flask, request, Response, render_template, jsonify
+from dotenv import load_dotenv
+from opgirl_prompt import build_opgirl_system  # OP娘 提示词库（独立文件）
+
+load_dotenv()  # 从 .env 文件加载配置（如存在）
+
+app = Flask(__name__)
+
+# ──────────────────────────────────────────────────────────────
+# 子路径部署支持：由 Nginx 在 /qa/ 前缀下反代时设 APP_BASE=/qa，
+# 使页面内的静态资源与 /api/chat、/health 请求都带上该前缀。
+# 独立根路径部署时留空即可，行为与原先完全一致。
+# ──────────────────────────────────────────────────────────────
+APP_BASE = os.environ.get("APP_BASE", "").rstrip("/")
+
+# ──────────────────────────────────────────────────────────────
+# 使用权限：与主站（OP文学社阅读器）共享登录态。
+#   本站不自建账号体系，而是把主站的 session cookie 转发给主站 /api/me，
+#   拿到 username / role 后再按策略判定能否使用 AI 问答。
+# 两种开放范围（仅初始管理员可切换，存 access.json）：
+#   registered —— 对所有已注册用户开放（游客不可用）
+#   certified  —— 对所有认证管理员开放（初始管理员恒可用）
+# ──────────────────────────────────────────────────────────────
+MAIN_SITE = os.environ.get("MAIN_SITE", "http://127.0.0.1:8086")
+# 注意：本段位于文件中段，_BASE_DIR 在其后定义，故这里直接算一次
+ACCESS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "access.json")
+DEFAULT_ACCESS_MODE = os.environ.get("ACCESS_MODE", "registered")
+ACCESS_MODES = ("registered", "certified")
+
+
+def load_access():
+    """读取当前开放范围；文件缺失或非法时回退默认值。"""
+    try:
+        with open(ACCESS_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("mode") in ACCESS_MODES:
+            return {"mode": d["mode"], "updatedAt": d.get("updatedAt", ""),
+                    "by": d.get("by", "")}
+    except Exception:
+        pass
+    return {"mode": DEFAULT_ACCESS_MODE, "updatedAt": "", "by": ""}
+
+
+def save_access(mode, who):
+    d = {"mode": mode, "by": who or "",
+         "updatedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    tmp = ACCESS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, ACCESS_FILE)   # 原子替换
+    return d
+
+
+_ID_CACHE = {}          # session cookie -> (时间戳, 身份)，短期缓存避免每次对话都打主站
+_ID_TTL = 30            # 秒
+
+
+def current_identity():
+    """识别当前访客：转发主站 session cookie 给 /api/me。"""
+    sid = request.cookies.get("session") or ""
+    if not sid:
+        return {"username": None, "role": None}
+    now = time.time()
+    hit = _ID_CACHE.get(sid)
+    if hit and now - hit[0] < _ID_TTL:
+        return dict(hit[1])
+    ident = {"username": None, "role": None}
+    try:
+        r = requests.get(MAIN_SITE + "/api/me", cookies={"session": sid}, timeout=4)
+        if r.status_code == 200:
+            d = r.json()
+            ident = {"username": d.get("username"), "role": d.get("role")}
+    except Exception:
+        pass           # 主站不可达时按未登录处理（宁可收紧，不放行）
+    if len(_ID_CACHE) > 500:
+        _ID_CACHE.clear()
+    _ID_CACHE[sid] = (now, dict(ident))
+    return ident
+
+
+def access_allowed(ident):
+    """返回 (是否允许, 拒绝原因)。初始管理员恒可用。"""
+    if not ident.get("username"):
+        return False, "请先在主站（OP文学社阅读器）登录后再使用 AI 问答"
+    if ident.get("role") == "initial":
+        return True, ""
+    if load_access()["mode"] == "registered":
+        return True, ""
+    if ident.get("role") == "certified":
+        return True, ""
+    return False, "当前仅对认证管理员开放，你的账号暂无使用权限"
+
+# ──────────────────────────────────────────────────────────────
+# 配置区：所有配置均可通过环境变量覆盖，方便部署与保密
+# 你也可以直接复制 .env.example 为 .env 后填写
+# ──────────────────────────────────────────────────────────────
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "sk-your-api-key-here")
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "deepseek-chat")
+# 通用助手提示词已停用：助手现在只有 OP娘 人格（见 build_opgirl_system_local）。
+# 变量保留只为不破坏旧 .env 的键名。
+LEGACY_SYSTEM_PROMPT = os.environ.get(
+    "SYSTEM_PROMPT",
+    "You are a helpful, concise and friendly AI assistant. 请用中文回答用户的问题。",
+)
+MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "2048"))
+TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.7"))
+API_TIMEOUT = int(os.environ.get("API_TIMEOUT", "60"))
+PORT = int(os.environ.get("PORT", "5000"))
+
+# ──────────────────────────────────────────────────────────────
+# OP娘模式：书店少女角色扮演 + 藏书内容检索（轻量关键词 RAG）
+# 藏书来源：OP文学社两部合集（长篇小说 + 随笔及短篇）
+# ──────────────────────────────────────────────────────────────
+# 默认指向项目内 data/ 目录（随部署包分发，保证任意环境可加载书库）；
+# 可用环境变量 OPGIRL_LIBRARY_PATH / OPGIRL_LIBRARY_EXTRA_PATH 覆盖为绝对路径。
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_NOVEL_PATH = os.path.join(_BASE_DIR, "data", "OP文学社-长篇小说全文合集.txt")
+_ESSAY_PATH = os.path.join(_BASE_DIR, "data", "OP文学社-随笔及短篇合集.txt")
+# 单文件覆盖（兼容旧配置）；双文件追加则用 OPGIRL_LIBRARY_EXTRA_PATH
+OPGIRL_LIBRARY_PATH = os.environ.get("OPGIRL_LIBRARY_PATH", _NOVEL_PATH)
+OPGIRL_LIBRARY_EXTRA_PATH = os.environ.get("OPGIRL_LIBRARY_EXTRA_PATH", _ESSAY_PATH)
+
+LIBRARY = {"books": []}
+
+
+def _clean_title(title):
+    """去掉合集里的序号前缀（如 '01  死河' -> '死河'）。"""
+    return re.sub(r"^\s*\d+\s*[.、]?\s*", "", title).strip()
+
+
+def load_library(path, default_status="未知"):
+    """解析合集：= 线分隔书块，- 线分隔章节块，提取书目信息与正文。
+
+    兼容两种合集：
+    - 长篇小说（含章节 - 线）
+    - 随笔 / 短篇（仅 = 线分隔、无章节线）：会把整篇正文合成为单个
+      「正文」章节，保证可被关键词检索、注入到 OP娘 的 system prompt。
+    """
+    books = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return books
+
+    def is_rule(s, ch):
+        s = s.strip()
+        return len(s) >= 10 and set(s) == {ch}
+
+    skip_titles = {
+        "OP文学社 · 长篇小说全文合集",
+        "OP文学社 · 随笔及短篇合集",
+        "目 录",
+    }
+    book = None
+    chapter = None
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        if (
+            is_rule(line, "=")
+            and i + 2 < n
+            and not is_rule(lines[i + 1], "=")
+            and is_rule(lines[i + 2], "=")
+        ):
+            title = _clean_title(lines[i + 1].strip())
+            if title and title not in skip_titles:
+                book = {"title": title, "meta": [], "chapters": []}
+                books.append(book)
+                chapter = None
+            # 命中需跳过的标题块（合集总标题 / 目录）则不建书
+            i += 3
+            continue
+        if book is not None:
+            if (
+                is_rule(line, "-")
+                and i + 2 < n
+                and not is_rule(lines[i + 1], "-")
+                and is_rule(lines[i + 2], "-")
+            ):
+                chapter = {"title": lines[i + 1].strip(), "text": []}
+                book["chapters"].append(chapter)
+                i += 3
+                continue
+            target = chapter["text"] if chapter is not None else book["meta"]
+            target.append(line)
+        i += 1
+
+    for b in books:
+        meta = "\n".join(b["meta"])
+        m_author = re.search(r"作者：(\S+)", meta)
+        m_status = re.search(r"状态：(\S+)", meta)
+        m_tags = re.search(r"标签：([^\n]+)", meta)
+        m_slogan = re.search(r"【标语】([^\n]*)", meta)
+        intro = ""
+        if "【简介】" in meta:
+            seg = meta.split("【简介】", 1)[1].split("【标语】", 1)[0]
+            intro = " ".join(seg.split())
+        b["author"] = m_author.group(1) if m_author else "未知"
+        b["status"] = m_status.group(1) if m_status else default_status
+        b["tags"] = m_tags.group(1).strip() if m_tags else ""
+        b["intro"] = intro
+        b["slogan"] = m_slogan.group(1).strip() if m_slogan else ""
+        # 短篇 / 随笔合集没有章节线：把整篇正文合成为单个章节，便于检索
+        if not b["chapters"]:
+            body = "\n".join(b["meta"]).strip()
+            if body:
+                # 以单元素列表存放，与真实章节（list of lines）保持一致，
+                # 避免下方 "\n".join(ch["text"]) 把字符串当字符迭代。
+                b["chapters"].append({"title": "", "text": [body]})
+        b["meta"] = None
+        for ch in b["chapters"]:
+            ch["text"] = "\n".join(ch["text"])
+    return books
+
+
+# 加载全部藏书：长篇小说 + 随笔短篇（随笔合集无状态字段，默认标为「随笔·短篇」）
+_paths = [p for p in (OPGIRL_LIBRARY_PATH, OPGIRL_LIBRARY_EXTRA_PATH) if p]
+_books = []
+for _p in _paths:
+    _default = "随笔·短篇" if "随笔" in _p else "未知"
+    _books += load_library(_p, default_status=_default)
+LIBRARY["books"] = _books
+
+
+def _extract_tokens(query):
+    """提取查询词：连续中文串（≥2字）与英文单词，去重保序。"""
+    return list(dict.fromkeys(re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{2,}", query)))
+
+
+def retrieve_passages(query, top_k=3, excerpt_len=2400):
+    """按关键词命中次数为章节打分，取最相关的书页节选。"""
+    tokens = _extract_tokens(query)
+    if not tokens:
+        return ""
+    scored = []
+    for b in LIBRARY["books"]:
+        for ch in b["chapters"]:
+            score = 0
+            for t in tokens:
+                c = ch["text"].count(t)
+                if c:
+                    score += c * min(len(t), 4)
+            if score > 0:
+                scored.append((score, b, ch))
+    scored.sort(key=lambda x: -x[0])
+    parts = []
+    for _score, b, ch in scored[:top_k]:
+        text = ch["text"]
+        pos = 0
+        for t in tokens:
+            p = text.find(t)
+            if p != -1:
+                pos = max(0, p - 400)
+                break
+        parts.append(
+            "《%s》%s（节选）：\n%s" % (b["title"], ch["title"], text[pos:pos + excerpt_len])
+        )
+    return "\n\n———\n\n".join(parts)
+
+
+# ──────────────────────────────────────────────────────────────
+# OPGIRL_RETRIEVAL_V2 —— 检索层（BM25 全文分块检索 + 命中书名整本注入）
+#   1) 藏书按 OPGIRL_CHUNK_SIZE（默认 800 字）切块、块间重叠 120 字；
+#      55 万字全库约 700 块，启动时建一次索引，查询是纯内存线性打分。
+#   2) 查询切词 = 中文二元组 + 英文词；BM25(k1=1.5, b=0.75) 打分，
+#      取前 OPGIRL_TOP_K（默认 8）块，同章最多 2 块，保证跨作品覆盖。
+#   3) 提问里点名单本作品、且全书 <= OPGIRL_FULLTEXT_MAX_CHARS（默认 40000 字）时，
+#      直接注入整本全文，不再走检索；超长书按章节均分截取并标注省略，
+#      再补该书内 BM25 最相关的段落，避免"只看到开头"。
+#   4) OPGIRL_FULLTEXT=0 关闭整本注入，只保留 BM25 检索。
+#   排序刻意把「目录 + 全文」放前、「按题检索的片段」放后，
+#   让同一本书的多轮对话能命中上游上下文缓存。
+# ──────────────────────────────────────────────────────────────
+import math
+
+OPGIRL_FULLTEXT = str(os.environ.get("OPGIRL_FULLTEXT", "1")).strip().lower() not in (
+    "0", "false", "off", "no", "")
+FULLTEXT_MAX_CHARS = int(os.environ.get("OPGIRL_FULLTEXT_MAX_CHARS", "40000") or 40000)
+CHUNK_SIZE = int(os.environ.get("OPGIRL_CHUNK_SIZE", "800") or 800)
+CHUNK_OVERLAP = 120
+TOP_K = int(os.environ.get("OPGIRL_TOP_K", "8") or 8)
+
+CHUNKS = []
+_DF = {}
+_AVG_DL = 1.0
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+_ASCII_RE = re.compile(r"[A-Za-z][A-Za-z0-9_\-.]*")
+
+
+def _tokenize(text):
+    """中文按二元组切（不依赖 jieba），英文按词切。"""
+    toks = []
+    for w in _ASCII_RE.findall(text or ""):
+        toks.append(w.lower())
+    for run in _CJK_RE.findall(text or ""):
+        if len(run) < 2:
+            toks.append(run)
+        else:
+            for i in range(len(run) - 1):
+                toks.append(run[i:i + 2])
+    return toks
+
+
+def _build_index():
+    CHUNKS.clear(); _DF.clear()
+    step = max(1, CHUNK_SIZE - CHUNK_OVERLAP)
+    for bi, b in enumerate(LIBRARY["books"]):
+        for ci, ch in enumerate(b["chapters"]):
+            text = ch["text"] or ""
+            n = len(text)
+            start = 0
+            while start < n:
+                seg = text[start:start + CHUNK_SIZE]
+                if seg.strip():
+                    tf = {}
+                    for t in _tokenize(seg):
+                        tf[t] = tf.get(t, 0) + 1
+                    dl = sum(tf.values()) or 1
+                    for t in _tokenize((ch["title"] or "") * 3):
+                        tf[t] = tf.get(t, 0) + 1
+                    for t in tf:
+                        _DF[t] = _DF.get(t, 0) + 1
+                    CHUNKS.append({"bi": bi, "ci": ci, "start": start,
+                                   "size": len(seg), "dl": dl, "tf": tf})
+                if start + CHUNK_SIZE >= n:
+                    break
+                start += step
+
+
+_build_index()
+_AVG_DL = (sum(c["dl"] for c in CHUNKS) / len(CHUNKS)) if CHUNKS else 1.0
+
+
+def find_book(query):
+    """从提问里定位作品：优先《书名》，其次 >=4 字的裸书名。"""
+    q = query or ""
+    if not q:
+        return None
+    books = [b for b in LIBRARY["books"] if b.get("title")]
+    quoted = [b for b in books if "《%s》" % b["title"] in q]
+    if quoted:
+        return max(quoted, key=lambda b: len(b["title"]))
+    loose = [b for b in books if b["title"] in q and len(b["title"]) >= 4]
+    if loose:
+        return max(loose, key=lambda b: len(b["title"]))
+    return None
+
+
+def _book_chars(book):
+    return sum(len(ch["text"]) for ch in book["chapters"])
+
+
+def retrieve_chunks(query, top_k=None, only_bi=None):
+    """BM25 检索，返回带出处的原文片段；only_bi 用于限定在某本书内。"""
+    top_k = TOP_K if top_k is None else top_k
+    if not CHUNKS:
+        return ""
+    q_tokens = [t for t in dict.fromkeys(_tokenize(query)) if t in _DF]
+    if not q_tokens:
+        return ""
+    n = len(CHUNKS)
+    k1, b = 1.5, 0.75
+    idf = {}
+    for t in q_tokens:
+        df = _DF[t]
+        idf[t] = math.log(1 + (n - df + 0.5) / (df + 0.5))
+    scored = []
+    for ch in CHUNKS:
+        if only_bi is not None and ch["bi"] != only_bi:
+            continue
+        dl = ch["dl"]
+        s = 0.0
+        for t in q_tokens:
+            f = ch["tf"].get(t)
+            if f:
+                s += idf[t] * (f * (k1 + 1)) / (f + k1 * (1 - b + b * dl / _AVG_DL))
+        if s > 0:
+            scored.append((s, ch))
+    if not scored:
+        return ""
+    scored.sort(key=lambda x: -x[0])
+    picked, per_ch = [], {}
+    for _s, ch in scored:
+        key = (ch["bi"], ch["ci"])
+        if per_ch.get(key, 0) >= 2:
+            continue
+        per_ch[key] = per_ch.get(key, 0) + 1
+        picked.append(ch)
+        if len(picked) >= top_k:
+            break
+    parts = []
+    for ch in picked:
+        b = LIBRARY["books"][ch["bi"]]
+        chap = b["chapters"][ch["ci"]]
+        seg = (chap["text"] or "")[ch["start"]:ch["start"] + ch["size"]].strip()
+        if not seg:
+            continue
+        parts.append("《%s》· %s（约第 %d 段）：\n%s"
+                     % (b["title"], chap["title"] or "正文",
+                        ch["start"] // 100 + 1, seg))
+    return "\n\n———\n\n".join(parts)
+
+
+def build_fulltext_block(book, query, budget=None):
+    """整本注入块：放得下给全文，否则按章均分截取并如实标注省略。"""
+    budget = FULLTEXT_MAX_CHARS if budget is None else budget
+    chapters = book["chapters"]
+    total = _book_chars(book)
+    if total <= budget:
+        chunks = []
+        for ch in chapters:
+            head = ("【%s】\n" % ch["title"]) if ch["title"] else ""
+            chunks.append(head + (ch["text"] or "").strip())
+        body = "\n\n".join(c for c in chunks if c.strip())
+        return ("以下是《%s》的完整全文（作者：%s，%s，约 %d 字）。"
+                "请完全依据原文回答，细节、台词、伏笔都要与原文一致：\n\n%s"
+                % (book["title"], book["author"], book["status"], total, body))
+
+    per = max(600, budget // max(1, len(chapters)))
+    chunks = []
+    for ch in chapters:
+        text = ch["text"] or ""
+        seg = text[:per].strip()
+        head = ("【%s】\n" % ch["title"]) if ch["title"] else ""
+        chunks.append(head + seg + ("\n……（本章后文略）" if len(text) > per else ""))
+    body = "\n\n".join(c for c in chunks if c.strip())
+    bi = LIBRARY["books"].index(book)
+    extra = retrieve_chunks(query, top_k=3, only_bi=bi)
+    out = ("以下是《%s》（作者：%s，%s，全文约 %d 字）的分章节选：受上下文限制，"
+           "每章只保留开头约 %d 字，凡标注「……（本章后文略）」处确有省略。"
+           "请据此回答，不要断言被省略部分的具体情节：\n\n%s"
+           % (book["title"], book["author"], book["status"], total, per, body))
+    if extra:
+        out += ("\n\n另外，按你这个问题在这本书里检索到的高相关原文段落（可用以补充）：\n\n"
+                + extra)
+    return out
+
+
+def build_opgirl_system_local(user_message):
+    """在 app.py 内组装 OP娘 system prompt：书目/正文的数据检索留在这里，
+    提示词文本与条件装配交给独立的 opgirl_prompt 模块。
+
+    参数顺序有意为之：目录 → （命中书名时的整本正文）→ 按题检索的片段。
+    稳定前缀更长，多轮深聊同一本书时可命中上游上下文缓存。
+    """
+    lines = []
+    for i, b in enumerate(LIBRARY["books"], 1):
+        intro = (b["intro"] or "")[:90]
+        line = "%d.《%s》 作者：%s｜%s" % (i, b["title"], b["author"], b["status"])
+        if b["tags"]:
+            line += "｜标签：" + b["tags"]
+        if intro:
+            line += "｜简介：" + intro
+        lines.append(line)
+    catalog = "\n".join(lines) or "（书店暂时空着，书还在路上。）"
+
+    book = find_book(user_message) if OPGIRL_FULLTEXT else None
+    if book is not None:
+        retrieved = build_fulltext_block(book, user_message)
+    else:
+        hits = retrieve_chunks(user_message)
+        if hits:
+            retrieved = ("以下是从书店藏书里翻到的原文片段（按相关度排序，可能出自不同作品）。"
+                         "回答时以这些原文为准，可以概括，但不要编造原文里没有的细节：\n"
+                         + hits)
+        else:
+            retrieved = "（这个问题没有命中具体书页，可凭你对藏书的整体了解回答。）"
+    return build_opgirl_system(user_message, catalog, retrieved)
+
+
+
+
+@app.route("/")
+def index():
+    """聊天界面（带上当前访客身份与权限状态，供前端决定输入区与设置入口）"""
+    me = current_identity()
+    allowed, why = access_allowed(me)
+    a = load_access()
+    return render_template(
+        "index.html",
+        app_base=APP_BASE,
+        me=me,
+        can_manage=(me.get("role") == "initial"),
+        allowed=allowed,
+        deny_reason=why,
+        access_mode=a["mode"],
+        access_info=a,
+    )
+
+
+@app.route("/api/access", methods=["GET"])
+def access_get():
+    """当前开放范围 + 本人身份与可用状态"""
+    me = current_identity()
+    a = load_access()
+    allowed, why = access_allowed(me)
+    return jsonify({"ok": True, "mode": a["mode"], "updatedAt": a.get("updatedAt", ""),
+                    "by": a.get("by", ""), "me": me,
+                    "can_manage": (me.get("role") == "initial"),
+                    "allowed": allowed, "reason": why})
+
+
+@app.route("/api/access", methods=["POST"])
+def access_post():
+    """设置开放范围：仅初始管理员"""
+    me = current_identity()
+    if me.get("role") != "initial":
+        return jsonify({"ok": False, "error": "仅初始管理员可设置使用权限"}), 403
+    mode = ((request.get_json(silent=True) or {}).get("mode") or "").strip()
+    if mode not in ACCESS_MODES:
+        return jsonify({"ok": False, "error": "bad mode"}), 400
+    d = save_access(mode, me.get("username"))
+    _ID_CACHE.clear()      # 策略变了，立即让各端身份缓存失效
+    return jsonify({"ok": True, "mode": d["mode"], "updatedAt": d["updatedAt"],
+                    "by": d["by"]})
+
+
+@app.route("/health")
+def health():
+    """健康检查接口，返回 JSON"""
+    return Response(
+        json.dumps(
+            {
+                "status": "ok",
+                "service": "ai-qa-assistant",
+                "model": OPENAI_MODEL,
+                "base_url": OPENAI_BASE_URL,
+                "opgirl_books": len(LIBRARY["books"]),
+            },
+            ensure_ascii=False,
+        ),
+        mimetype="application/json",
+    )
+
+
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    """
+    流式对话接口（Server-Sent Events）。
+    请求体：{"message": "用户问题", "history": [{"role":"user","content":""}, ...]}
+    返回：text/event-stream，每条数据为 data: {"content": "增量文本"} 或 {"error": "..."}
+    """
+    # 使用权限校验：未登录 / 不在开放范围内一律拒绝，不消耗上游额度
+    _ident = current_identity()
+    _ok, _why = access_allowed(_ident)
+    if not _ok:
+        return Response(
+            json.dumps({"error": _why}, ensure_ascii=False),
+            status=403, mimetype="application/json",
+        )
+
+    data = request.get_json(silent=True) or {}
+    user_message = (data.get("message") or "").strip()
+    history = data.get("history") or []
+
+    # 允许前端「设置」面板临时覆盖配置（缺省则回退环境变量 / 默认值）
+    api_key = (data.get("api_key") or "").strip() or OPENAI_API_KEY
+    base_url = (data.get("base_url") or "").strip() or OPENAI_BASE_URL
+    model = (data.get("model") or "").strip() or OPENAI_MODEL
+
+    if not user_message:
+        return Response(
+            json.dumps({"error": "message is required"}, ensure_ascii=False),
+            status=400,
+            mimetype="application/json",
+        )
+
+    # 组装消息：只有 OP娘 一种人格（书店少女 + 藏书检索），不再区分普通模式
+    system_prompt = build_opgirl_system_local(user_message)
+    messages = [{"role": "system", "content": system_prompt}]
+    for h in history[-20:]:  # 最多保留最近 20 条历史，避免超出上下文
+        if isinstance(h, dict) and h.get("role") in ("user", "assistant"):
+            messages.append({"role": h["role"], "content": str(h.get("content", ""))})
+    messages.append({"role": "user", "content": user_message})
+
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": MAX_TOKENS,
+        "temperature": TEMPERATURE,
+        "stream": True,
+    }
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    def generate():
+        try:
+            with requests.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json=payload,
+                stream=True,
+                timeout=API_TIMEOUT,
+            ) as r:
+                if r.status_code != 200:
+                    yield "data: " + json.dumps(
+                        {"error": f"上游服务错误 {r.status_code}: {r.text[:500]}"},
+                        ensure_ascii=False,
+                    ) + "\n\n"
+                    return
+
+                for line in r.iter_lines():
+                    if not line:
+                        continue
+                    line = line.decode("utf-8")
+                    if not line.startswith("data:"):
+                        continue
+                    chunk = line[len("data:"):].strip()
+                    if chunk == "[DONE]":
+                        yield "data: [DONE]\n\n"
+                        break
+                    try:
+                        obj = json.loads(chunk)
+                        delta = obj["choices"][0]["delta"].get("content", "")
+                        if delta:
+                            yield "data: " + json.dumps(
+                                {"content": delta}, ensure_ascii=False
+                            ) + "\n\n"
+                    except (json.JSONDecodeError, KeyError, IndexError):
+                        continue
+        except requests.exceptions.Timeout:
+            yield "data: " + json.dumps(
+                {"error": "请求上游服务超时，请稍后重试"}, ensure_ascii=False
+            ) + "\n\n"
+        except Exception as e:  # noqa: BLE001
+            yield "data: " + json.dumps(
+                {"error": f"服务内部错误: {e}"}, ensure_ascii=False
+            ) + "\n\n"
+
+    return Response(
+        generate(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # 兼容 Nginx 等反向代理，避免缓冲
+            "Connection": "keep-alive",
+        },
+    )
+
+
+if __name__ == "__main__":
+    # HOST 默认 127.0.0.1（仅本机/预览访问）；部署到服务器对外服务时设 HOST=0.0.0.0
+    HOST = os.environ.get("HOST", "127.0.0.1")
+    app.run(host=HOST, port=PORT, debug=False)

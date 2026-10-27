@@ -1,0 +1,145 @@
+/* ============================================================
+   OP文学社 · 全站侧边栏导航（sitenav.css）
+   ------------------------------------------------------------
+   由主站托管：https://www.opliterature.com/assets/sitenav.css
+   主站 / 小游戏 / 写作接龙 / AI 问答 四站共同引用（绝对路径）。
+   配色自适应宿主：优先取宿主的 --ink / --line / --surface / --accent，
+   宿主没有同名变量时回落到内置的清冷文学配色（小游戏可在自己的
+   style.css 里覆盖 --opnav-accent 换成粉色）。
+   ============================================================ */
+
+:root {
+  /* 宿主变量优先级：OP 系（--ink/--line/--accent） → 小游戏系（--text/--border/--pink） → 内置兜底 */
+  --opnav-bg:      var(--surface, #FFFFFF);
+  --opnav-ink:     var(--ink, var(--text, #23292E));
+  --opnav-ink3:    var(--ink-3, var(--muted, #8A9099));
+  --opnav-line:    var(--line, var(--border, #E3DFD4));
+  --opnav-accent:  var(--accent, var(--pink, #5B7A99));
+  --opnav-serif:   var(--serif, "Noto Serif SC", "Songti SC", STSong, serif);
+  --opnav-sans:    var(--sans, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif);
+}
+
+/* ---------- 遮罩 ---------- */
+.opnav-mask {
+  position: fixed; inset: 0; z-index: 9000;
+  background: rgba(18, 24, 32, .42);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  opacity: 0; pointer-events: none;
+  transition: opacity .25s ease;
+}
+.opnav-mask.open { opacity: 1; pointer-events: auto; }
+
+/* ---------- 侧边栏本体 ---------- */
+.opnav {
+  position: fixed; top: 0; left: 0; bottom: 0; z-index: 9001;
+  width: 284px; max-width: 86vw;
+  display: flex; flex-direction: column;
+  background: var(--opnav-bg);
+  border-right: 1px solid var(--opnav-line);
+  box-shadow: 0 24px 70px rgba(20, 26, 32, .30);
+  transform: translateX(-102%);
+  transition: transform .28s cubic-bezier(.4, 0, .2, 1);
+  will-change: transform;
+  font-family: var(--opnav-sans);
+  text-align: left;
+}
+.opnav.open { transform: none; }
+
+/* 头部：品牌锁定 */
+.opnav-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 20px 16px 14px;
+  border-bottom: 1px solid var(--opnav-line);
+}
+.opnav-head .opnav-crest { width: 28px; height: 28px; flex: 0 0 auto; }
+.opnav-head .opnav-crest path,
+.opnav-head .opnav-crest circle,
+.opnav-head .opnav-crest line { stroke: var(--opnav-accent); }
+.opnav-head-txt { min-width: 0; }
+.opnav-title {
+  font-family: var(--opnav-serif); font-size: 17px; font-weight: 700;
+  letter-spacing: 2.5px; color: var(--opnav-ink); line-height: 1.25;
+  white-space: nowrap;
+}
+.opnav-title em { font-style: normal; color: var(--opnav-accent); }
+.opnav-sub {
+  font-size: 11px; letter-spacing: 1.5px; color: var(--opnav-ink3);
+  margin-top: 3px; white-space: nowrap;
+}
+.opnav-close {
+  margin-left: auto; flex: 0 0 auto;
+  width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid var(--opnav-line); background: transparent;
+  color: var(--opnav-ink3); font-size: 15px; line-height: 1;
+  display: grid; place-items: center; cursor: pointer;
+  transition: all .2s ease; padding: 0;
+}
+.opnav-close:hover { border-color: var(--opnav-accent); color: var(--opnav-accent); }
+
+/* 菜单项 */
+.opnav-list {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 12px 10px; display: flex; flex-direction: column; gap: 2px;
+}
+.opnav-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 12px; border-radius: 12px;
+  color: var(--opnav-ink); text-decoration: none;
+  transition: background .2s ease, color .2s ease;
+}
+.opnav-item svg { width: 19px; height: 19px; flex: 0 0 auto; opacity: .92; }
+.opnav-item-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.opnav-item-txt b {
+  font-size: 14.5px; font-weight: 600; letter-spacing: 1px;
+  color: inherit; line-height: 1.4;
+}
+.opnav-item-txt i {
+  font-style: normal; font-size: 11.5px; letter-spacing: .5px;
+  color: var(--opnav-ink3); line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.opnav-item:hover {
+  background: color-mix(in srgb, var(--opnav-accent) 10%, transparent);
+  color: var(--opnav-accent);
+}
+.opnav-item.active {
+  background: color-mix(in srgb, var(--opnav-accent) 14%, transparent);
+  color: var(--opnav-accent);
+}
+.opnav-item.active .opnav-item-txt b { font-weight: 700; }
+.opnav-here {
+  margin-left: auto; flex: 0 0 auto;
+  font-size: 10px; letter-spacing: 1px; line-height: 1;
+  padding: 4px 7px; border-radius: 9px;
+  background: var(--opnav-accent); color: #fff;
+}
+
+/* 页脚 */
+.opnav-foot {
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--opnav-line);
+  font-size: 11px; letter-spacing: 1px; color: var(--opnav-ink3);
+  line-height: 1.8;
+}
+
+/* 内容区打开的场合，避免被固定层压住时无滚动 */
+.opnav-lock { overflow: hidden !important; }
+
+/* ---------- 触发器（宿主没有现成图标按钮时使用） ---------- */
+.opnav-trigger {
+  width: 42px; height: 42px; border-radius: 50%; padding: 0;
+  border: 1px solid var(--opnav-line); background: var(--opnav-bg);
+  color: var(--opnav-ink2); cursor: pointer;
+  display: grid; place-items: center;
+  transition: all .25s ease;
+}
+.opnav-trigger:hover { border-color: var(--opnav-accent); color: var(--opnav-accent); }
+.opnav-trigger svg { width: 20px; height: 20px; }
+
+@media (max-width: 760px) {
+  .opnav { width: 268px; }
+  .opnav-head { padding: 16px 14px 12px; }
+  .opnav-item { padding: 10px 11px; }
+  .opnav-item-txt b { font-size: 14px; }
+}

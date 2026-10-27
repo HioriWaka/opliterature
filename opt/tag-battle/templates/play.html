@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -6,6 +6,7 @@
   <meta name="api-base" content="{{ app_base }}" />
   <title>ACGN Tag 大师 · 多人对决</title>
   <link rel="stylesheet" href="{{ app_base }}/static/style.css?v=14" />
+  <link rel="stylesheet" href="/assets/sitenav.css?v=1" />
 </head>
 <body>
   <div class="accent-bar"></div>
@@ -13,7 +14,7 @@
   <header>
     <h1>ACGN Tag 大师</h1>
     <div class="subtitle">多人模式 · 选择后需确认，全员确认即进入下一轮</div>
-    <a id="btn-main-site" class="home-btn" href="/" title="返回 OP文学社主站">🏠 主站</a>
+    <button id="btn-main-site" class="home-btn" type="button" data-opnav-open aria-label="站点菜单" title="站点菜单">☰ 菜单</button>
     <a id="btn-admin" href="{{ app_base }}/admin" title="管理后台">⚙</a>
     <button class="home-btn" id="btn-home" title="返回主界面（将退出房间）">⌂ 主界面</button>
     <button id="btn-help" title="玩法说明">?</button>
@@ -133,5 +134,6 @@
 
   <script src="{{ app_base }}/static/core.js?v=14"></script>
   <script src="{{ app_base }}/static/play.js?v=14"></script>
+  <script src="/assets/sitenav.js?v=1" defer></script>
 </body>
 </html>

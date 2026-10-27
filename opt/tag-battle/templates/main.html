@@ -6,6 +6,7 @@
   <meta name="api-base" content="{{ app_base }}" />
   <title>ACGN Tag 大师 · 选择模式</title>
   <link rel="stylesheet" href="{{ app_base }}/static/style.css?v=14" />
+  <link rel="stylesheet" href="/assets/sitenav.css?v=1" />
 </head>
 <body>
   <div class="accent-bar"></div>
@@ -13,7 +14,7 @@
   <header>
     <h1>ACGN Tag 大师</h1>
     <div class="subtitle">两两对决 · 50 轮决出你心中的 No.1</div>
-    <a id="btn-main-site" class="home-btn" href="/" title="返回 OP文学社主站">🏠 返回主站</a>
+    <button id="btn-main-site" class="home-btn" type="button" data-opnav-open aria-label="站点菜单" title="站点菜单">☰ 菜单</button>
     <a id="btn-admin" href="{{ app_base }}/admin" title="管理后台">⚙</a>
     <button id="btn-help" title="玩法说明">?</button>
   </header>
@@ -55,5 +56,6 @@
 
   <script src="{{ app_base }}/static/core.js?v=14"></script>
   <script src="{{ app_base }}/static/main.js?v=14"></script>
+  <script src="/assets/sitenav.js?v=1" defer></script>
 </body>
 </html>

@@ -120,6 +120,7 @@
       .admin-bar h2 { flex-basis: 100%; }
     }
   </style>
+  <link rel="stylesheet" href="/assets/sitenav.css?v=1" />
 </head>
 <body>
   <div class="accent-bar"></div>
@@ -127,7 +128,7 @@
     <div class="admin-bar">
       <h2>Tag 管理后台</h2>
       <button class="btn btn-primary" id="btn-new">＋ 新建标签</button>
-      <a class="btn btn-main" href="/" title="返回 OP文学社主站">🏠 返回主站</a>
+      <button class="btn btn-main" type="button" data-opnav-open title="站点菜单">☰ 站点菜单</button>
       <a class="btn" href="{{ app_base }}/" title="返回 Tag 大师主界面">← 游戏主页</a>
       <button class="btn" id="btn-logout">退出登录</button>
     </div>
@@ -282,5 +283,6 @@
 
     load();
   </script>
+  <script src="/assets/sitenav.js?v=1" defer></script>
 </body>
 </html>

@@ -123,11 +123,13 @@ window.NOVEL_DATA = {
       "lastModified": "2026-10-08 10:32:57",
       "meta": "原创 · 青春 · 伪娘 · 日常",
       "raters": {
-        "u:HiroiWaka": 8
+        "u:HiroiWaka": 8,
+        "u:火星运河": 10,
+        "u:Saruma": 8
       },
-      "ratingCount": 1,
+      "ratingCount": 3,
       "ratingEpoch": 2,
-      "ratingSum": 8,
+      "ratingSum": 26,
       "slogan": "「可爱是天生的魔法。」",
       "status": "ongoing",
       "title": "「夜」是夕的推"

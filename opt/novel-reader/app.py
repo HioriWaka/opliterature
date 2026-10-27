@@ -46,7 +46,6 @@ RATING_OPEN = os.environ.get("NOVEL_RATING_OPEN", "0") == "1"
 ALLOWED = {
     "index.html",
     "edit.html",
-    "apply-backup1.html",
     "_zipdir.js",
     "DEPLOY-README.md",
 }

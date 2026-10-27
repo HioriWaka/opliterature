@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
@@ -6,7 +6,7 @@
 <title>OP文学社阅读器 · 文章编辑</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=20261027a">
 <link rel="stylesheet" href="assets/edit.css">
 </head>
 <body>
@@ -20,11 +20,6 @@
     </svg>
     <div class="name" id="editBrandName">少女<em>骑士</em>病</div>
     <span class="brand-port" id="editBrandPort">OP文学社阅读器</span>
-    <div class="mode-switch" id="modeSwitch" onclick="event.stopPropagation()" style="display:none">
-      <span class="mode-cap">范围</span>
-      <button type="button" class="mode-btn active" id="modeLocal" onclick="Editor.setEditMode('local')">本地</button>
-      <button type="button" class="mode-btn" id="modeSite" onclick="Editor.setEditMode('site')">站点</button>
-    </div>
   </div>
   <div class="top-actions">
     <button class="btn primary" onclick="Editor.backToReader()" style="border-radius:40px;padding:10px 22px;">← 阅读器</button>
@@ -214,6 +209,6 @@
 </div>
 
 <script src="assets/api.js?v=20260927h"></script>
-<script src="assets/edit.js?v=20260927h"></script>
+<script src="assets/edit.js?v=20261027a"></script>
 </body>
 </html>

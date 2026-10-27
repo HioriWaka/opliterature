@@ -13,14 +13,7 @@
     device: 'skd_device',     // 本终端唯一标识（用于服务端按终端去重/修改评分）
   };
 
-  /* ---------- 本地/站点 编辑范围切换（多级管理员权限） ----------
-     - 普通管理员（000000 进入、非认证/初始）：永远只能「本地」，
-       其「站点」按钮置灰，无法触碰后端数据。
-     - 认证/初始管理员：可切「本地」(本机沙盒) 与「站点」(真正写后端)。
-     - 分级判定始终读服务端 RAW（initialAdmins/certifiedAdmins），
-       本地快照不可伪造权限。 */
-  const LS_MODE = 'skd_edit_mode';
-  const LS_LOCAL = 'skd_local_data';
+  /* 「本地 / 站点」编辑范围切换已移除：站点数据（服务端 RAW）为唯一数据源。 */
   const LS_ANN = 'skd_ann_collapsed';   // 公告小窗收起状态（本机偏好，不随站点数据同步）
   // 写权限（可进入编辑页）：初始管理员，或「已关联作者笔名的认证管理员」。
   // 未关联笔名的认证管理员不算写作者 —— 服务端 can_edit_work 同样拒绝其写入。
@@ -42,111 +35,11 @@
     if (D.creator === AUTH.username) return true;
     return !!(AUTH.author && D.author === AUTH.author);
   }
-  /* 编辑范围：站点数据是唯一真源 → 默认一律「站点」；
-     仅当用户显式点过「本机」时才进入本地沙盒。
-     历史回归：账号体系重写时这里被写成 `=== 'site' ? 'site' : 'local'`，
-     于是所有终端的缺省值都变成「本机」——书架/公告会渲染 localStorage 里的冻结快照，
-     即使轮询把服务端最新数据取回 RAW 也永不用于渲染，
-     表现就是「本机改动在其他终端难以察觉、且其他终端的改动在本机也看不到」。 */
-  function getEditMode() {
-    if (!canWriteSite()) return 'site';          // 无写权限：一律读站点数据（只读）
-    return localStorage.getItem(LS_MODE) === 'local' ? 'local' : 'site';
-  }
-  // 是否真的处于「本机沙盒」：必须显式选择本机 且 具备写权限
-  function inLocalSandbox() {
-    return canWriteSite() && localStorage.getItem(LS_MODE) === 'local';
-  }
-  function _loadLocal() { try { return JSON.parse(localStorage.getItem(LS_LOCAL)); } catch (e) { return null; } }
-  // 只读视图（书架/公告）只有在「显式沙盒」里才读本机快照；
-  // 其余一切情况（含所有普通/匿名终端）一律读服务端 RAW，保证多端一致。
-  function activeWorks() {
-    if (inLocalSandbox()) { const l = _loadLocal(); if (l && Array.isArray(l.works)) return l.works; }
-    return RAW.works || [];
-  }
-  function activeAnn() {
-    if (inLocalSandbox()) { const l = _loadLocal(); if (l && l.announcement) return l.announcement; }
-    return (RAW && RAW.announcement) || {};
-  }
-  function saveLocalData(obj) { try { localStorage.setItem(LS_LOCAL, JSON.stringify(obj)); } catch (e) {} }
-  function ensureLocal() {
-    let l = _loadLocal();
-    if (!l || !Array.isArray(l.works)) { l = JSON.parse(JSON.stringify(RAW || { works: [], announcement: {} })); saveLocalData(l); }
-    return l;
-  }
-  function renderModeSwitch() {
-    const sw = $('modeSwitch');
-    if (sw) {
-      sw.style.display = ADMIN ? 'flex' : 'none';
-      if (ADMIN) {
-        const m = getEditMode();
-        const lb = $('modeLocal'), sb = $('modeSite');
-        if (lb) lb.classList.toggle('active', m === 'local');
-        if (sb) {
-          const priv = canWriteSite();
-          sb.classList.toggle('active', m === 'site');
-          sb.disabled = !priv;
-          sb.title = priv ? '更改将写入站点（服务器）数据' : '仅认证/初始管理员可更改站点数据';
-        }
-      }
-    }
-    renderSandboxBar();   // 范围切换后同步更新沙盒警示条
-    renderSyncStamp();    // 左下角同步时间戳（沙盒态追加警示）
-  }
-  function setEditMode(m) {
-    localStorage.setItem(LS_MODE, m);
-    if (m === 'local') ensureLocal();
-    rebuildWorks();
-    renderShelf();
-    if (D && D.id) renderDetail(D.id);
-    renderAnnouncement();
-    renderModeSwitch();
-    if (m === 'local') showSyncToast('已切换到本机沙盒：改动只存本机，其他终端看不到');
-  }
+  /* 书架/公告取值：一律读服务端 RAW（站点数据是唯一真源）。 */
+  function activeWorks() { return RAW.works || []; }
+  function activeAnn() { return (RAW && RAW.announcement) || {}; }
 
-  /* ---------- 本机沙盒警示条 ----------
-     沙盒 = 本机草稿：不写服务器、其他终端完全看不到，且初始快照不含正文。
-     只要处于沙盒，就在页面顶部挂一条醒目横幅，彻底避免「以为已同步」的误判。 */
-  const SANDBOX_BTN_CSS = 'cursor:pointer;border:1px solid rgba(255,255,255,.8);background:rgba(255,255,255,.12);color:#fff;border-radius:6px;padding:3px 10px;font-size:12.5px;font-family:inherit;white-space:nowrap';
-  function renderSandboxBar() {
-    let bar = $('sandboxBar');
-    if (!inLocalSandbox()) { if (bar) { bar.remove(); document.body.style.paddingTop = ''; } return; }
-    if (bar) return;
-    bar = document.createElement('div');
-    bar.id = 'sandboxBar';
-    bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:500;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:8px 14px;font-family:var(--sans,system-ui);font-size:13px;line-height:1.5;background:#8a5a00;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.22)';
-    bar.innerHTML =
-      '<b>本机沙盒</b>' +
-      '<span style="opacity:.94">当前显示/保存的是本机草稿，<b>不写服务器、其他终端看不到</b></span>' +
-      '<button type="button" id="sandboxExitBtn" style="' + SANDBOX_BTN_CSS + '">退出沙盒，回到站点</button>' +
-      '<button type="button" id="sandboxUpBtn" style="' + SANDBOX_BTN_CSS + '">把本机草稿上传到站点</button>';
-    document.body.appendChild(bar);
-    document.body.style.paddingTop = '46px';
-    $('sandboxExitBtn').onclick = exitSandbox;
-    $('sandboxUpBtn').onclick = uploadSandboxToSite;
-  }
-  // 退出沙盒：切回站点模式（本机草稿仍留在 localStorage，不删除）
-  function exitSandbox() {
-    setEditMode('site');
-    showSyncToast('已退出本机沙盒：现在显示的是站点数据');
-  }
-  // 把本机草稿逐个写回站点（仅限当前账号有编辑权的作品；后端会保留未携带正文的作品原文）
-  async function uploadSandboxToSite() {
-    const l = _loadLocal();
-    if (!l || !Array.isArray(l.works)) { showSyncToast('本机没有沙盒草稿'); return; }
-    const srv = {};
-    (RAW.works || []).forEach(w => { srv[w.id] = JSON.stringify(w); });
-    const diffs = l.works.filter(w => srv[w.id] !== JSON.stringify(w));
-    if (!diffs.length) { showSyncToast('本机草稿与站点一致，无需上传'); return; }
-    if (!confirm('将把本机沙盒中 ' + diffs.length + ' 部作品写入站点（仅限你有编辑权的作品）。\n确定继续？')) return;
-    let ok = 0, fail = 0;
-    for (const w of diffs) {
-      let r = false;
-      try { r = await SKD.saveWork(w); } catch (e) { r = false; }
-      if (r) ok++; else fail++;
-    }
-    showSyncToast('上传完成：成功 ' + ok + ' 部' + (fail ? '，失败 ' + fail + ' 部（可能无编辑权限）' : ''));
-    await pollData(true);
-  }
+
 
   /* ---------- 同步状态提示 ---------- */
   function showSyncToast(msg) {
@@ -175,7 +68,7 @@
     const t = _lastSyncAt
       ? _lastSyncAt.toTimeString().slice(0, 8)
       : '--:--:--';
-    s.textContent = '站点数据 · 同步于 ' + t + (inLocalSandbox() ? ' · ⚠沙盒显示' : '');
+    s.textContent = '站点数据 · 同步于 ' + t;
   }
 
   /* 重建运行时作品列表：直接读 window.NOVEL_DATA.works（= assets/novel-data.js，
@@ -931,7 +824,6 @@
     // 公告浮窗「编辑」按钮按管理员态显隐
     const annEditBtn = $('annEditBtn');
     if (annEditBtn) annEditBtn.style.display = ADMIN ? 'inline-flex' : 'none';
-    renderModeSwitch();
   }
 
   // ===== 创作者协议：拥有编辑权限但未签署时，强制阅读并同意 =====
@@ -1020,14 +912,10 @@
     if (!res || !res.ok) { $('authErr').textContent = (res && res.error) || '登录失败'; return; }
     await SKD.me();
     ADMIN = canWriteSite();
-    // 登录后回到「站点」范围：避免带着本机沙盒状态继续编辑，导致改动只留在本机、
-    // 其他终端看不到（这是「多端不一致」最主要的来源）。
-    if (canWriteSite()) localStorage.setItem(LS_MODE, 'site');
     closeAuth();
     syncAdminUI();
     renderShelf();          // 刷新书架以显示「新建」入口
     if (D) renderDetail(D.id); // 刷新详情以显示编辑按钮
-    renderModeSwitch();        // 同步「范围」按钮与沙盒警示条
     if (agreementRequired()) openAgreement();   // 未签署创作者协议：登录后立即弹出
     const roleTxt = AUTH.role === 'initial' ? '初始管理员'
       : AUTH.role === 'certified' ? '认证管理员' : '已登录';
@@ -1234,7 +1122,6 @@
     renderShelf();
     showView('shelf');        // 个人主页依赖登录态：退出后回到书架
     if (D) renderDetail(D.id);
-    renderModeSwitch();   // 退出登录后不可能处于沙盒：同步移除警示条
     flashAdmin('已退出登录');
   }
 
@@ -1936,16 +1823,6 @@
     if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
     const title = $('annTitleInput').value.trim();
     const content = sanitizeAnnHtml($('annContentInput').innerHTML);  // 净化后再存储
-    // 本地模式：仅写入本机 localStorage 快照，不触碰后端
-    if (getEditMode() === 'local') {
-      const snap = ensureLocal();
-      snap.announcement = { title, content };
-      saveLocalData(snap);
-      cancelAnnEdit();
-      renderAnnouncement();
-      flashAdmin('已保存到本机（仅本地可见）');
-      return;
-    }
     const saveBtn = $('annSaveBtn');
     const oldText = saveBtn.textContent;
     saveBtn.disabled = true; saveBtn.textContent = '保存中…';
@@ -2022,7 +1899,7 @@
       // 跳转编辑页：query 在前、hash 在后，否则 URLSearchParams 读不到 work
       location.href = 'edit.html?work=' + encodeURIComponent(curWorkId) + '#ch' + curChapter;
     },
-    toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout, setEditMode,
+    toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout,
     openAgreement, closeAgreement, acceptAgreement,
     openAccountMgr, closeAccountMgr, setAccountRole,
     openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction,
@@ -2114,13 +1991,10 @@
     // 读取评分开放配置（决定是否向非管理员展示评分控件）
     RATING_OPEN = (await SKD.getRatingConfig()).open || false;
     syncRatedLocks();   // 初始化即比对服务端 epoch，释放已被清空作品的本地锁
-    // 首次访问（从未选过编辑范围）→ 显式落盘为「站点」，与默认值一致，便于后续判断
-    if (canWriteSite() && !localStorage.getItem(LS_MODE)) localStorage.setItem(LS_MODE, 'site');
     _lastSyncAt = new Date();
     renderShelf();
     showView('shelf');   // 初始化品牌名（书架态显示「OP文学社」），避免首屏闪现旧标题
     syncAdminUI();
-    renderSandboxBar();   // 若处于本机沙盒，立即挂警示条
     renderSyncStamp();    // 左下角同步时间戳
     // 若编辑器有保存过修改，则合并到运行数据
     mergeEdit();

@@ -79,22 +79,6 @@ img { display: block; max-width: 100%; }
   color: var(--ink-3); padding-left: 14px; margin-left: 4px;
   border-left: 1px solid var(--line-strong); align-self: center;
 }
-/* 编辑范围切换（本地 / 站点）：位于 OP文学社 标志正下方 */
-.mode-switch {
-  flex-basis: 100%; display: flex; align-items: center; gap: 6px;
-  margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line);
-}
-.mode-cap { font-family: var(--sans); font-size: 11px; color: var(--ink-3); letter-spacing: 1px; }
-.mode-btn {
-  font-family: var(--sans); font-size: 12px; line-height: 1;
-  padding: 3px 11px; border-radius: 20px; cursor: pointer;
-  background: transparent; color: var(--ink-2);
-  border: 1px solid var(--line-strong);
-}
-.mode-btn:hover { border-color: var(--accent); color: var(--accent); }
-.mode-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-.mode-btn:disabled { opacity: .4; cursor: not-allowed; }
-.mode-btn:disabled:hover { border-color: var(--line-strong); color: var(--ink-2); }
 .top-actions { display: flex; align-items: center; gap: 10px;
   flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
 .icon-btn {
@@ -604,11 +588,6 @@ img { display: block; max-width: 100%; }
   .brand .name { font-size: 15px; letter-spacing: 2px; }
   /* 移动端隐藏 IP 副标题，节省纵向空间 */
   .brand-port { display: none; }
-
-  /* 模式切换：更紧凑 */
-  .mode-switch { margin-top: 3px; padding-top: 3px; gap: 4px; }
-  .mode-cap { font-size: 10px; }
-  .mode-btn { font-size: 11px; padding: 2px 9px; border-radius: 14px; }
 
   /* 右侧操作按钮：缩小 */
   .top-actions { gap: 6px; }

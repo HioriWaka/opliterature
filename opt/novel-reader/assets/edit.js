@@ -27,12 +27,7 @@
 
   const $ = id => document.getElementById(id);
 
-  /* ---------- 本地/站点 编辑范围切换（多级管理员权限） ----------
-     - 普通管理员（000000 进入、非认证/初始）：永远「本地」，站点按钮置灰。
-     - 认证/初始管理员：可切「本地」(本机沙盒) 与「站点」(真正写后端)。
-     - 分级判定读服务端 RAW（initialAdmins/certifiedAdmins）。 */
-  const LS_MODE = 'skd_edit_mode';
-  const LS_LOCAL = 'skd_local_data';
+  /* 「本地 / 站点」编辑范围切换已移除：保存一律写站点（服务端）。 */
   function getDeviceId() {
     let id = localStorage.getItem('skd_device') || '';
     if (!id) {
@@ -58,76 +53,7 @@
     if (D.creator === AUTH.username) return true;
     return !!(AUTH.author && D.author === AUTH.author);
   }
-  /* 编辑范围：默认「站点」（数据唯一真源），仅显式点过「本机」才进沙盒。
-     历史回归：账号体系重写时默认值被反转成 local，导致编辑只落本机、
-     其他终端完全看不到，而提示还写着「已同步到云端」。 */
-  function getEditMode() {
-    if (!canWriteSite()) return 'site';          // 无写权限：只读站点数据
-    return localStorage.getItem(LS_MODE) === 'local' ? 'local' : 'site';
-  }
-  function inLocalSandbox() { return canWriteSite() && localStorage.getItem(LS_MODE) === 'local'; }
-  function _loadLocal() { try { return JSON.parse(localStorage.getItem(LS_LOCAL)); } catch (e) { return null; } }
-  function ensureLocal() {
-    let l = _loadLocal();
-    if (!l || !Array.isArray(l.works)) { l = JSON.parse(JSON.stringify(RAW || { works: [], announcement: {} })); localStorage.setItem(LS_LOCAL, JSON.stringify(l)); }
-    return l;
-  }
-  function saveLocal(obj) { try { localStorage.setItem(LS_LOCAL, JSON.stringify(obj)); } catch (e) {} }
-  function renderModeSwitch() {
-    const sw = document.getElementById('modeSwitch');
-    if (sw) {
-      const adm = isWriter();
-      sw.style.display = adm ? 'flex' : 'none';
-      if (adm) {
-        const m = getEditMode();
-        const lb = document.getElementById('modeLocal'), sb = document.getElementById('modeSite');
-        if (lb) lb.classList.toggle('active', m === 'local');
-        if (sb) {
-          const p = canWriteSite();
-          sb.classList.toggle('active', m === 'site');
-          sb.disabled = !p;
-          sb.title = p ? '更改将写入站点（服务器）数据' : '仅认证/初始管理员可更改站点数据';
-        }
-      }
-    }
-    renderSandboxBar();
-  }
-  async function setEditMode(m) {
-    localStorage.setItem(LS_MODE, m);
-    if (m === 'site') { await syncFromServer(); }
-    else { RAW = ensureLocal(); window.NOVEL_DATA = RAW; }
-    if (typeof renderHeader === 'function') renderHeader();
-    renderModeSwitch();
-    if (m === 'local') toast('已切换到本机沙盒：改动只存本机，其他终端看不到');
-  }
 
-  /* ---------- 本机沙盒警示条（编辑页） ----------
-     沙盒下的保存不写服务器，其他终端完全看不到。挂醒目横幅 + 一键退出/上传。 */
-  const SANDBOX_BTN_CSS = 'cursor:pointer;border:1px solid rgba(255,255,255,.8);background:rgba(255,255,255,.12);color:#fff;border-radius:6px;padding:3px 10px;font-size:12.5px;font-family:inherit;white-space:nowrap';
-  function renderSandboxBar() {
-    let bar = document.getElementById('sandboxBar');
-    if (!inLocalSandbox()) { if (bar) { bar.remove(); document.body.style.paddingTop = ''; } return; }
-    if (bar) return;
-    bar = document.createElement('div');
-    bar.id = 'sandboxBar';
-    bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:500;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:8px 14px;font-family:var(--sans,system-ui);font-size:13px;line-height:1.5;background:#8a5a00;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.22)';
-    bar.innerHTML =
-      '<b>本机沙盒</b>' +
-      '<span style="opacity:.94">保存只落本机，<b>不写服务器、其他终端看不到</b></span>' +
-      '<button type="button" id="sandboxExitBtn" style="' + SANDBOX_BTN_CSS + '">退出沙盒，改存站点</button>' +
-      '<button type="button" id="sandboxUpBtn" style="' + SANDBOX_BTN_CSS + '">把当前作品上传到站点</button>';
-    document.body.appendChild(bar);
-    document.body.style.paddingTop = '46px';
-    document.getElementById('sandboxExitBtn').onclick = () => { setEditMode('site'); };
-    document.getElementById('sandboxUpBtn').onclick = uploadCurrentToSite;
-  }
-  // 把当前沙盒里的作品写回站点，随后切到站点范围
-  async function uploadCurrentToSite() {
-    if (!data) return;
-    if (!canEditWork(data)) { toast('⚠ 你对这部作品没有编辑权限，无法上传到站点'); return; }
-    const ok = await saveWorkToServer(data);
-    if (ok) { localStorage.setItem(LS_MODE, 'site'); renderModeSwitch(); toast('☁ 已上传到站点，其他终端可见'); }
-  }
 
   /* ---------- 其他终端改动检测 ----------
      编辑页原本完全不轮询：另一终端改了同一部作品时，本页会一直显示旧内容，
@@ -163,9 +89,8 @@
     const b = document.getElementById('remoteBar'); if (b) b.remove();
     try {
       await syncFromServer();
-      if (inLocalSandbox()) { RAW = ensureLocal(); window.NOVEL_DATA = RAW; }
       await load();
-      renderHeader(); renderModeSwitch();
+      renderHeader();
       if (data && data.chapters && data.chapters.length) {
         loadChapter(data.chapters.some(c => c.index === cur) ? cur : data.chapters[0].index);
       }
@@ -268,13 +193,7 @@
     RAW.works = (RAW.works || []).map(w => w.id === curWorkId ? JSON.parse(JSON.stringify(data)) : w);
     if (!RAW.works.some(w => w.id === curWorkId)) RAW.works.push(JSON.parse(JSON.stringify(data)));
     window.NOVEL_DATA = RAW;
-    if (inLocalSandbox()) {
-      saveLocal(RAW);
-      const hint = document.getElementById('saveHint');
-      if (hint) { hint.textContent = '⚠ 已存本机沙盒（其他终端看不到）'; hint.style.color = '#8a5a00'; }
-    } else {
-      saveWorkToServer(data);   // 增量更新该本，使其他终端可见
-    }
+    saveWorkToServer(data);   // 增量更新该本，使其他终端可见
   }
 
   function renderHeader() {
@@ -570,11 +489,7 @@
     // 数据文件即真理：从目录移除该作品并删除其正文文件（增量，不动其他作品）
     RAW.works = (RAW.works || []).filter(w => w.id !== curWorkId);
     window.NOVEL_DATA = RAW;
-    if (inLocalSandbox()) {
-      saveLocal(RAW);
-    } else {
-      SKD.deleteWork(curWorkId);   // 增量删除该本
-    }
+    SKD.deleteWork(curWorkId);   // 增量删除该本
 
     flash('已删除「' + name + '」✓ 即将返回书架');
     const btn = $('delBtn');
@@ -650,10 +565,7 @@
     renderList();
     renderHeader();
     updateStat();
-    // 如实反馈：沙盒模式绝不能再显示「已同步到云端」（这是历史上多端不一致的元凶）
-    flash(inLocalSandbox()
-      ? '⚠ 已存本机沙盒（其他终端看不到）'
-      : '☁ 已同步到站点 ' + new Date().toTimeString().slice(0, 8));
+    flash('☁ 已同步到站点 ' + new Date().toTimeString().slice(0, 8));
   }
 
   function newWork() {
@@ -758,7 +670,6 @@
     toggleSide,
     acceptAgreement, closeAgreement,
     importCoverImage, clearCoverImage, clearCoverText, setTitleColor,
-    setEditMode, renderModeSwitch,
     loginFromLock,
     backToReader() { location.href = 'index.html'; }
   };
@@ -855,9 +766,7 @@
     const q = new URLSearchParams(location.search).get('work');
     if (q) curWorkId = q;
     // 首次使用（从未选过范围）→ 显式落盘「站点」，与默认值一致，避免误入沙盒
-    if (!localStorage.getItem(LS_MODE)) localStorage.setItem(LS_MODE, 'site');
     await syncFromServer();   // 先同步最新数据目录，再载入编辑
-    if (inLocalSandbox()) { RAW = ensureLocal(); window.NOVEL_DATA = RAW; } // 仅显式沙盒才载入本机快照
     // 作者归属校验：已有作品且当前账号无权编辑时，弹出无权限浮窗（新建作品始终允许）
     if (curWorkId !== 'new') {
       const target = getWorkFromRaw(curWorkId);
@@ -866,7 +775,6 @@
     await load();           // 载入当前作品（按需拉正文填入）
     renderHeader();
     initSideToggle();     // 同步侧栏折叠按钮文案（窄屏默认收起）
-    renderModeSwitch();     // 初始化编辑范围切换按钮
     bindDelChModal();         // 绑定删除本章弹窗（替代原生 confirm）
     // 支持从阅读器带 #chN 跳转过来
     let start = data.chapters[0].index;

@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 问答助手 · OP文学社</title>
+  <!-- 字体与主站一致：Noto Serif SC（标题/正文衬线）+ Inter（UI） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/sitenav.css?v=1">
+  <style>
+    /* ===== 视觉语言取自 OP 文学社阅读器（清冷文学） ===== */
+    :root {
+      --bg: #F4F2EC;
+      --bg-soft: #FCFBF7;
+      --surface: #FFFFFF;
+      --surface-2: #F7F5EF;
+      --ink: #23292E;
+      --ink-2: #4A5158;
+      --ink-3: #8A9099;
+      --line: #E3DFD4;
+      --line-strong: #CFC9BA;
+      --accent: #5B7A99;        /* 雪原冷蓝 */
+      --accent-soft: #A9BFD3;
+      --gold: #B08A4A;
+      --danger: #C0392B;
+      --shadow: 0 8px 40px rgba(91,122,153,0.10);
+      --shadow-lg: 0 20px 60px rgba(35,41,46,0.14);
+      --reader-bg: #F6F3EB;
+      --reader-ink: #2B3138;
+      --serif: "Noto Serif SC","Songti SC",STSong,"Source Han Serif SC",serif;
+      --sans: "Inter","PingFang SC","Microsoft YaHei",sans-serif;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0E141B;
+      --bg-soft: #131A22;
+      --surface: #18212B;
+      --surface-2: #1E2833;
+      --ink: #E6EAF0;
+      --ink-2: #B4BDC8;
+      --ink-3: #6E7A88;
+      --line: #26313D;
+      --line-strong: #33404E;
+      --accent: #7FA6CC;
+      --accent-soft: #3C556E;
+      --gold: #C9A45E;
+      --danger: #E0574B;
+      --shadow: 0 8px 40px rgba(0,0,0,0.35);
+      --shadow-lg: 0 24px 70px rgba(0,0,0,0.55);
+      --reader-bg: #10171F;
+      --reader-ink: #D3DAE3;
+    }
+
+    * { box-sizing: border-box; }
+    html { height: 100%; }
+    body {
+      margin: 0; height: 100%;
+      display: flex; flex-direction: column;
+      font-family: var(--sans); background: var(--bg); color: var(--ink);
+      line-height: 1.6; -webkit-font-smoothing: antialiased;
+      transition: background .5s ease, color .5s ease;
+    }
+    ::selection { background: var(--accent-soft); color: var(--ink); }
+
+    /* 内容列：顶栏已通栏，正文仍居中收窄，保持对话可读性 */
+    .app {
+      flex: 1; min-height: 0; width: 100%; max-width: 820px; margin: 0 auto;
+      display: flex; flex-direction: column; background: var(--bg);
+    }
+
+    /* ---------- 顶栏：与主站 .topbar 同规格（通栏、18px 40px、毛玻璃） ---------- */
+    .topbar {
+      position: sticky; top: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 40px;
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+    .brand .crest { width: 30px; height: 30px; flex: 0 0 auto; }
+    .brand .crest path, .brand .crest circle, .brand .crest line { stroke: var(--accent); }
+    .brand .name {
+      font-family: var(--serif); font-weight: 700; font-size: 20px;
+      letter-spacing: 3px; color: var(--ink); white-space: nowrap;
+    }
+    .brand .name em { font-style: normal; color: var(--accent); }
+    .brand-port {
+      font-family: var(--sans); font-size: 13px; letter-spacing: 2px;
+      color: var(--ink-3); padding-left: 14px; margin-left: 4px;
+      border-left: 1px solid var(--line-strong); align-self: center;
+      white-space: nowrap;
+    }
+
+    .top-actions {
+      display: flex; align-items: center; gap: 10px;
+      flex-wrap: wrap; justify-content: flex-end; row-gap: 8px;
+    }
+    .status { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; white-space: nowrap; }
+    .status .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #4ade80; box-shadow: 0 0 8px #4ade80; transition: all .3s ease;
+    }
+    .status .dot.off { background: #E0574B; box-shadow: 0 0 8px #E0574B; }
+
+    .icon-btn {
+      width: 42px; height: 42px; border-radius: 50%; padding: 0;
+      border: 1px solid var(--line); background: var(--surface);
+      display: grid; place-items: center; cursor: pointer; color: var(--ink-2);
+      transition: all .25s ease; line-height: 1;
+    }
+    .icon-btn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-2px); }
+    .icon-btn svg { width: 20px; height: 20px; }
+    .icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+    /* 官网入口：沿用主站 .admin-btn（描边胶囊），悬停走通用 accent 点染 */
+    .admin-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 42px; padding: 0 14px; border-radius: 21px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+      font-family: var(--sans); font-size: 13px; letter-spacing: 1px;
+      cursor: pointer; transition: all .25s ease;
+      text-decoration: none; white-space: nowrap;
+    }
+    .admin-btn svg { width: 18px; height: 18px; }
+    .admin-btn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-2px); }
+
+    /* ---------- 消息区（舞台 + OP娘立绘背景层） ---------- */
+    .stage { position: relative; flex: 1; min-height: 0; display: flex; }
+
+    /* OP娘立绘：作为聊天背景呈现，常驻显示 */
+    .bg-art {
+      position: absolute; inset: 0; z-index: 0; pointer-events: none;
+      background-image: url("{{ app_base }}/static/opgirl.jpg");
+      background-repeat: no-repeat;
+      background-position: right -30px bottom -24px;
+      background-size: auto 96%;
+      mix-blend-mode: multiply; /* 线稿白底自动融入纸色背景，只留线条 */
+      opacity: 0; transition: opacity .9s ease;
+      -webkit-mask-image: linear-gradient(to left, rgba(0,0,0,.85) 0%, rgba(0,0,0,.38) 46%, transparent 78%);
+      mask-image: linear-gradient(to left, rgba(0,0,0,.85) 0%, rgba(0,0,0,.38) 46%, transparent 78%);
+    }
+    body.opgirl .bg-art { opacity: .92; }
+    /* 暗色主题：反转线稿（白底→黑、墨线→浅色），screen 让黑底消失、线条浮现 */
+    :root[data-theme="dark"] body.opgirl .bg-art {
+      opacity: .30; filter: invert(1); mix-blend-mode: screen;
+    }
+    /* 底部渐隐，衔接输入区并压住图片边缘水印 */
+    .bg-art::after {
+      content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 130px;
+      background: linear-gradient(to top, var(--bg), transparent);
+    }
+
+    .messages {
+      position: relative; z-index: 1;
+      flex: 1; overflow-y: auto; padding: 28px 24px 20px;
+      display: flex; flex-direction: column; gap: 18px;
+    }
+    .messages::-webkit-scrollbar { width: 8px; }
+    .messages::-webkit-scrollbar-track { background: transparent; }
+    .messages::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+    .messages::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+
+    .msg { display: flex; gap: 10px; align-items: flex-end; animation: fadeUp .4s ease; }
+    .msg.user { justify-content: flex-end; }
+
+    /* 头像：OP娘用立绘（取脸部），用户用渐变字徽 */
+    .avatar {
+      width: 38px; height: 38px; border-radius: 50%; flex: 0 0 auto;
+      object-fit: cover; object-position: 50% 20%;
+      border: 1px solid var(--line-strong); background: var(--surface-2);
+      box-shadow: 0 2px 10px rgba(35,41,46,.10);
+    }
+    .avatar-text {
+      width: 38px; height: 38px; border-radius: 50%; flex: 0 0 auto;
+      display: grid; place-items: center;
+      font-size: 13px; font-weight: 600; letter-spacing: 1px; color: #fff;
+      background: linear-gradient(135deg, var(--accent-soft), var(--accent));
+      box-shadow: 0 2px 10px rgba(35,41,46,.10);
+    }
+    :root[data-theme="dark"] .avatar-text { color: #0E141B; }
+
+    .bubble-wrap { display: flex; flex-direction: column; max-width: 76%; min-width: 0; }
+    .msg.user .bubble-wrap { align-items: flex-end; }
+    .msg-meta {
+      font-size: 11.5px; color: var(--ink-3); letter-spacing: 1.5px;
+      margin: 0 6px 5px; font-family: var(--serif);
+    }
+
+    .bubble {
+      padding: 13px 17px; border-radius: 18px;
+      line-height: 1.85; font-size: 15px; white-space: pre-wrap; word-break: break-word;
+    }
+    .msg.user .bubble {
+      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 74%, #33506B));
+      color: #fff; border-bottom-right-radius: 6px;
+      box-shadow: 0 6px 18px rgba(91,122,153,.28);
+    }
+    :root[data-theme="dark"] .msg.user .bubble { color: #0E141B; }
+
+    /* 回答采用衬线字体，呼应阅读器的「沉浸式阅读」气质 */
+    .msg.assistant .bubble {
+      background: var(--surface); color: var(--ink);
+      font-family: var(--serif);
+      border: 1px solid var(--line); border-bottom-left-radius: 6px;
+      box-shadow: 0 4px 22px rgba(35,41,46,.06);
+    }
+    /* OP娘的回答气泡带一点书店暖纸底色与冷蓝书脊线 */
+    body.opgirl .msg.assistant .bubble {
+      background: color-mix(in srgb, var(--surface) 86%, #F6F3EB);
+      border-left: 2px solid var(--accent-soft);
+    }
+    :root[data-theme="dark"] body.opgirl .msg.assistant .bubble {
+      background: color-mix(in srgb, var(--surface) 88%, #1A2430);
+    }
+
+    /* “思考中”的呼吸圆点 */
+    .typing { display: inline-flex; gap: 5px; align-items: center; padding: 5px 2px; }
+    .typing span {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3);
+      animation: bounce 1.2s infinite ease-in-out;
+    }
+    .typing span:nth-child(2) { animation-delay: .15s; }
+    .typing span:nth-child(3) { animation-delay: .3s; }
+    @keyframes bounce {
+      0%, 60%, 100% { transform: translateY(0); opacity: .35; }
+      30% { transform: translateY(-5px); opacity: 1; }
+    }
+
+    .empty {
+      margin: auto; text-align: center; color: var(--ink-3);
+      font-family: var(--serif);
+    }
+    .empty .big { font-size: 42px; margin-bottom: 10px; }
+    .empty .sub { font-size: 14px; letter-spacing: 2px; max-width: 420px; }
+    .empty-av {
+      width: 88px; height: 88px; border-radius: 50%;
+      object-fit: cover; object-position: 50% 20%;
+      border: 2px solid var(--line-strong);
+      box-shadow: var(--shadow); margin-bottom: 14px;
+    }
+
+    /* ---------- 输入区（悬浮作曲匣式输入框） ---------- */
+    .input-area {
+      position: relative; z-index: 2;
+      padding: 10px 20px 18px; border-top: 1px solid var(--line);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    .composer {
+      display: flex; gap: 8px; align-items: flex-end;
+      background: var(--surface); border: 1px solid var(--line-strong);
+      border-radius: 26px; padding: 6px 6px 6px 10px;
+      box-shadow: var(--shadow);
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .composer:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--shadow);
+    }
+    textarea {
+      flex: 1; resize: none; border: none; outline: none; background: transparent;
+      padding: 11px 6px 11px 10px; font-size: 15px; font-family: var(--sans); line-height: 1.6;
+      max-height: 140px; color: var(--ink);
+    }
+    textarea::placeholder { color: var(--ink-3); }
+
+    .send-btn {
+      flex: 0 0 auto; width: 46px; height: 46px; border: none; border-radius: 50%;
+      display: grid; place-items: center;
+      background: var(--accent); color: #fff; cursor: pointer;
+      transition: all .25s ease;
+      box-shadow: 0 4px 14px rgba(91,122,153,.30);
+    }
+    .send-btn svg { display: block; }
+    :root[data-theme="dark"] .send-btn { color: #0E141B; }
+    .send-btn:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-2px); }
+    .send-btn:active:not(:disabled) { transform: scale(.94); }
+    .send-btn:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
+
+    .cursor::after {
+      content: "▋"; margin-left: 1px; color: var(--accent);
+      animation: blink 1s steps(2, start) infinite;
+    }
+    @keyframes blink { to { visibility: hidden; } }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(12px);} to { opacity: 1; transform: none; } }
+
+    /* ---------- 中等宽度（≤1024px）：先让出副标题空间，与主站一致 ---------- */
+    @media (max-width: 1024px) {
+      .brand-port { display: none; }
+      .topbar { padding: 14px 20px; }
+    }
+
+    /* ---------- 移动端适配（顶栏数值取自主站 ≤760px 断点） ---------- */
+    @media (max-width: 760px) {
+      .topbar { padding: 10px 16px; flex-wrap: wrap; gap: 6px; }
+      .brand { gap: 8px; }
+      .brand .crest { width: 22px; height: 22px; }
+      .brand .name { font-size: 15px; letter-spacing: 2px; }
+      .brand-port { display: none; }
+      .top-actions { gap: 6px; }
+      .icon-btn { width: 34px; height: 34px; }
+      .icon-btn svg { width: 17px; height: 17px; }
+      .admin-btn { height: 34px; padding: 0 10px; border-radius: 17px; font-size: 12px; }
+      .admin-btn svg { width: 16px; height: 16px; }
+      .home-link span { display: none; }    /* 窄屏只留图标，与主站一致 */
+      .home-link { padding: 0 10px; }
+      .status { display: none; }            /* 窄屏隐藏服务状态，给按钮让位 */
+      .who { max-width: 104px; font-size: 11px; padding: 5px 8px; }
+      .messages { padding: 16px 14px 12px; gap: 12px; }
+      .bubble-wrap { max-width: 82%; }
+      .bubble { font-size: 14.5px; }
+      .avatar, .avatar-text { width: 32px; height: 32px; font-size: 12px; }
+      .input-area { padding: 8px 12px 14px; }
+      .composer { border-radius: 22px; padding: 5px 5px 5px 8px; }
+      .send-btn { width: 42px; height: 42px; }
+      .bg-art { background-size: auto 60%; background-position: right -26px bottom -12px; }
+      .empty .sub { font-size: 13px; padding: 0 16px; }
+    }
+
+    /* ---------- 使用权限：身份标签 / 提示条 / 设置弹窗 ---------- */
+    .who {
+      font-size: 12px; letter-spacing: 1px; color: var(--ink-3);
+      padding: 6px 10px; border-radius: 16px; border: 1px dashed var(--line);
+      white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis;
+    }
+    #accessSetBtn svg { width: 19px; height: 19px; }
+    .deny-bar {
+      margin: 0 24px 10px; padding: 12px 16px; border-radius: 12px;
+      background: color-mix(in srgb, #E0574B 12%, transparent);
+      border: 1px solid color-mix(in srgb, #E0574B 40%, transparent);
+      color: var(--ink-2); font-size: 13px; line-height: 1.7; text-align: center;
+    }
+    .deny-bar a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
+    .mask {
+      position: fixed; inset: 0; z-index: 200; background: rgba(10, 14, 20, .55);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+      backdrop-filter: blur(3px);
+    }
+    .access-modal {
+      width: 100%; max-width: 440px; border-radius: 16px; background: var(--surface);
+      border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0, 0, 0, .28);
+      overflow: hidden;
+    }
+    .am-head {
+      display: flex; align-items: baseline; gap: 10px; padding: 18px 20px 14px;
+      border-bottom: 1px solid var(--line); font-size: 16px; color: var(--ink);
+    }
+    .am-sub { font-size: 12px; color: var(--ink-3); letter-spacing: 1px; }
+    .am-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .am-opt {
+      display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
+      padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px;
+      transition: all .2s ease;
+    }
+    .am-opt:hover { border-color: var(--accent); }
+    .am-opt input { margin-top: 3px; accent-color: var(--accent); }
+    .am-opt-txt { display: flex; flex-direction: column; gap: 4px; }
+    .am-opt-txt b { font-size: 14px; color: var(--ink); font-weight: 600; }
+    .am-opt-txt i { font-style: normal; font-size: 12px; color: var(--ink-3); line-height: 1.6; }
+    .am-tip { font-size: 12px; color: var(--ink-3); line-height: 1.7; min-height: 18px; }
+    .am-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px 18px; }
+    .am-btn {
+      height: 36px; padding: 0 18px; border-radius: 18px; cursor: pointer;
+      font-size: 13px; letter-spacing: 1px; border: 1px solid var(--line);
+      background: transparent; color: var(--ink-2); transition: all .2s ease;
+    }
+    .am-btn.ghost:hover { border-color: var(--accent); color: var(--accent); }
+    .am-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .am-btn.primary:hover { filter: brightness(1.08); }
+  </style>
+</head>
+<body class="opgirl">
+  <!-- 顶栏：结构、宽度与视觉均与主站 novel-reader 的 .topbar 一致 -->
+  <header class="topbar">
+    <div class="brand">
+      <button class="icon-btn" type="button" data-opnav-open aria-label="站点菜单" aria-haspopup="dialog" aria-expanded="false" title="站点菜单">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+      <svg class="crest" viewBox="0 0 100 56" fill="none">
+        <path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2"/>
+        <line x1="50" y1="40" x2="50" y2="52" stroke-width="2"/>
+        <circle cx="50" cy="52" r="2.5"/>
+      </svg>
+      <div class="name">OP<em>文学社</em></div>
+      <span class="brand-port">OP娘 · AI 问答</span>
+    </div>
+    <div class="top-actions">
+      <span class="who" id="whoTag" title="当前登录账号"></span>
+      <a class="admin-btn home-link" href="https://opliterature.com" title="OP文学社官网（在当前页面打开）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.4 4 5.6 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.6-4-9s1.4-6.6 4-9z"/></svg>
+        <span>官网</span>
+      </a>
+      <button class="icon-btn" id="accessSetBtn" title="AI 助手使用权限设置" aria-label="使用权限设置" style="display:none" onclick="openAccess()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <span class="status"><span class="dot" id="status-dot"></span><span id="status-text">服务在线</span></span>
+      <button class="icon-btn" id="themeToggle" title="切换昼夜主题" aria-label="切换昼夜主题">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="app">
+    <div class="stage">
+      <div class="bg-art" aria-hidden="true"></div>
+      <div class="messages" id="messages">
+        <div class="empty" id="empty">
+          <img class="empty-av" src="{{ app_base }}/static/opgirl.jpg" alt="OP娘">
+          <div class="sub">欢迎来到 OP娘 的书店～店里的书联通着书中的世界，想聊聊哪一本？</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="deny-bar" id="denyBar" style="display:none"></div>
+
+    <div class="input-area">
+      <div class="composer">
+        <textarea id="input" rows="1" placeholder="和 OP娘 聊聊店里的书吧（Shift+Enter 换行）"></textarea>
+        <button class="send-btn" id="send" title="发送（Enter）" aria-label="发送">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 2 L11 13"/>
+            <path d="M22 2 L15 22 L11 13 L2 9 Z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 使用权限设置：仅初始管理员可见，入口为右上齿轮 -->
+  <div class="mask" id="accessMask" style="display:none" onclick="if (event.target === this) closeAccess();">
+    <div class="access-modal">
+      <div class="am-head">
+        <span>AI 助手使用权限</span>
+        <span class="am-sub">仅初始管理员可修改</span>
+      </div>
+      <div class="am-body">
+        <label class="am-opt">
+          <input type="radio" name="accessMode" value="registered">
+          <span class="am-opt-txt">
+            <b>对所有已注册用户开放</b>
+            <i>任何已登录账号都能使用，游客需先登录</i>
+          </span>
+        </label>
+        <label class="am-opt">
+          <input type="radio" name="accessMode" value="certified">
+          <span class="am-opt-txt">
+            <b>对所有认证管理员开放</b>
+            <i>仅认证管理员与初始管理员可用</i>
+          </span>
+        </label>
+        <div class="am-tip" id="accessTip"></div>
+      </div>
+      <div class="am-foot">
+        <button class="am-btn ghost" type="button" onclick="closeAccess()">取消</button>
+        <button class="am-btn primary" type="button" id="accessSaveBtn" onclick="saveAccess()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全站共用侧边栏导航（由主站托管） -->
+  <script src="/assets/sitenav.js?v=1" defer></script>
+  <script>
+    const messagesEl = document.getElementById("messages");
+    const inputEl = document.getElementById("input");
+    const sendBtn = document.getElementById("send");
+    const emptyEl = document.getElementById("empty");
+    const statusText = document.getElementById("status-text");
+    const statusDot = document.getElementById("status-dot");
+    const themeToggle = document.getElementById("themeToggle");
+
+    let history = []; // 本地维护对话历史，随请求一并发送
+
+    // ── 明暗主题（与 OP 文学社阅读器一致，记忆到 localStorage）──
+    // ── 昼夜主题：与主站共用同一套 CSS 变量与同一个 localStorage 键（skd_theme），
+    //    两站切换主题后互相同步；按钮形态也统一为主站的月亮图标 icon-btn ──
+    function applyTheme(t) {
+      const theme = t === "dark" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      try { localStorage.setItem("skd_theme", theme); } catch (e) {}
+    }
+    let savedTheme = "light";
+    try {
+      savedTheme = localStorage.getItem("skd_theme") || localStorage.getItem("aiqa-theme") || "light";
+    } catch (e) {}
+    applyTheme(savedTheme);
+    themeToggle.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    });
+
+    // 自动调整输入框高度
+    inputEl.addEventListener("input", () => {
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 140) + "px";
+    });
+
+    // ── OP娘：唯一人格（书店少女，深谙店里每本书的世界）──
+    const OP_ART = "{{ app_base }}/static/opgirl.jpg";
+    const TYPING_HTML = '<span class="typing"><span></span><span></span><span></span></span>';
+
+    function addMessage(role, content) {
+      if (emptyEl) emptyEl.style.display = "none";
+      const wrap = document.createElement("div");
+      wrap.className = "msg " + role;
+
+      const bw = document.createElement("div");
+      bw.className = "bubble-wrap";
+
+      if (role === "assistant") {
+        const av = document.createElement("img");
+        av.className = "avatar";
+        av.src = OP_ART;
+        av.alt = "OP娘";
+        wrap.appendChild(av);
+        const meta = document.createElement("div");
+        meta.className = "msg-meta";
+        meta.textContent = "OP娘 · 书店";
+        bw.appendChild(meta);
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        bw.appendChild(bubble);
+        wrap.appendChild(bw);
+        messagesEl.appendChild(wrap);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        return bubble;
+      }
+
+      // 用户消息：气泡 + 右侧字徽头像
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = content;
+      bw.appendChild(bubble);
+      wrap.appendChild(bw);
+      const av = document.createElement("div");
+      av.className = "avatar-text";
+      av.textContent = "我";
+      wrap.appendChild(av);
+      messagesEl.appendChild(wrap);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      return bubble;
+    }
+
+    function setStatus(text, ok = true) {
+      statusText.textContent = text;
+      statusDot.classList.toggle("off", !ok);
+    }
+
+    async function send() {
+      const text = inputEl.value.trim();
+      if (!text || sendBtn.disabled) return;
+
+      inputEl.value = "";
+      inputEl.style.height = "auto";
+      sendBtn.disabled = true;
+
+      addMessage("user", text);
+      history.push({ role: "user", content: text });
+
+      const bubble = addMessage("assistant", "");
+      bubble.innerHTML = TYPING_HTML; // 呼吸圆点“思考中”
+      let full = "";
+      let firstChunk = true;
+
+      try {
+        const resp = await fetch("{{ app_base }}/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: text,
+            history: history,
+          }),
+        });
+
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          bubble.classList.remove("cursor");
+          bubble.textContent = "请求失败：" + (err.error || resp.status);
+          history.push({ role: "assistant", content: bubble.textContent });
+          return;
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop();
+          for (const part of parts) {
+            const trimmed = part.trim();
+            if (!trimmed.startsWith("data:")) continue;
+            const data = trimmed.slice(5).trim();
+            if (data === "[DONE]") continue;
+            try {
+              const obj = JSON.parse(data);
+              if (obj.error) {
+                bubble.classList.remove("cursor");
+                bubble.textContent = (firstChunk ? "" : full) + "\n⚠️ " + obj.error;
+                full = bubble.textContent;
+              } else if (obj.content) {
+                if (firstChunk) { bubble.textContent = ""; bubble.classList.remove("cursor"); firstChunk = false; }
+                full += obj.content;
+                bubble.textContent = full;
+                bubble.classList.add("cursor");
+              }
+            } catch (e) { /* 忽略不完整 JSON */ }
+          }
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+        bubble.classList.remove("cursor");
+        history.push({ role: "assistant", content: full || "（无内容）" });
+      } catch (e) {
+        bubble.classList.remove("cursor");
+        bubble.textContent = "网络或请求异常：" + e.message;
+        history.push({ role: "assistant", content: bubble.textContent });
+      } finally {
+        sendBtn.disabled = false;
+        inputEl.focus();
+      }
+    }
+
+    sendBtn.addEventListener("click", send);
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    });
+
+    /* ---------- 使用权限 ----------
+       身份与开放范围由服务端识别后注入；无权限时禁用输入区并给出提示。 */
+    const IS_ADMIN = {{ 'true' if can_manage else 'false' }};
+    const ALLOWED = {{ 'true' if allowed else 'false' }};
+    const DENY_REASON = {{ (deny_reason or '')|tojson }};
+    const CUR_MODE = {{ access_mode|tojson }};
+
+    function applyAccessUI() {
+      const setBtn = document.getElementById("accessSetBtn");
+      const denyBar = document.getElementById("denyBar");
+      const whoTag = document.getElementById("whoTag");
+      const who = {{ (me.username or '')|tojson }};
+      const roleMap = { initial: "初始管理员", certified: "认证管理员", regular: "普通用户" };
+      const role = {{ (me.role or '')|tojson }};
+
+      if (setBtn) setBtn.style.display = IS_ADMIN ? "grid" : "none";
+      if (whoTag) {
+        whoTag.textContent = who ? (who + (roleMap[role] ? " · " + roleMap[role] : "")) : "未登录";
+        whoTag.style.display = who ? "" : "none";
+      }
+      if (denyBar && !ALLOWED) {
+        denyBar.style.display = "block";
+        denyBar.innerHTML = DENY_REASON
+          + '　请到 <a href="/" target="_blank" rel="noopener">OP文学社阅读器</a> 登录后回来使用。';
+      }
+      if (!ALLOWED) {
+        inputEl.disabled = true;
+        inputEl.placeholder = "暂无使用权限，请先在主站登录";
+        sendBtn.disabled = true;
+      }
+    }
+
+    function openAccess() {
+      if (!IS_ADMIN) return;
+      const mask = document.getElementById("accessMask");
+      const tip = document.getElementById("accessTip");
+      const info = {{ (access_info.updatedAt or '')|tojson }};
+      const by = {{ (access_info.by or '')|tojson }};
+      document.querySelector('input[name="accessMode"][value="' + CUR_MODE + '"]').checked = true;
+      tip.textContent = info ? ("当前设置：" + (CUR_MODE === "registered" ? "对所有已注册用户开放" : "对所有认证管理员开放")
+        + "（" + by + " 于 " + info + "）") : "";
+      mask.style.display = "flex";
+    }
+    function closeAccess() {
+      document.getElementById("accessMask").style.display = "none";
+    }
+    async function saveAccess() {
+      const btn = document.getElementById("accessSaveBtn");
+      const picked = document.querySelector('input[name="accessMode"]:checked');
+      if (!picked) return;
+      btn.disabled = true; btn.textContent = "保存中…";
+      try {
+        const r = await fetch("{{ app_base }}/api/access", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: picked.value }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) {
+          alert("保存失败：" + (d.error || r.status));
+        } else {
+          closeAccess();
+          location.reload();      // 重新拉取身份与权限状态
+        }
+      } catch (e) {
+        alert("保存失败：" + e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "保存";
+      }
+    }
+    applyAccessUI();
+
+    // 页面加载时：探测服务健康状态
+    fetch("{{ app_base }}/health")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => setStatus("服务在线 · " + (d.model || ""), true))
+      .catch(() => setStatus("服务未连接", false));
+  </script>
+</body>
+</html>

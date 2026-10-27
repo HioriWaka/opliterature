@@ -3,7 +3,8 @@
    角色：null（未登录）/ 'regular'（普通用户，仅浏览+评分）/ 'certified'（认证管理员）/ 'initial'（初始管理员）。
    所有写操作（保存作品/公告/清空评分）不再携带 token，依赖同源 session cookie 自动带上。 */
 window.AUTH = { username: null, role: null, author: null, author_request: null, allWorks: false,
-                agreement: null, agreement_version: null, agreement_ok: true };
+                agreement: null, agreement_version: null, agreement_ok: true,
+                created_at: null, profile: { featured: [] } };
 window.SKD = (function () {
   const API = '/api';
 
@@ -22,6 +23,9 @@ window.SKD = (function () {
           window.AUTH.agreement = d.agreement || null;
           window.AUTH.agreement_version = d.agreement_version || null;
           window.AUTH.agreement_ok = d.agreement_ok !== false;   // 仅服务端明确 false 才视为未签署
+          window.AUTH.created_at = d.created_at || null;
+          window.AUTH.profile = (d.profile && typeof d.profile === 'object')
+            ? d.profile : { featured: [] };
           return d;
         }
       }
@@ -34,6 +38,8 @@ window.SKD = (function () {
     window.AUTH.agreement = null;
     window.AUTH.agreement_version = null;
     window.AUTH.agreement_ok = true;
+    window.AUTH.created_at = null;
+    window.AUTH.profile = { featured: [] };
     return null;
   }
   // 创作者协议：读取当前版本条款与本人签署状态
@@ -117,6 +123,24 @@ window.SKD = (function () {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target, action })
       });
+      return await r.json().catch(() => ({ ok: false }));
+    } catch (e) { return { ok: false }; }
+  }
+  // 作者主页「作品罗列」：作者本人保存优先展示的作品（最多 3 部，顺序即展示顺序）
+  async function profileFeatured(ids) {
+    try {
+      const r = await fetch(API + '/profile-featured', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ featured: Array.isArray(ids) ? ids : [] })
+      });
+      return await r.json().catch(() => ({ ok: false }));
+    } catch (e) { return { ok: false, error: '网络错误' }; }
+  }
+  // 公开：按笔名读取某位作者的「作品罗列」顺序（访问他人作者主页时用）
+  async function authorProfile(pen) {
+    try {
+      const r = await fetch(API + '/author-profile/' + encodeURIComponent(pen), { cache: 'no-store' });
+      if (!r.ok) return { ok: false };
       return await r.json().catch(() => ({ ok: false }));
     } catch (e) { return { ok: false }; }
   }
@@ -261,7 +285,7 @@ window.SKD = (function () {
 
   return {
     me, register, login, logout, adminAccounts, setAccountRole, agreement, acceptAgreement,
-    authorRequest, authorRequests, authorApprove,
+    authorRequest, authorRequests, authorApprove, profileFeatured, authorProfile,
     getData, getDataVersion, getContent, saveWork, deleteWork, saveData,
     getRatingConfig, rateWork, clearRating, dashboard,
     addComment, delComment

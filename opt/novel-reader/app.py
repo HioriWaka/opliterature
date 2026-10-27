@@ -431,6 +431,63 @@ def author_identities():
     """已关联作者身份的账号笔名集合（用于判定某作品是否被某作者「认领」）。"""
     return [a.get("author") for a in load_accounts().values() if a.get("author")]
 
+
+# ---------- 个人主页（用户主页 / 作者主页） ----------
+# 作者主页的「作品罗列」优先展示最多 3 部作品，由作者本人挑选并排序；
+# 其余作品在前端以书页层叠、虚掩遮挡的方式收在下方，可展开查看。
+PROFILE_FEATURED_MAX = 3
+
+
+def profile_conf(acct):
+    """账号的个人主页配置（缺省返回空 dict；绝不修改入参）。"""
+    p = (acct or {}).get("profile")
+    return p if isinstance(p, dict) else {}
+
+
+def featured_works(acct):
+    """该账号已保存的「作品罗列」顺序（作品 id 列表，最多 3 个）。"""
+    ids = profile_conf(acct).get("featured")
+    if not isinstance(ids, list):
+        return []
+    out = []
+    for x in ids:
+        if isinstance(x, str) and x and x not in out:
+            out.append(x)
+    return out[:PROFILE_FEATURED_MAX]
+
+
+def works_of_account(username, acct):
+    """该账号可展示的作品：已认证笔名下的作品 + 本人创建的作品（按 id 去重）。
+    与前端 pfWorkList() 的规则保持一致。调用方若需与写入互斥，请自行持有 LOCK。"""
+    pen = (acct or {}).get("author")
+    works = read_novel_data().get("works") or []
+    out, seen = [], set()
+    for w in works:
+        if not isinstance(w, dict):
+            continue
+        wid = w.get("id")
+        if not wid or wid in seen:
+            continue
+        if (pen and w.get("author") == pen) or (username and w.get("creator") == username):
+            seen.add(wid)
+            out.append(w)
+    return out
+
+
+def account_by_pen(pen):
+    """按笔名反查账号（同笔名多账号时优先 initial，其余取首个）。"""
+    pen = (pen or "").strip()
+    if not pen:
+        return None
+    first = None
+    for a in load_accounts().values():
+        if isinstance(a, dict) and a.get("author") == pen:
+            if a.get("role") == "initial":
+                return a
+            if first is None:
+                first = a
+    return first
+
 # ---------- 作品修改记录（后台「修改记录」数据源） ----------
 FIELD_LABELS = [
     ("title", "标题"), ("author", "作者笔名"), ("status", "状态"),
@@ -619,13 +676,16 @@ def api_me():
     if not u:
         return jsonify({"username": None, "role": None, "author": None,
                         "author_request": None, "allWorks": False,
-                        "agreement": None, "agreement_version": ver, "agreement_ok": True})
+                        "agreement": None, "agreement_version": ver, "agreement_ok": True,
+                        "created_at": None, "profile": {"featured": []}})
     a = load_accounts().get(u) or {}
     return jsonify({"username": u, "role": a.get("role", "regular"),
                     "author": a.get("author"), "author_request": a.get("author_request"),
                     "allWorks": bool(a.get("allWorks")),
                     "agreement": a.get("agreement"), "agreement_version": ver,
-                    "agreement_ok": agreement_accepted(a)})
+                    "agreement_ok": agreement_accepted(a),
+                    "created_at": a.get("created_at") or "",
+                    "profile": {"featured": featured_works(a)}})
 
 
 @app.route("/api/agreement", methods=["GET"])
@@ -781,6 +841,48 @@ def api_author_approve():
         {"username": un, "role": a.get("role", "regular"),
          "author": a.get("author"), "author_request": a.get("author_request")}
         for un, a in acc.items()]})
+
+
+@app.route("/api/profile-featured", methods=["POST"])
+def api_profile_featured():
+    """作者本人：保存作者主页「作品罗列」优先展示的作品（最多 3 部，顺序即展示顺序）。"""
+    u = current_user()
+    if not u:
+        return jsonify({"ok": False, "error": "login required"}), 401
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+    except Exception:
+        body = {}
+    ids = body.get("featured")
+    if not isinstance(ids, list):
+        return jsonify({"ok": False, "error": "bad featured"}), 400
+    with LOCK:
+        acc = load_accounts()
+        a = acc.get(u)
+        if not isinstance(a, dict):
+            return jsonify({"ok": False, "error": "no account"}), 404
+        mine = {w.get("id") for w in works_of_account(u, a)}
+        out = []
+        for x in ids:
+            if isinstance(x, str) and x in mine and x not in out:
+                out.append(x)
+        out = out[:PROFILE_FEATURED_MAX]
+        p = profile_conf(a)
+        p["featured"] = out
+        p["updated_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        a["profile"] = p
+        acc[u] = a
+        save_accounts(acc)
+    return jsonify({"ok": True, "featured": out})
+
+
+@app.route("/api/author-profile/<path:pen>", methods=["GET"])
+def api_author_profile(pen):
+    """公开：按笔名读取作者主页配置（只含「作品罗列」顺序，不含任何账号隐私）。"""
+    pen = (pen or "").strip()
+    if not pen:
+        return jsonify({"ok": False, "error": "bad pen"}), 400
+    return jsonify({"ok": True, "pen": pen, "featured": featured_works(account_by_pen(pen))})
 
 
 @app.route("/api/data-version", methods=["GET"])

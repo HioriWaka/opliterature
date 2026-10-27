@@ -290,8 +290,6 @@ img { display: block; max-width: 100%; }
 .add-plus { font-size: 46px; color: var(--accent-soft); line-height: 1; transition: color .3s ease; }
 .add-card:hover .add-plus { color: var(--accent); }
 .add-t { margin-top: 12px; font-family: var(--serif); font-size: 15px; letter-spacing: 1px; color: var(--ink-2); }
-  color: var(--accent); border: 1px solid var(--accent-soft); border-radius: 20px; padding: 3px 12px;
-}
 
 /* ---------- 书架筛选 ---------- */
 .shelf-filter {
@@ -1176,3 +1174,261 @@ img { display: block; max-width: 100%; }
 .site-nav-item svg { width: 18px; height: 18px; flex: 0 0 auto; }
 .site-nav-item:hover { background: var(--surface-2); color: var(--accent); }
 .site-nav-item:active { transform: scale(.98); }
+
+/* ============================================================
+   个人主页（用户主页 / 作者主页）
+   版式参考写作接龙站：头像 + 昵称 + 「@用户名 ｜ 简介」 + 四项数据 + 作品。
+   作者主页的作品罗列：优先 3 部铺开成书页，其余以书页层叠 + 虚掩遮挡收在下方。
+   ============================================================ */
+.btn.sm { font-size: 13px; padding: 9px 20px; letter-spacing: 1px; }
+
+/* —— 头部 —— */
+.pf-head-card {
+  position: relative; overflow: hidden;
+  display: flex; align-items: flex-start; gap: 26px;
+  margin: 54px 0 26px; padding: 34px 34px 30px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 20px; box-shadow: var(--shadow);
+}
+.pf-head-card::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+  background: linear-gradient(180deg, var(--accent), var(--gold));
+}
+.pf-avatar {
+  flex: 0 0 auto; border-radius: 50%; display: grid; place-items: center;
+  color: #fff; font-family: var(--serif); font-weight: 700; letter-spacing: 1px;
+  box-shadow: 0 8px 22px rgba(35,41,46,.2); user-select: none;
+}
+.pf-head-main { flex: 1 1 auto; min-width: 0; }
+.pf-head-main h2 {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-family: var(--serif); font-size: 26px; letter-spacing: 2px; color: var(--ink);
+}
+.pf-bio { margin-top: 6px; font-size: 13px; letter-spacing: .5px; color: var(--ink-3); }
+.pf-stats { display: flex; flex-wrap: wrap; gap: 26px; margin-top: 14px; }
+.pf-stat { display: flex; align-items: baseline; gap: 7px; }
+.pf-stat b { font-family: var(--serif); font-size: 20px; color: var(--ink); }
+.pf-stat i { font-style: normal; font-size: 12px; letter-spacing: 1px; color: var(--ink-3); }
+.pf-head-acts { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; align-self: center; }
+
+/* —— 标签 —— */
+.pf-tabs { display: flex; gap: 8px; margin: 0 0 22px; }
+.pf-tab {
+  font-family: var(--sans); font-size: 14px; letter-spacing: 1px; cursor: pointer;
+  padding: 9px 22px; border-radius: 22px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  transition: all .22s ease;
+}
+.pf-tab:hover { border-color: var(--accent); color: var(--accent); }
+.pf-tab.active {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+  box-shadow: 0 4px 14px rgba(91,122,153,.3);
+}
+.pf-pane { padding-bottom: 26px; }
+
+/* —— 卡片 / 键值行 —— */
+.pf-card {
+  margin-bottom: 18px; padding: 22px 24px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 16px; box-shadow: var(--shadow);
+}
+.pf-card-h {
+  padding-bottom: 12px; margin-bottom: 6px;
+  font-family: var(--serif); font-size: 17px; letter-spacing: 2px; color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+.pf-kv {
+  display: flex; gap: 16px; padding: 10px 0;
+  font-size: 14px; border-bottom: 1px dashed var(--line);
+}
+.pf-kv:last-child { border-bottom: none; }
+.pf-kv span { flex: 0 0 96px; font-size: 13px; letter-spacing: 1px; color: var(--ink-3); }
+.pf-kv b { color: var(--ink); font-weight: 500; }
+.pf-warn { color: #C0392B; }
+.pf-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.pf-tip { margin-top: 14px; font-size: 12px; line-height: 1.7; color: var(--ink-3); }
+.pf-empty { padding: 26px 0; text-align: center; font-size: 13.5px; color: var(--ink-3); }
+
+/* —— 作者主页头 —— */
+.pf-author-h {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
+}
+.pf-pen { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.pf-pen-cap {
+  font-size: 11px; letter-spacing: 3px; color: var(--accent);
+  border: 1px solid var(--accent-soft); border-radius: 20px; padding: 2px 10px;
+}
+.pf-pen h3 { font-family: var(--serif); font-size: 28px; letter-spacing: 3px; color: var(--ink); }
+.pf-pen-note { font-size: 12px; letter-spacing: .5px; color: var(--ink-3); }
+.pf-author-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* —— 作品罗列：3 部铺开的「书页」 —— */
+.pf-deck-wrap { position: relative; }
+.pf-deck {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px; padding: 8px 2px 4px;
+  perspective: 1400px;
+}
+.pf-sheet {
+  position: relative; cursor: pointer;
+  display: flex; align-items: stretch; gap: 14px;
+  padding: 16px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line);
+  /* 书页层叠：卡片下方露出三层偏移的纸边，像一沓叠起来的书页 */
+  box-shadow: 0 1px 0 var(--line),
+              0 3px 0 -1px var(--surface), 0 3px 0 0 var(--line-strong),
+              0 6px 0 -1px var(--surface), 0 6px 0 0 var(--line-strong),
+              0 9px 0 -1px var(--surface), 0 9px 0 0 var(--line),
+              0 24px 42px -26px rgba(35,41,46,.45);
+  transition: transform .35s cubic-bezier(.2,.8,.2,1), box-shadow .35s ease, border-color .25s ease;
+}
+.pf-sheet--0 { transform: rotate(-.5deg); }
+.pf-sheet--1 { transform: rotate(.15deg); }
+.pf-sheet--2 { transform: rotate(.6deg); }
+.pf-sheet:hover {
+  z-index: 2; border-color: var(--accent);
+  transform: translateY(-8px) rotate(0deg);
+  box-shadow: 0 1px 0 var(--line),
+              0 3px 0 -1px var(--surface), 0 3px 0 0 var(--line-strong),
+              0 6px 0 -1px var(--surface), 0 6px 0 0 var(--line-strong),
+              0 9px 0 -1px var(--surface), 0 9px 0 0 var(--line),
+              0 32px 56px -24px rgba(35,41,46,.5);
+}
+.pf-sheet-no {
+  position: absolute; top: 8px; right: 12px;
+  font-family: var(--serif); font-size: 12px; letter-spacing: 2px;
+  color: var(--ink-3); opacity: .65; pointer-events: none;
+}
+.pf-cover {
+  flex: 0 0 84px; width: 84px; aspect-ratio: 2/3;
+  border-radius: 8px; display: grid; place-items: center;
+  box-shadow: var(--shadow); overflow: hidden;
+}
+.pf-cover-crest { width: 34px; height: 20px; stroke: rgba(255,255,255,.82); filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+.pf-sheet-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.pf-sheet-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pf-sheet-rate { font-size: 12px; color: var(--gold); white-space: nowrap; }
+.pf-sheet h4 {
+  margin: 7px 0 3px; font-family: var(--serif); font-size: 17px;
+  letter-spacing: 1px; color: var(--ink); line-height: 1.45;
+}
+.pf-sheet-meta { font-size: 11.5px; letter-spacing: .5px; color: var(--accent); }
+.pf-sheet-desc {
+  margin: 8px 0 10px; font-size: 12.5px; line-height: 1.65; color: var(--ink-2);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.pf-sheet-foot {
+  margin-top: auto; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; font-size: 11px; color: var(--ink-3);
+}
+.pf-sheet-foot span:last-child { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* —— 作品罗列：其余作品的书页层叠 / 虚掩遮挡 —— */
+.pf-veil { position: relative; margin-top: 16px; }
+.pf-veil-cap { padding: 0 0 8px 2px; font-size: 12px; letter-spacing: 2px; color: var(--ink-3); }
+.pf-veil-list {
+  display: flex; flex-direction: column;
+  max-height: 124px; overflow: hidden;
+  transition: max-height .45s ease;
+}
+.pf-veil.open .pf-veil-list { max-height: 4000px; }
+.pf-veil-row {
+  display: flex; align-items: center; gap: 14px;
+  margin-bottom: -6px; padding: 13px 18px;
+  cursor: pointer; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: inset 0 2px 0 -1px var(--surface), inset 0 2px 0 0 var(--line-strong),
+              0 10px 22px -18px rgba(35,41,46,.5);
+  transition: transform .2s ease, border-color .2s ease, background .2s ease;
+}
+.pf-veil-row:hover {
+  position: relative; z-index: 2;
+  transform: translateX(4px); border-color: var(--accent); background: var(--surface-2);
+}
+.pf-veil-idx { flex: 0 0 26px; font-family: var(--serif); font-size: 13px; color: var(--ink-3); }
+.pf-veil-t {
+  flex: 1 1 auto; min-width: 0; font-family: var(--serif); font-size: 15px; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-veil-m {
+  flex: 0 1 auto; max-width: 34%; font-size: 12px; color: var(--ink-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-veil-s { flex: 0 0 auto; font-size: 11px; color: var(--accent); }
+.pf-veil-mask {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 100px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent 0%, var(--bg) 86%);
+}
+.pf-veil-btn {
+  position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%);
+  padding: 8px 22px; border-radius: 22px; cursor: pointer;
+  font-family: var(--sans); font-size: 12.5px; letter-spacing: 1px;
+  border: 1px solid var(--accent); background: var(--surface); color: var(--accent);
+  box-shadow: var(--shadow); transition: all .2s ease;
+}
+.pf-veil-btn:hover { background: var(--accent); color: #fff; }
+.pf-veil-btn.open { position: static; display: block; transform: none; margin: 16px auto 0; }
+
+/* —— 编辑作品罗列弹窗 —— */
+.pf-pick-modal { width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+.pf-pick-sel { margin: 4px 0 12px; }
+.pf-pick-cap { margin-bottom: 8px; font-size: 12px; letter-spacing: 1px; color: var(--ink-3); }
+.pf-pick-empty { padding: 8px 0; font-size: 12.5px; color: var(--ink-3); }
+.pf-pick-chip {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 6px; padding: 7px 10px;
+  border: 1px solid var(--accent-soft); border-radius: 10px; background: var(--surface-2);
+}
+.pf-pick-no { flex: 0 0 18px; font-family: var(--serif); font-size: 13px; color: var(--accent); }
+.pf-pick-t {
+  flex: 1 1 auto; min-width: 0; font-size: 13.5px; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-pick-mini {
+  width: 26px; height: 26px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 12px;
+}
+.pf-pick-mini:hover { border-color: var(--accent); color: var(--accent); }
+.pf-pick-mini.del:hover { border-color: var(--danger); color: var(--danger); }
+.pf-pick-list {
+  max-height: 42vh; overflow-y: auto;
+  padding-top: 8px; border-top: 1px solid var(--line);
+}
+.pf-pick-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 8px; border-radius: 10px; cursor: pointer;
+}
+.pf-pick-row:hover, .pf-pick-row.on { background: var(--surface-2); }
+.pf-pick-box {
+  flex: 0 0 20px; width: 20px; height: 20px; border-radius: 6px;
+  border: 1px solid var(--line-strong); display: grid; place-items: center;
+  font-size: 12px; color: #fff;
+}
+.pf-pick-row.on .pf-pick-box { background: var(--accent); border-color: var(--accent); }
+.pf-pick-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.pf-pick-info b { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.pf-pick-info i { margin-top: 2px; font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+.pf-pick-badge { flex: 0 0 auto; font-size: 11px; color: var(--ink-3); }
+
+/* —— 详情页作者名：可点进作者主页 —— */
+.by-author { color: var(--accent); border-bottom: 1px dashed var(--accent-soft); cursor: pointer; }
+.by-author:hover { border-bottom-style: solid; }
+
+.pf-back { padding: 6px 0 56px; }
+
+@media (max-width: 1100px) {
+  .pf-deck { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .pf-head-card { flex-direction: column; gap: 16px; margin-top: 32px; padding: 24px 20px; }
+  .pf-head-acts { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .pf-stats { gap: 16px; }
+  .pf-pen h3 { font-size: 23px; }
+  .pf-deck { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .pf-sheet--0, .pf-sheet--1, .pf-sheet--2 { transform: none; }
+  .pf-kv span { flex-basis: 76px; }
+  .pf-veil-m { display: none; }
+  .pf-pick-modal { width: 96vw; }
+}

@@ -6,7 +6,7 @@
 <title>OP文学社阅读器</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=20261026a">
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
 </head>
 <body>
@@ -34,7 +34,7 @@
     </div>
   </div>
   <div class="top-actions">
-    <button class="admin-btn" id="accountMgrBtn" onclick="Reader.openAccountMgr()" title="账号管理" style="display:none">
+    <button class="admin-btn" id="accountMgrBtn" onclick="Reader.openProfile()" title="我的个人主页" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>
       <span>账号管理</span>
     </button>
@@ -130,6 +130,20 @@
   </div>
 </div>
 
+<!-- 作者主页：编辑「作品罗列」（作者自选最多 3 部优先展示，顺序即展示顺序） -->
+<div class="modal-mask" id="pfPickMask" style="display:none;z-index:78" onclick="Reader.closePfPick(event)">
+  <div class="modal pf-pick-modal" onclick="event.stopPropagation()">
+    <div class="modal-title">编辑作品罗列</div>
+    <div class="modal-sub">最多选 3 部放在作者主页最前面；顺序即展示顺序，其余作品会以书页层叠的方式收在下方。</div>
+    <div class="pf-pick-sel" id="pfPickSel"></div>
+    <div class="pf-pick-list" id="pfPickList"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="Reader.closePfPick()">取消</button>
+      <button class="btn primary" id="pfPickSaveBtn" onclick="Reader.savePfPick()">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- ========== 视图 1：书架 ========== -->
 <section class="view active" id="view-shelf">
   <div class="wrap">
@@ -204,6 +218,25 @@
     <div class="comment-section" id="commentSection"></div>
   </div>
   <div class="footer" id="detailFooter">「我不知道故事里的谁是骑士，谁是少女。」</div>
+</section>
+
+<!-- ========== 视图 4：个人主页（用户主页 / 作者主页） ==========
+     入口：顶栏「账号管理」（跳转到自己的个人主页）；作品详情页的「作者 · 笔名」可跳作者主页。
+     结构参考写作接龙站的个人主页：头像 + 昵称 + @用户名 ｜ 简介 + 数据统计 + 作品罗列。 -->
+<section class="view" id="view-profile">
+  <div class="wrap">
+    <div class="pf-head" id="pfHead"><div class="device-loading">加载中…</div></div>
+    <div class="pf-tabs" id="pfTabs" style="display:none">
+      <button type="button" class="pf-tab active" data-pftab="user" onclick="Reader.pfTab('user')">用户主页</button>
+      <button type="button" class="pf-tab" data-pftab="author" onclick="Reader.pfTab('author')">作者主页</button>
+    </div>
+    <div class="pf-pane" id="pfPaneUser"></div>
+    <div class="pf-pane" id="pfPaneAuthor"></div>
+    <div class="pf-back">
+      <button type="button" class="btn ghost" onclick="Reader.goShelf()">← 返回书架</button>
+    </div>
+  </div>
+  <div class="footer" id="pfFooter">OP文学社 · 个人主页</div>
 </section>
 
 <!-- ========== 视图 3：阅读器 ========== -->
@@ -352,9 +385,9 @@
   </div>
 </div>
 
-<script src="assets/novel-data.js?v=20261018c"></script>
-<script src="assets/api.js?v=20261018c"></script>
-<script src="assets/app.js?v=20261018c"></script>
+<script src="assets/novel-data.js?v=20261026a"></script>
+<script src="assets/api.js?v=20261026a"></script>
+<script src="assets/app.js?v=20261026a"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

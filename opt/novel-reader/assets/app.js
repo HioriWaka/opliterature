@@ -308,9 +308,9 @@
     // 公告栏小窗：仅书架/详情页可见（阅读器为沉浸式全屏，隐藏）
     const aw = $('annWidget');
     if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
-    // 动态品牌名：书架显示站名，详情/阅读显示当前作品
+    // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品
     const bn = $('brandName'), bp = $('brandPort');
-    if (name === 'shelf') {
+    if (name === 'shelf' || name === 'profile') {
       bn.innerHTML = 'OP<em>文学社</em>';
       bp.textContent = SITE;
     } else {
@@ -411,7 +411,10 @@
     // 封面文字：有文字依文字；显式空串移除标题；未设置回退书名（与编辑页一致）
     $('detailCover').innerHTML = coverCrestHTML(D);
     $('detailTitle').textContent = D.title;
-    $('detailBy').textContent = '作者 · ' + D.author;
+    // 作者名可点：进入该作者的「作者主页」（作品罗列 + 书页层叠）
+    $('detailBy').innerHTML = '作者 · <a class="by-author" href="#" data-pen="' + escapeAttr(D.author)
+      + '" onclick="event.preventDefault();Reader.goAuthor(this.dataset.pen)" title="查看作者主页">'
+      + escapeHtml(D.author) + '</a>';
     $('detailDesc').textContent = D.desc;
     const ds = $('detailStatus');
     ds.textContent = statusLabel(D);
@@ -1225,11 +1228,455 @@
     await SKD.logout();
     AUTH.username = null; AUTH.role = null; ADMIN = false;
     $('accountMgrMask').style.display = 'none';
+    PF_PEN = null; PF_EXPAND = false; PF_REMOTE_FEATURED = null;
+    pfClearHash();
     syncAdminUI();
     renderShelf();
+    showView('shelf');        // 个人主页依赖登录态：退出后回到书架
     if (D) renderDetail(D.id);
     renderModeSwitch();   // 退出登录后不可能处于沙盒：同步移除警示条
     flashAdmin('已退出登录');
+  }
+
+  /* ---------- 个人主页（用户主页 / 作者主页） ----------
+     版式参考写作接龙站的个人主页：头像 + 昵称 + 「@用户名 ｜ 简介」 + 四项数据 + 作品。
+     入口：顶栏「账号管理」→ 自己的个人主页；作品详情页「作者 · 笔名」→ 该作者的作者主页。
+     认证作者多一个「作者主页」标签：作品罗列优先展示 3 部（作者可在弹窗里自选并排序），
+     其余作品以「书页层叠 + 虚掩遮挡」的方式收在下方，点一下展开。 */
+  const PF_AVATAR_COLORS = ['#5B7A99', '#B08A4A', '#7FA6CC', '#C9A45E', '#8a6fc0',
+    '#2f9e8f', '#d05a5a', '#e07b39', '#3C556E', '#a85d8e'];
+  const PF_FEATURED_MAX = 3;
+  let PF_PEN = null;               // null = 自己的个人主页；否则 = 某笔名的公开作者主页
+  let PF_TAB = 'user';             // 'user' | 'author'
+  let PF_EXPAND = false;           // 作品罗列是否已展开全部
+  let PF_REMOTE_FEATURED = null;   // 他人作者主页：服务端保存的作品罗列顺序
+  let PF_PICK = [];                // 「编辑作品罗列」弹窗里的临时选择（有序）
+
+  function pfColor(name) {
+    const s = String(name || '');
+    let h = 7;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 100000;
+    return PF_AVATAR_COLORS[h % PF_AVATAR_COLORS.length];
+  }
+  function pfAvatar(name, size) {
+    const ch = String(name || '?').trim().slice(0, 1) || '?';
+    return '<div class="pf-avatar" style="width:' + size + 'px;height:' + size + 'px;'
+      + 'background:' + pfColor(name) + ';font-size:' + Math.round(size * 0.42) + 'px">'
+      + escapeHtml(ch) + '</div>';
+  }
+  function pfMyPen() { return AUTH.author || ''; }
+  function pfIsSelf() { return !PF_PEN; }
+  function pfRoleLabel(role) { return ROLE_LABEL[role] || '普通用户'; }
+  function pfRoleBadgeClass(role) {
+    return role === 'initial' ? 'init' : (role === 'certified' ? 'cert' : 'normal');
+  }
+
+  /* 该主页展示的作品：已认证笔名下的作品 + 本人创建的作品（去重），与服务端规则一致。 */
+  function pfWorkList() {
+    const self = pfIsSelf();
+    const pen = self ? pfMyPen() : (PF_PEN || '');
+    const user = self ? (AUTH.username || '') : '';
+    const out = [], seen = {};
+    (activeWorks() || []).forEach(w => {
+      if (!w || !w.id || seen[w.id]) return;
+      if ((pen && w.author === pen) || (user && w.creator === user)) {
+        seen[w.id] = 1;
+        out.push(w);
+      }
+    });
+    return out;
+  }
+  /* 作品默认排序：最近修改的在前（作者自选的罗列顺序在 pfSplit 里优先） */
+  function pfSortedWorks() {
+    return pfWorkList().slice().sort((a, b) =>
+      String(b.lastModified || '').localeCompare(String(a.lastModified || '')));
+  }
+  function pfWan(n) {
+    n = Number(n) || 0;
+    return n >= 10000 ? (n / 10000).toFixed(1) + ' 万' : String(n);
+  }
+  function pfStats(list) {
+    let chapters = 0, chars = 0, sum = 0, votes = 0;
+    (list || []).forEach(w => {
+      const chs = w.chapters || [];
+      chapters += chs.length;
+      chars += chs.reduce((s, c) => s + (Number(c.charCount) || 0), 0);
+      const r = ratingAvg(w);
+      sum += r.avg * r.count; votes += r.count;
+    });
+    return { works: (list || []).length, chapters: chapters, chars: chars,
+             avg: votes ? sum / votes : 0, votes: votes };
+  }
+  function pfFeaturedIds() {
+    if (pfIsSelf()) {
+      const f = (AUTH.profile && AUTH.profile.featured) || [];
+      return Array.isArray(f) ? f.slice() : [];
+    }
+    return (PF_REMOTE_FEATURED || []).slice();
+  }
+  /* 把作品切成「优先展示的 3 部」+「其余（虚掩遮挡）」两段 */
+  function pfSplit(list) {
+    const byId = {};
+    (list || []).forEach(w => { byId[w.id] = w; });
+    const picked = [];
+    pfFeaturedIds().forEach(id => {
+      const w = byId[id];
+      if (w && picked.indexOf(w) === -1) picked.push(w);
+    });
+    let top = picked.slice(0, PF_FEATURED_MAX);
+    const used = {};
+    top.forEach(w => { used[w.id] = 1; });
+    // 作者还没挑过（或挑的作品已不存在）→ 默认取最近修改的 3 部
+    if (!top.length) {
+      for (let i = 0; i < list.length && top.length < PF_FEATURED_MAX; i++) {
+        if (!used[list[i].id]) { top.push(list[i]); used[list[i].id] = 1; }
+      }
+    }
+    return { top: top, rest: (list || []).filter(w => !used[w.id]) };
+  }
+  /* 作品缩略封面：沿用书封的封面图规则，但只画徽标（小尺寸下书名会挤成一团）。
+     封面图加载失败时回退到主题色渐变，避免露出一块空白。 */
+  const PF_COVER_FALLBACK = 'linear-gradient(155deg, var(--accent-soft) 0%, var(--accent) 100%)';
+  function pfCoverStyle(w) {
+    const c = (w && w.cover) || {};
+    if (c.kind === 'image' && c.image) {
+      return ' style="background:url(\'' + String(c.image).replace(/"/g, '%22') + '\') center/cover no-repeat, '
+        + PF_COVER_FALLBACK + '"';
+    }
+    if (c.css) return ' style="background:' + PF_COVER_FALLBACK + ',' + c.css + '"';
+    return ' style="background:' + PF_COVER_FALLBACK + '"';
+  }
+  function pfCoverHtml(w) {
+    return '<div class="book-cover pf-cover book-cover--' + escapeAttr(w.id) + '"' + pfCoverStyle(w) + '>'
+      + '<svg class="pf-cover-crest" viewBox="0 0 100 56" fill="none">'
+      + '<path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2.2"/>'
+      + '<line x1="50" y1="40" x2="50" y2="52" stroke-width="2.2"/>'
+      + '<circle cx="50" cy="52" r="3"/>'
+      + '</svg></div>';
+  }
+
+  /* ---------- 渲染：头部 + 标签 + 两个面板 ---------- */
+  function pfRender() {
+    const list = pfSortedWorks();
+    const st = pfStats(list);
+    const self = pfIsSelf();
+    const pen = self ? pfMyPen() : (PF_PEN || '');
+    const name = self ? (AUTH.username || '') : pen;
+    const hasWorks = list.length > 0;
+
+    // —— 头部：头像 / 名字 / @用户名 ｜ 简介 / 四项统计 / 操作 ——
+    const bits = ['@' + name];
+    if (pen) bits.push('笔名 ' + pen);
+    else if (self && AUTH.role === 'certified') bits.push('尚未关联笔名');
+    else if (!self) bits.push('作者');
+    const badge = self
+      ? '<span class="dev-badge ' + pfRoleBadgeClass(AUTH.role) + '">' + pfRoleLabel(AUTH.role) + '</span>'
+      : '<span class="dev-badge cert">作者</span>';
+    const acts = self
+      ? ('<div class="pf-head-acts">'
+        + '<button type="button" class="btn sm" onclick="Reader.openAccountMgr()">账号管理</button>'
+        + (hasWorks ? '<button type="button" class="btn primary sm" onclick="Reader.pfTab(\'author\')">查看作者主页</button>' : '')
+        + '<button type="button" class="btn ghost sm" onclick="Reader.logout()">退出登录</button>'
+        + '</div>')
+      : '';
+    $('pfHead').innerHTML =
+      '<div class="pf-head-card">'
+      + pfAvatar(name, 82)
+      + '<div class="pf-head-main">'
+      +   '<h2>' + escapeHtml(name || '未登录') + ' ' + (self ? badge : '') + '</h2>'
+      +   '<div class="pf-bio">' + escapeHtml(bits.join(' ｜ ')) + '</div>'
+      +   '<div class="pf-stats">'
+      +     '<span class="pf-stat"><b>' + st.works + '</b><i>作品</i></span>'
+      +     '<span class="pf-stat"><b>' + st.chapters + '</b><i>章节</i></span>'
+      +     '<span class="pf-stat"><b>' + pfWan(st.chars) + '</b><i>字数</i></span>'
+      +     '<span class="pf-stat"><b>' + (st.votes ? st.avg.toFixed(1) : '—') + '</b><i>平均评分</i></span>'
+      +   '</div>'
+      + '</div>'
+      + acts
+      + '</div>';
+
+    // —— 标签：自己的主页两个标签都可看；他人只有作者主页 ——
+    const tabs = $('pfTabs');
+    const showTabs = self && hasWorks;
+    if (tabs) tabs.style.display = showTabs ? 'flex' : 'none';
+    if (!self) PF_TAB = 'author';
+    else if (!hasWorks) PF_TAB = 'user';
+
+    pfRenderUserPane();
+    pfRenderAuthorPane();
+    pfTab(PF_TAB);
+    const ft = $('pfFooter');
+    if (ft) ft.textContent = (self ? '我的个人主页' : '作者主页') + ' · OP文学社';
+  }
+
+  /* 用户主页面板：账号信息 + 账号操作（账号管理弹窗的原入口仍在这里） */
+  function pfRenderUserPane() {
+    const box = $('pfPaneUser');
+    if (!box) return;
+    if (!pfIsSelf()) { box.innerHTML = ''; return; }
+    const list = pfSortedWorks();
+    const pen = pfMyPen();
+    const reqPen = (AUTH.author_request && (AUTH.author_request.penName || AUTH.author_request)) || '';
+    const agOk = AUTH.agreement_ok !== false;
+    const agVer = (AUTH.agreement && AUTH.agreement.version) || '';
+    const authorTxt = pen
+      ? '已认证笔名 <b>' + escapeHtml(pen) + '</b>'
+      : (reqPen ? '申请笔名 <b>' + escapeHtml(reqPen) + '</b>（待初始管理员认证）'
+                : (AUTH.role === 'certified' ? '尚未关联笔名（可在「账号管理」提交笔名申请）' : '未关联作者身份'));
+    box.innerHTML =
+      '<div class="pf-card">'
+      + '<div class="pf-card-h">账号信息</div>'
+      + '<div class="pf-kv"><span>用户名</span><b>' + escapeHtml(AUTH.username || '') + '</b></div>'
+      + '<div class="pf-kv"><span>角色</span><b>' + pfRoleLabel(AUTH.role) + '</b></div>'
+      + '<div class="pf-kv"><span>作者身份</span><b>' + authorTxt + '</b></div>'
+      + '<div class="pf-kv"><span>注册时间</span><b>' + escapeHtml(AUTH.created_at || '—') + '</b></div>'
+      + '<div class="pf-kv"><span>创作者协议</span><b>' + (agOk
+          ? '已签署' + (agVer ? ' · 版本 ' + escapeHtml(agVer) : '')
+          : '<span class="pf-warn">尚未签署</span>') + '</b></div>'
+      + '<div class="pf-kv"><span>可展示作品</span><b>' + list.length + ' 部'
+      + (pen ? '（笔名 ' + escapeHtml(pen) + '）' : '') + '</b></div>'
+      + '</div>'
+      + '<div class="pf-card">'
+      + '<div class="pf-card-h">账号操作</div>'
+      + '<div class="pf-acts">'
+      +   '<button type="button" class="btn" onclick="Reader.openAccountMgr()">账号管理</button>'
+      +   (list.length ? '<button type="button" class="btn" onclick="Reader.pfTab(\'author\')">查看作者主页</button>' : '')
+      +   (AUTH.role === 'initial' || AUTH.author ? '<button type="button" class="btn" onclick="Reader.openDashboard()">创作后台</button>' : '')
+      +   '<button type="button" class="btn ghost" onclick="Reader.logout()">退出登录</button>'
+      + '</div>'
+      + '<div class="pf-tip">「账号管理」里可以查看全部账号、授权认证管理员、提交 / 审批笔名；这里是你对外展示的个人主页。</div>'
+      + '</div>';
+  }
+
+  /* 作者主页面板：笔名 + 作品罗列（3 部铺开，其余书页层叠虚掩） */
+  function pfRenderAuthorPane() {
+    const box = $('pfPaneAuthor');
+    if (!box) return;
+    const self = pfIsSelf();
+    const pen = self ? pfMyPen() : (PF_PEN || '');
+    const list = pfSortedWorks();
+    if (!list.length) {
+      box.innerHTML = '<div class="pf-card pf-card--empty">'
+        + '<div class="pf-card-h">作品罗列</div>'
+        + '<div class="pf-empty">'
+        + (self
+            ? (pen || AUTH.role !== 'certified'
+                ? '还没有可展示的作品。'
+                : '还没有可展示的作品；先提交笔名申请并由初始管理员认证，再把作品归属到你的笔名。')
+            : '这位作者还没有可展示的作品。')
+        + '</div></div>';
+      return;
+    }
+    const sp = pfSplit(list);
+    const ranks = ['01', '02', '03'];
+    const sheets = sp.top.map((w, i) => {
+      const r = ratingAvg(w);
+      const chs = w.chapters || [];
+      const chars = chs.reduce((s, c) => s + (Number(c.charCount) || 0), 0);
+      return '<article class="pf-sheet pf-sheet--' + i + '" data-wid="' + escapeAttr(w.id) + '"'
+        + ' onclick="Reader.goDetail(this.dataset.wid)">'
+        + '<div class="pf-sheet-no">' + ranks[i] + '</div>'
+        + pfCoverHtml(w)
+        + '<div class="pf-sheet-body">'
+        +   '<div class="pf-sheet-top">'
+        +     '<span class="status-badge ' + (w.status === 'finished' ? 'done' : 'ongoing') + '">' + statusLabel(w) + '</span>'
+        +     '<span class="pf-sheet-rate">' + (r.count ? '★ ' + r.avg.toFixed(1) : '★ 暂无评分') + '</span>'
+        +   '</div>'
+        +   '<h4>' + escapeHtml(w.title) + '</h4>'
+        +   (w.meta ? '<div class="pf-sheet-meta">' + escapeHtml(w.meta) + '</div>' : '')
+        +   '<p class="pf-sheet-desc">' + escapeHtml(w.desc || '（暂无简介）') + '</p>'
+        +   '<div class="pf-sheet-foot"><span>' + chs.length + ' 章 · ' + pfWan(chars) + ' 字</span>'
+        +     '<span>' + escapeHtml(w.lastModified || '') + '</span></div>'
+        + '</div></article>';
+    }).join('');
+
+    let veil = '';
+    if (sp.rest.length) {
+      const rows = sp.rest.map((w, i) => {
+        const no = (i + sp.top.length + 1 < 10 ? '0' : '') + (i + sp.top.length + 1);
+        return '<div class="pf-veil-row" data-wid="' + escapeAttr(w.id) + '" onclick="Reader.goDetail(this.dataset.wid)">'
+          + '<span class="pf-veil-idx">' + no + '</span>'
+          + '<span class="pf-veil-t">' + escapeHtml(w.title) + '</span>'
+          + '<span class="pf-veil-m">' + escapeHtml(w.meta || '') + '</span>'
+          + '<span class="pf-veil-s">' + statusLabel(w) + '</span>'
+          + '</div>';
+      }).join('');
+      veil = '<div class="pf-veil' + (PF_EXPAND ? ' open' : '') + '">'
+        + '<div class="pf-veil-cap">书页层叠 · 其余 ' + sp.rest.length + ' 部</div>'
+        + '<div class="pf-veil-list">' + rows + '</div>'
+        + (PF_EXPAND
+            ? '<button type="button" class="pf-veil-btn open" onclick="Reader.pfExpand()">收起</button>'
+            : '<div class="pf-veil-mask"></div>'
+              + '<button type="button" class="pf-veil-btn" onclick="Reader.pfExpand()">展开全部 ' + sp.rest.length + ' 部作品</button>')
+        + '</div>';
+    }
+
+    box.innerHTML =
+      '<div class="pf-author-h">'
+      + '<div class="pf-pen">'
+      +   '<span class="pf-pen-cap">笔名</span>'
+      +   '<h3>' + escapeHtml(pen || (AUTH.username || '')) + '</h3>'
+      +   '<span class="pf-pen-note">' + (pen ? '共 ' + list.length + ' 部作品'
+            : '未关联笔名 · 以下为本人创建的作品，认证笔名后将按笔名对外展示') + '</span>'
+      + '</div>'
+      + '<div class="pf-author-acts">'
+      +   (self && list.length ? '<button type="button" class="btn sm" onclick="Reader.openPfPick()">编辑作品罗列</button>' : '')
+      +   (self ? '<button type="button" class="btn ghost sm" onclick="Reader.pfTab(\'user\')">用户主页</button>' : '')
+      + '</div>'
+      + '</div>'
+      + '<div class="pf-deck-wrap">'
+      +   '<div class="pf-deck">' + sheets + '</div>'
+      +   veil
+      + '</div>';
+  }
+
+  function pfTab(name) {
+    PF_TAB = (name === 'author') ? 'author' : 'user';
+    document.querySelectorAll('.pf-tab').forEach(b =>
+      b.classList.toggle('active', b.dataset.pftab === PF_TAB));
+    const u = $('pfPaneUser'), a = $('pfPaneAuthor');
+    if (u) u.style.display = PF_TAB === 'user' ? 'block' : 'none';
+    if (a) a.style.display = PF_TAB === 'author' ? 'block' : 'none';
+  }
+  function pfExpand() { PF_EXPAND = !PF_EXPAND; pfRenderAuthorPane(); }
+
+  /* ---------- 进入个人主页 / 作者主页 ---------- */
+  function pfPushHash(h) {
+    try { if (h && location.hash !== h) history.pushState(null, '', h); } catch (e) {}
+  }
+  function pfClearHash() {
+    try {
+      if (/^#\//.test(location.hash || '')) history.replaceState(null, '', location.pathname + location.search);
+    } catch (e) {}
+  }
+  function openProfile(opts) {
+    opts = opts || {};
+    if (!AUTH.username) { openAuth(); return; }
+    PF_PEN = null;
+    PF_EXPAND = false;
+    PF_REMOTE_FEATURED = null;
+    PF_TAB = opts.tab === 'author' ? 'author' : 'user';
+    pfRender();
+    showView('profile');
+    pfPushHash('#/me');
+  }
+  async function openAuthor(pen) {
+    pen = String(pen || '').trim();
+    if (!pen) return;
+    if (AUTH.username && pen === pfMyPen()) { openProfile({ tab: 'author' }); return; }
+    PF_PEN = pen;
+    PF_TAB = 'author';
+    PF_EXPAND = false;
+    PF_REMOTE_FEATURED = null;
+    pfRender();                     // 先用本地目录渲染，再补服务端保存的罗列顺序
+    showView('profile');
+    pfPushHash('#/author/' + encodeURIComponent(pen));
+    const r = await SKD.authorProfile(pen);
+    if (r && r.ok && PF_PEN === pen) {
+      PF_REMOTE_FEATURED = Array.isArray(r.featured) ? r.featured : [];
+      pfRender();
+    }
+  }
+  // 首屏 / 前进后退：识别 #/me 与 #/author/<笔名>
+  function pfRoute() {
+    const h = location.hash || '';
+    const m = /^#\/author\/(.+)$/.exec(h);
+    if (m) {
+      let pen = m[1];
+      try { pen = decodeURIComponent(pen); } catch (e) {}
+      if (PF_PEN !== pen) openAuthor(pen);
+      return true;
+    }
+    if (/^#\/me$/.test(h)) {
+      if (AUTH.username && (PF_PEN !== null || !$('view-profile').classList.contains('active'))) openProfile();
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 编辑作品罗列（作者自选最多 3 部 + 排序） ---------- */
+  function openPfPick() {
+    if (!pfIsSelf()) return;
+    const list = pfSortedWorks();
+    if (!list.length) { flashAdmin('还没有可展示的作品'); return; }
+    PF_PICK = pfSplit(list).top.map(w => w.id);
+    $('pfPickMask').style.display = 'flex';
+    pfRenderPick();
+  }
+  function closePfPick(e) {
+    if (e && e.target !== e.currentTarget) return;
+    $('pfPickMask').style.display = 'none';
+  }
+  function pfRenderPick() {
+    const list = pfSortedWorks();
+    const byId = {};
+    list.forEach(w => { byId[w.id] = w; });
+    const sel = PF_PICK.map((id, i) => {
+      const w = byId[id];
+      if (!w) return '';
+      return '<div class="pf-pick-chip">'
+        + '<span class="pf-pick-no">' + (i + 1) + '</span>'
+        + '<span class="pf-pick-t">' + escapeHtml(w.title) + '</span>'
+        + '<button type="button" class="pf-pick-mini" data-i="' + i + '" data-d="-1" onclick="Reader.pfPickMove(this.dataset.i,this.dataset.d)" title="上移">↑</button>'
+        + '<button type="button" class="pf-pick-mini" data-i="' + i + '" data-d="1" onclick="Reader.pfPickMove(this.dataset.i,this.dataset.d)" title="下移">↓</button>'
+        + '<button type="button" class="pf-pick-mini del" data-wid="' + escapeAttr(w.id) + '" onclick="Reader.pfPickToggle(this.dataset.wid)" title="移出">×</button>'
+        + '</div>';
+    }).join('');
+    const selBox = $('pfPickSel');
+    if (selBox) {
+      selBox.innerHTML = '<div class="pf-pick-cap">已选 ' + PF_PICK.length + ' / ' + PF_FEATURED_MAX
+        + ' 部 · 顺序即展示顺序</div>'
+        + (sel || '<div class="pf-pick-empty">还没选作品，在下面挑 ' + PF_FEATURED_MAX + ' 部吧</div>');
+    }
+    const listBox = $('pfPickList');
+    if (listBox) {
+      listBox.innerHTML = list.map(w => {
+        const on = PF_PICK.indexOf(w.id) !== -1;
+        return '<div class="pf-pick-row' + (on ? ' on' : '') + '"'
+          + ' data-wid="' + escapeAttr(w.id) + '" onclick="Reader.pfPickToggle(this.dataset.wid)">'
+          + '<span class="pf-pick-box">' + (on ? '✓' : '') + '</span>'
+          + '<span class="pf-pick-info"><b>' + escapeHtml(w.title) + '</b>'
+          + '<i>' + escapeHtml(w.meta || '') + ' · ' + (w.chapters || []).length + ' 章</i></span>'
+          + '<span class="pf-pick-badge">' + statusLabel(w) + '</span>'
+          + '</div>';
+      }).join('');
+    }
+    const btn = $('pfPickSaveBtn');
+    if (btn) btn.textContent = PF_PICK.length ? '保存（' + PF_PICK.length + ' 部）' : '保存';
+  }
+  function pfPickToggle(id) {
+    const i = PF_PICK.indexOf(id);
+    if (i === -1) {
+      if (PF_PICK.length >= PF_FEATURED_MAX) { flashAdmin('最多选 ' + PF_FEATURED_MAX + ' 部'); return; }
+      PF_PICK.push(id);
+    } else {
+      PF_PICK.splice(i, 1);
+    }
+    pfRenderPick();
+  }
+  function pfPickMove(i, d) {
+    i = parseInt(i, 10); d = parseInt(d, 10);
+    const j = i + d;
+    if (isNaN(i) || isNaN(j) || i < 0 || j < 0 || i >= PF_PICK.length || j >= PF_PICK.length) return;
+    const t = PF_PICK[i]; PF_PICK[i] = PF_PICK[j]; PF_PICK[j] = t;
+    pfRenderPick();
+  }
+  async function savePfPick() {
+    const btn = $('pfPickSaveBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    const r = await SKD.profileFeatured(PF_PICK);
+    if (btn) btn.disabled = false;
+    if (r && r.ok) {
+      AUTH.profile = AUTH.profile || { featured: [] };
+      AUTH.profile.featured = Array.isArray(r.featured) ? r.featured : PF_PICK.slice();
+      $('pfPickMask').style.display = 'none';
+      PF_EXPAND = false;
+      pfRender();
+      flashAdmin('作品罗列已保存 ✓');
+    } else {
+      if (btn) btn.textContent = '保存';
+      flashAdmin('保存失败：' + ((r && r.error) || '请稍后重试'));
+    }
   }
 
   /* ---------- 站点公告（右侧小窗 + 浮窗，编辑仅管理员） ---------- */
@@ -1531,7 +1978,7 @@
 
   /* ---------- 公开 API ---------- */
   window.Reader = {
-    goShelf() { renderShelf(); showView('shelf'); },
+    goShelf() { pfClearHash(); PF_PEN = null; renderShelf(); showView('shelf'); },
     goNewWork() {
       if (!ADMIN) {
         flashAdmin(AUTH.username && AUTH.role === 'certified' && !AUTH.author
@@ -1580,6 +2027,9 @@
     openAccountMgr, closeAccountMgr, setAccountRole,
     openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction,
     requestAuthor, approveAuthor,
+    // 个人主页 / 作者主页
+    openProfile, goAuthor: openAuthor, pfTab, pfExpand,
+    openPfPick, closePfPick, pfPickToggle, pfPickMove, savePfPick,
     openDashboard, closeDashboard, loadDashboard
   };
 
@@ -1732,6 +2182,11 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollData(); });
     // 阅读/浏览时滚动到底也不触发，靠上面的定时轮询即可；此处再加窗口 focus 兜底
     window.addEventListener('focus', () => pollData());
+
+    // 个人主页深链接：#/me（自己的个人主页）、#/author/<笔名>（作者主页），可分享、可前进后退
+    window.addEventListener('popstate', () => { pfRoute(); });
+    window.addEventListener('hashchange', () => { pfRoute(); });
+    pfRoute();
   }
   document.addEventListener('DOMContentLoaded', init);
 })();

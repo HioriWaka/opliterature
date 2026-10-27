@@ -70,6 +70,12 @@ def init_db():
     cols = [r[1] for r in db.execute("PRAGMA table_info(nodes)").fetchall()]
     if "updated_at" not in cols:
         db.execute("ALTER TABLE nodes ADD COLUMN updated_at TEXT")
+    # 轻量迁移：users.is_admin（初始管理员标记，老库补列）
+    ucols = [r[1] for r in db.execute("PRAGMA table_info(users)").fetchall()]
+    if "is_admin" not in ucols:
+        db.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+    # 初始管理员：种子建的第一个账号 demo（id=1）。如需换人：UPDATE users SET is_admin=1 WHERE username='xxx'
+    db.execute("UPDATE users SET is_admin=1 WHERE id=1")
     db.commit()
     # 仅在数据库为空时灌入演示数据
     cur = db.execute("SELECT COUNT(*) AS c FROM users")
@@ -85,6 +91,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     bio           TEXT DEFAULT '',
     avatar_color  TEXT DEFAULT '#5B7A99',
+    is_admin      INTEGER NOT NULL DEFAULT 0,        -- 1 = 初始管理员（可删除任意接龙，不能编辑他人的）
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tokens (
@@ -348,6 +355,7 @@ def user_json(u):
         "display_name": u["display_name"],
         "bio": u["bio"],
         "avatar_color": u["avatar_color"],
+        "is_admin": bool(u["is_admin"]) if "is_admin" in u.keys() else False,
         "created_at": u["created_at"],
     }
 
@@ -598,6 +606,35 @@ def api_update_story(sid):
     ).fetchone()
     return jsonify({"story": _story_meta(fresh, db, u["id"])})
 
+def _is_admin_id(uid):
+    """uid 是否初始管理员（users.is_admin=1）。"""
+    if not uid:
+        return False
+    row = get_db().execute("SELECT is_admin FROM users WHERE id=?", (uid,)).fetchone()
+    return bool(row and row["is_admin"])
+
+@app.route("/api/stories/<int:sid>", methods=["DELETE"])
+def api_delete_story(sid):
+    """删除接龙：发起人本人，或初始管理员（管理员可删任意接龙，但只能删、不能编辑）。"""
+    u, err, code = require_user()
+    if err:
+        return err, code
+    db = get_db()
+    row = db.execute("SELECT * FROM stories WHERE id=?", (sid,)).fetchone()
+    if not row:
+        return jsonify({"error": "接龙不存在"}), 404
+    if row["creator_id"] != u["id"] and not _is_admin_id(u["id"]):
+        return jsonify({"error": "只有发起人或管理员可以删除"}), 403
+    # likes 无外键指向 stories（target 为多态），手动清理；nodes/comments 由级联删除
+    db.execute(
+        "DELETE FROM likes WHERE target_type='story' AND target_id=? "
+        "OR (target_type='node' AND target_id IN (SELECT id FROM nodes WHERE story_id=?))",
+        (sid, sid),
+    )
+    db.execute("DELETE FROM stories WHERE id=?", (sid,))
+    db.commit()
+    return jsonify({"ok": True, "deleted": sid})
+
 @app.route("/api/stories/<int:sid>/cover", methods=["POST", "DELETE"])
 def api_story_cover(sid):
     u, err, code = require_user()
@@ -728,6 +765,10 @@ def api_story_detail(sid):
         "participants": participants,
         "comments": comments_json,
         "is_creator": (me_id == row["creator_id"]) if me_id else False,
+        # 删除权：发起人本人，或初始管理员（管理员仅能删除，不能编辑他人接龙）
+        "can_delete": (me_id == row["creator_id"] or _is_admin_id(me_id)) if me_id else False,
+        # 编辑权：仅发起人本人（管理员也不例外，除非是自己创建的）
+        "can_edit": (me_id == row["creator_id"]) if me_id else False,
     })
 
 @app.route("/api/stories/<int:sid>/nodes", methods=["POST"])
@@ -764,9 +805,21 @@ def api_add_node(sid):
                         "created_at": now_iso(), "like_count": 0, "liked": False,
                     }}), 201
 
+def foreign_descendant_count(db, nid, author_id):
+    """统计节点 nid 的所有后代分支中，非 author_id 创建的数量（递归 CTE）。"""
+    return db.execute(
+        "WITH RECURSIVE sub(id, author_id) AS ( "
+        "  SELECT id, author_id FROM nodes WHERE parent_id=? "
+        "  UNION ALL "
+        "  SELECT n.id, n.author_id FROM nodes n JOIN sub s ON n.parent_id=s.id "
+        ") SELECT COUNT(*) AS c FROM sub WHERE author_id != ?",
+        (nid, author_id),
+    ).fetchone()["c"]
+
 @app.route("/api/nodes/<int:nid>", methods=["GET"])
 def api_node_detail(nid):
-    """分支详情（编辑页用）：节点全量 + 所属接龙标题。"""
+    """分支详情（编辑页用）：节点全量 + 所属接龙标题 + 是否可编辑。"""
+    me = current_user()
     db = get_db()
     n = db.execute(
         "SELECT n.*, u.display_name AS author_name, u.avatar_color FROM nodes n "
@@ -776,6 +829,14 @@ def api_node_detail(nid):
     s = db.execute("SELECT id, title FROM stories WHERE id=?", (n["story_id"],)).fetchone()
     if not s:
         return jsonify({"error": "所属接龙不存在"}), 404
+    is_author = bool(me and me["id"] == n["author_id"])
+    foreign = foreign_descendant_count(db, nid, n["author_id"])
+    if not is_author:
+        can_edit, reason = False, "只有分支作者可以编辑"
+    elif foreign:
+        can_edit, reason = False, "该分支下已有其他人的续写，不能再编辑"
+    else:
+        can_edit, reason = True, None
     return jsonify({
         "node": {
             "id": n["id"], "story_id": n["story_id"], "parent_id": n["parent_id"],
@@ -785,6 +846,7 @@ def api_node_detail(nid):
             "created_at": n["created_at"],
             "updated_at": n["updated_at"] if "updated_at" in n.keys() else None,
             "edited": bool(n["updated_at"]) if "updated_at" in n.keys() else False,
+            "can_edit": can_edit, "can_edit_reason": reason,
         },
         "story": {"id": s["id"], "title": s["title"]},
     })
@@ -801,6 +863,8 @@ def api_edit_node(nid):
         return jsonify({"error": "分支不存在"}), 404
     if n["author_id"] != u["id"]:
         return jsonify({"error": "只有分支作者可以编辑"}), 403
+    if foreign_descendant_count(db, nid, u["id"]):
+        return jsonify({"error": "该分支下已有其他人的续写，不能再编辑"}), 403
     data = request.get_json(force=True, silent=True) or {}
     content_html = sanitize_html(data.get("content_html") or "")
     content_text = strip_tags(content_html)

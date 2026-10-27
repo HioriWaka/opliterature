@@ -48,6 +48,7 @@ const App = (() => {
     pin: '<path d="M12 16.5V21"/><path d="M8.4 3h7.2l-.9 4.8 2.8 2.9v1.8H6.5v-1.8l2.8-2.9Z"/>',
     plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
     close: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+    trash: '<path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
   };
   function icon(name, size = 14) {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -647,6 +648,22 @@ const App = (() => {
     const key = String(id) === 'root' ? 'root' : Number(id);
     return (state.currentNodes || []).filter(n => (n.parent_id ?? 'root') === key);
   }
+  // 该节点的后代分支中，是否存在他人创建的（有则作者也失去编辑权）
+  function hasForeignDesc(nid, meId) {
+    const nodes = state.currentNodes || [];
+    const stack = nodes.filter(x => x.parent_id === nid).map(x => x.id);
+    const seen = {};
+    while (stack.length) {
+      const cur = stack.pop();
+      if (seen[cur]) continue;
+      seen[cur] = true;
+      const n = nodes.find(x => x.id === cur);
+      if (!n) continue;
+      if (n.author_id !== meId) return true;
+      nodes.filter(x => x.parent_id === cur).forEach(x => stack.push(x.id));
+    }
+    return false;
+  }
 
   function popHTML(dot) {
     const isRoot = dot.dataset.kind === 'root';
@@ -675,7 +692,7 @@ const App = (() => {
         <button class="mini" onclick="App.goWrite(${s.id}, ${isRoot ? 'null' : n.id})">${icon('pen', 13)} 续写</button>
         <button class="mini" onclick="App.goRead(${s.id}, ${isRoot ? 'null' : n.id})">${icon('book', 13)} 拼接</button>
         ${isRoot ? '' : `<button class="mini ${n.liked ? 'liked' : ''}" id="nlike-${n.id}" onclick="App.toggleNodeLike(${n.id})">${icon('heart', 12)} ${n.like_count}</button>`}
-        ${(!isRoot && state.user && n.author_id === state.user.id) ? `<button class="mini" onclick="App.goNodeEdit(${n.id})">${icon('edit', 13)} 编辑</button>` : ''}
+        ${(!isRoot && state.user && n.author_id === state.user.id && !hasForeignDesc(n.id, state.user.id)) ? `<button class="mini" onclick="App.goNodeEdit(${n.id})">${icon('edit', 13)} 编辑</button>` : ''}
       </div>
     </div>`;
   }
@@ -809,8 +826,9 @@ const App = (() => {
             <button class="btn" onclick="App.goRead(${s.id})">${icon('book', 15)} 拼接完整故事</button>
             <button class="btn ${s.liked ? 'danger' : ''}" id="storyLike" onclick="App.toggleStoryLike(${s.id})">${icon('heart', 14)} ${s.like_count}</button>
             <button class="btn" onclick="App.toggleFollow(${s.creator_id}, this)">${d.is_creator ? '我的接龙' : '＋ 关注发起人'}</button>
-            ${d.is_creator ? `<button class="btn ghost" onclick="App.openEdit(${s.id})">${icon('edit', 14)} 编辑</button>` : ''}
-            ${d.is_creator ? `<button class="btn ghost" onclick="App.finishStory(${s.id})">${s.status === 'finished' ? '↩ 重新连载' : '✔ 完结接龙'}</button>` : ''}
+            ${d.can_edit ? `<button class="btn ghost" onclick="App.openEdit(${s.id})">${icon('edit', 14)} 编辑</button>` : ''}
+            ${d.can_edit ? `<button class="btn ghost" onclick="App.finishStory(${s.id})">${s.status === 'finished' ? '↩ 重新连载' : '✔ 完结接龙'}</button>` : ''}
+            ${d.can_delete ? `<button class="btn danger" onclick="App.deleteStory(${s.id}, this)">${icon('trash', 14)} 删除${d.is_creator ? '' : '（管理员）'}</button>` : ''}
           </div>
         </div>
       </div>
@@ -865,6 +883,29 @@ const App = (() => {
   async function finishStory(id) {
     try { const d = await API('POST', `/api/stories/${id}/finish`); toast(d.status === 'finished' ? '接龙已完结' : '已重新连载'); openStory(id); }
     catch (e) { toast(e.message); }
+  }
+  async function deleteStory(id, btn) {
+    // 二次确认弹窗：删除整部接龙（含全部分支与评论），不可恢复
+    const m = ce(`<div class="modal-mask"><div class="modal">
+      <div class="modal-title">删除接龙</div>
+      <div class="modal-sub">将永久删除该接龙的<strong>开篇、全部分支、评论与点赞</strong>，此操作不可恢复。确认删除？</div>
+      <div class="modal-err" id="dsErr"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="App.closeModal()">取消</button>
+        <button class="btn danger" id="dsGo">确认删除</button>
+      </div>
+    </div></div>`);
+    $('#modalRoot').appendChild(m);
+    m.addEventListener('click', e => { if (e.target === m) closeModal(); });
+    m.querySelector('#dsGo').onclick = async () => {
+      const go = m.querySelector('#dsGo');
+      go.disabled = true; go.textContent = '删除中…';
+      try {
+        await API('DELETE', '/api/stories/' + id);
+        closeModal(); toast('接龙已删除');
+        go('home', '/');
+      } catch (e) { go.disabled = false; go.textContent = '确认删除'; m.querySelector('#dsErr').textContent = e.message; }
+    };
   }
   async function submitComment(id) {
     const v = $('#cmtInput').value.trim(); if (!v) return;
@@ -965,8 +1006,8 @@ const App = (() => {
     if (!requireLogin()) return;
     try {
       const d = await API('GET', '/api/nodes/' + nid);
-      if (!d.node || d.node.author_id !== (state.user && state.user.id)) {
-        toast('只有分支作者可以编辑'); return;
+      if (!d.node || !d.node.can_edit) {
+        toast((d.node && d.node.can_edit_reason) || '无法编辑该分支'); return;
       }
       state.editNodeId = nid;
       state.editNodeStoryId = d.story.id;
@@ -1201,7 +1242,7 @@ const App = (() => {
     // 暴露方法供内联 onclick 使用
     Object.assign(A, {
       go, openAuth, closeModal, openCreateStory, goProfile, goProfileMe, setSort, debounceSearch,
-      openStory, goWrite, goRead, toggleStoryLike, toggleNodeLike, toggleFollow, finishStory,
+      openStory, goWrite, goRead, toggleStoryLike, toggleNodeLike, toggleFollow, finishStory, deleteStory,
       submitComment, submitCreateStory, selectBranch, submitNode, goMessages, openDM, sendDM, newDM, toggleTheme, logout,
       openEdit, saveStory, pickCoverFile, removeCover, applyCoverUrl,
       goNodeEdit, saveNode, deleteNode,
@@ -1211,7 +1252,7 @@ const App = (() => {
   // 暴露 openAuth 等基础方法（init 前也需要）
   Object.assign(A, { go, openAuth, closeModal, toggleTheme, logout,
     openCreateStory, goProfile, goProfileMe, openStory, goWrite, goRead, goMessages, openDM, sendDM, newDM,
-    toggleStoryLike, toggleNodeLike, toggleFollow, finishStory, submitComment, selectBranch, submitNode,
+    toggleStoryLike, toggleNodeLike, toggleFollow, finishStory, deleteStory, submitComment, selectBranch, submitNode,
     setSort, debounceSearch, openEdit, saveStory, pickCoverFile, removeCover, applyCoverUrl });
 
   window.addEventListener('DOMContentLoaded', init);

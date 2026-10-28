@@ -55,21 +55,7 @@
     clearTimeout(showSyncToast._t);
     showSyncToast._t = setTimeout(() => { t.style.opacity = '0'; }, 2800);
   }
-  // 左下角常驻「同步于 HH:MM:SS」小字：一眼判断某终端是否在跟服务端同步
-  let _lastSyncAt = null;
-  function renderSyncStamp() {
-    let s = $('syncStamp');
-    if (!s) {
-      s = document.createElement('div');
-      s.id = 'syncStamp';
-      s.style.cssText = 'position:fixed;left:10px;bottom:8px;z-index:400;font-family:var(--sans,system-ui);font-size:11.5px;color:var(--ink-3,#888);opacity:.75;pointer-events:none';
-      document.body.appendChild(s);
-    }
-    const t = _lastSyncAt
-      ? _lastSyncAt.toTimeString().slice(0, 8)
-      : '--:--:--';
-    s.textContent = '站点数据 · 同步于 ' + t;
-  }
+  /* 左下角常驻的同步时间戳小字已按要求移除（2026-10-28），不再渲染任何站点数据状态。 */
 
   /* 重建运行时作品列表：直接读 window.NOVEL_DATA.works（= assets/novel-data.js，
      所有编辑已直接写进该文件）。这是唯一数据源，无需再合并 localStorage 覆盖层。 */
@@ -195,6 +181,8 @@
   function showView(name) {
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     $('view-' + name).classList.add('active');
+    try { closeRtMenu(); } catch (e) {}       // 切视图时收起「更多操作」浮窗
+    try { $('settingsPop').classList.remove('open'); } catch (e) {}
     const isReader = name === 'reader';
     $('mainTopbar').style.display = isReader ? 'none' : 'flex';
     $('progressTrack').style.display = isReader ? 'block' : 'none';
@@ -740,10 +728,19 @@
      - 逐段朗读当前章节，高亮当前段并滚动跟随
      - 播放/暂停、语速循环切换、停止
      - 切章 / 离开阅读视图自动停止
-     - iOS Safari 要求首次朗读发生在用户手势内：顶栏「听书」按钮点击即开始 */
+     - 移动端要点（2026-10-28 修复，此前"点了没反应"）：
+       1) 反馈一律走 showSyncToast（固定挂在视口底部）。旧代码用 flashAdmin，而它把提示
+          塞进 #mainTopbar —— 阅读视图把顶栏 display:none，等于所有错误提示都看不见。
+       2) 安卓 Chrome 的 TTS 引擎异步初始化，getVoices() 首调常为空；系统没装中文语音时
+          speak() 会静默失败。这里主动挑 zh 语音 + 看门狗重试，失败时把 error code 显示出来。
+       3) 安卓上 cancel() 紧跟 speak() 有竞态，会吞掉第一次朗读；watchdog 兜底重试。
+       4) iOS 首次 speak 必须在用户手势内，因此 ttsEntry 保持同步调用链（不要 async/await）。 */
   const TTS_SPEEDS = [0.8, 1, 1.25, 1.5, 2];
   const TTS_LS_SPEED = 'skd_tts_speed';
-  const tts = { on: false, paused: false, idx: 0, paras: [], speed: 1, keepAlive: null };
+  const tts = {
+    on: false, paused: false, idx: 0, paras: [], speed: 1,
+    keepAlive: null, voice: null, watchdog: null, retry: 0, runId: 0
+  };
   (function () {
     let s = 1;
     try { s = parseFloat(localStorage.getItem(TTS_LS_SPEED)); } catch (e) {}
@@ -751,6 +748,28 @@
   })();
   function ttsSupported() {
     return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+  }
+  // 挑一个中文语音：优先本地 zh-CN，其次任意 zh，再次 null（交给引擎默认）
+  function ttsPickVoice() {
+    if (!ttsSupported()) return null;
+    let vs = [];
+    try { vs = window.speechSynthesis.getVoices() || []; } catch (e) {}
+    if (!vs.length) return null;          // 引擎未就绪，watchdog 会重试
+    const zh = vs.filter(v =>
+      /^(zh|cmn)/i.test(v.lang || '') || /中文|普通话|国語|Chinese|Mandarin|Chinese\s*\(/i.test(v.name || ''));
+    const v = zh.find(x => /zh[-_]?(cn|hans)/i.test(x.lang || '') && x.localService)
+           || zh.find(x => /zh[-_]?(cn|hans)/i.test(x.lang || ''))
+           || zh[0] || null;
+    tts.voice = v;
+    return v;
+  }
+  // Chrome 首调 getVoices() 为空，需等 voiceschanged；提前预热一次
+  function ttsWarmVoices() {
+    if (!ttsSupported()) return;
+    ttsPickVoice();
+    try {
+      window.speechSynthesis.addEventListener('voiceschanged', () => { tts.voice = null; ttsPickVoice(); });
+    } catch (e) {}
   }
   function ttsCollectParas() {
     const out = [];
@@ -770,65 +789,147 @@
     if (sp) sp.textContent = tts.speed.toFixed(1) + '×';
     const entry = $('ttsEntryBtn');
     if (entry) entry.classList.toggle('active', tts.on);
+    const mi = $('rtMenuTts');
+    if (mi) {
+      mi.classList.toggle('active', tts.on);
+      const lb = mi.querySelector('.rt-menu-label');
+      if (lb) lb.textContent = tts.on ? (tts.paused ? '继续朗读' : '暂停朗读') : '听书 · 朗读本章';
+    }
   }
   function ttsHighlight(i) {
     tts.paras.forEach((p, j) => p.el.classList.toggle('tts-active', j === i));
-    if (tts.paras[i]) tts.paras[i].el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const cur = tts.paras[i];
+    // 部分旧版 WebView 没有 scrollIntoView(options)，缺了也不能影响朗读本身
+    if (cur && cur.el && typeof cur.el.scrollIntoView === 'function') {
+      try { cur.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+    }
+  }
+  // 看门狗：speak 之后 1.2s 仍无声音且不在排队 → 重试两次，再不行就把原因告诉用户
+  function ttsWatchdog(i) {
+    clearTimeout(tts.watchdog);
+    const run = tts.runId;
+    tts.watchdog = setTimeout(() => {
+      if (run !== tts.runId || !tts.on || tts.paused) return;
+      if (document.hidden) return;                 // 后台被冻结，不算失败
+      const ss = window.speechSynthesis;
+      if (ss.speaking || ss.pending) return;       // 正常在念
+      if (tts.retry < 2) { tts.retry++; ttsSpeak(i); return; }
+      stopTTS();
+      showSyncToast('朗读没有出声：系统可能缺少中文语音引擎。安卓可在「设置 · 语言与输入 · 文字转语音」里安装中文语音包；iOS 请检查侧边静音键与媒体音量。');
+    }, 1200);
   }
   function ttsSpeak(i) {
     if (!tts.on || i >= tts.paras.length) { if (tts.on) stopTTS(); return; }
     tts.idx = i;
     ttsHighlight(i);
     ttsUpdateBar();
+    const run = ++tts.runId;
     const u = new SpeechSynthesisUtterance(tts.paras[i].text);
     u.lang = 'zh-CN';
     u.rate = tts.speed;
-    u.onend = () => { if (tts.on && !tts.paused) ttsSpeak(i + 1); };
-    u.onerror = () => { if (tts.on) stopTTS(); };
-    window.speechSynthesis.speak(u);
+    u.pitch = 1;
+    u.volume = 1;
+    const v = tts.voice || ttsPickVoice();
+    if (v) { u.voice = v; if (v.lang) u.lang = v.lang; }
+    u.onstart = () => { tts.retry = 0; };
+    u.onend = () => { if (run === tts.runId && tts.on && !tts.paused) ttsSpeak(i + 1); };
+    u.onerror = (ev) => {
+      if (run !== tts.runId || !tts.on) return;
+      const code = (ev && ev.error) || 'unknown';
+      if (code === 'interrupted' || code === 'canceled') return;   // 正常取消，不算失败
+      if (tts.retry < 2 && /not-allowed|synthesis-failed|audio-busy|network/.test(code)) {
+        tts.retry++;
+        setTimeout(() => { if (run === tts.runId && tts.on && !tts.paused) ttsSpeak(i); }, 240);
+        return;
+      }
+      stopTTS();
+      showSyncToast(code === 'not-allowed'
+        ? '浏览器拦住了语音播放：请先在页面上轻点一下，再点「听书」'
+        : '朗读失败（' + code + '）：请在系统里安装中文语音包后重试');
+    };
+    try {
+      window.speechSynthesis.speak(u);
+    } catch (e) {
+      stopTTS();
+      showSyncToast('朗读未能启动：' + ((e && e.message) || '浏览器拒绝了语音请求'));
+      return;
+    }
+    ttsWatchdog(i);
   }
   // Chrome 切后台播放超 15 秒会静默暂停：定时 resume 保活
   function ttsStartKeepAlive() {
+    if (tts.keepAlive) clearInterval(tts.keepAlive);
     tts.keepAlive = setInterval(() => {
-      if (tts.on && !tts.paused && window.speechSynthesis.speaking) {
-        window.speechSynthesis.pause();
-        window.speechSynthesis.resume();
+      if (tts.on && !tts.paused && !document.hidden && window.speechSynthesis.speaking) {
+        try { window.speechSynthesis.pause(); window.speechSynthesis.resume(); } catch (e) {}
       }
     }, 10000);
   }
   function startTTS() {
-    if (!ttsSupported()) { flashAdmin('当前浏览器不支持语音朗读'); return; }
+    if (!ttsSupported()) {
+      showSyncToast('当前浏览器不支持语音朗读，建议用 Chrome 或 Safari 打开');
+      return;
+    }
     tts.paras = ttsCollectParas();
-    if (!tts.paras.length) { flashAdmin('本章没有可朗读的内容'); return; }
-    window.speechSynthesis.cancel();
-    tts.on = true; tts.paused = false;
+    if (!tts.paras.length) {
+      showSyncToast('本章还没有可朗读的正文');
+      return;
+    }
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    tts.on = true; tts.paused = false; tts.retry = 0;
     ttsStartKeepAlive();
     ttsSpeak(0);
+    ttsUpdateBar();
+    showSyncToast('开始朗读 · 本章共 ' + tts.paras.length + ' 段');
   }
   function stopTTS() {
     tts.on = false; tts.paused = false;
+    tts.runId++;                       // 让所有在途回调 / 看门狗失效
+    clearTimeout(tts.watchdog);
     if (tts.keepAlive) { clearInterval(tts.keepAlive); tts.keepAlive = null; }
     try { window.speechSynthesis.cancel(); } catch (e) {}
     tts.paras.forEach(p => p.el.classList.remove('tts-active'));
     ttsUpdateBar();
   }
-  async function ttsEntry() {
+  // 注意：保持同步（不加 async/await），iOS 要求 speak 落在用户手势内
+  function ttsEntry() {
     if (tts.on) { ttsToggle(); return; }   // 已在朗读 → 变为播放/暂停
-    await startTTS();
+    startTTS();
   }
   function ttsToggle() {
     if (!tts.on) { startTTS(); return; }
-    if (tts.paused) { window.speechSynthesis.resume(); tts.paused = false; }
-    else { window.speechSynthesis.pause(); tts.paused = true; }
-    ttsUpdateBar();
+    const ss = window.speechSynthesis;
+    if (tts.paused) {
+      tts.paused = false;
+      try { ss.resume(); } catch (e) {}
+      ttsUpdateBar();
+      // 安卓上 resume() 常常无效：300ms 后仍没声音就重读当前段
+      const run = tts.runId;
+      setTimeout(() => {
+        if (run !== tts.runId || !tts.on || tts.paused) return;
+        if (!ss.speaking && !ss.pending) { tts.retry = 0; ttsSpeak(tts.idx); }
+      }, 320);
+    } else {
+      tts.paused = true;
+      try { ss.pause(); } catch (e) {}
+      ttsUpdateBar();
+    }
   }
   function ttsSpeed() {
     const next = TTS_SPEEDS[(TTS_SPEEDS.indexOf(tts.speed) + 1) % TTS_SPEEDS.length];
     tts.speed = next;
     try { localStorage.setItem(TTS_LS_SPEED, String(next)); } catch (e) {}
+    tts.retry = 0;
     if (tts.on && !tts.paused) ttsSpeak(tts.idx);   // 以新语速重读当前段
     ttsUpdateBar();
   }
+  // 从后台切回前台：安卓会静默掐断朗读，这里续上
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !tts.on || tts.paused) return;
+    const ss = window.speechSynthesis;
+    if (!ss.speaking && !ss.pending) { tts.retry = 0; ttsSpeak(tts.idx); }
+  });
+  ttsWarmVoices();
 
   /* ---------- 评分 ---------- */
   let RATING_OPEN = false;   // 服务端评分开放开关（init 时拉取）
@@ -930,8 +1031,50 @@
   /* ---------- 设置面板 ---------- */
   function toggleSettings(e) {
     if (e) e.stopPropagation();
+    closeRtMenu();
     $('settingsPop').classList.toggle('open');
   }
+
+  /* ---------- 移动端「更多操作」浮窗 ----------
+     窄屏（≤760px）时阅读器顶栏右侧的四个圆钮收进一个「⋯」按钮，点击弹出浮窗。
+     桌面端该按钮由 CSS 隐藏，浮窗永不出现，行为与改动前完全一致。 */
+  function rtMenuOpen() {
+    const m = $('rtMenu'), b = $('rtMoreBtn');
+    return !!(m && m.classList.contains('open') && b);
+  }
+  function closeRtMenu() {
+    const m = $('rtMenu'), b = $('rtMoreBtn');
+    if (m) m.classList.remove('open');
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function toggleRtMenu(e) {
+    if (e) { e.stopPropagation(); }
+    const m = $('rtMenu'), b = $('rtMoreBtn');
+    if (!m || !b) return;
+    const willOpen = !m.classList.contains('open');
+    m.classList.toggle('open', willOpen);
+    b.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    // 每次展开都重新对齐一次：顶栏高度 / 视口旋转后位置会变
+    if (willOpen) syncRtMenu();
+  }
+  // 浮窗里的「编辑本章」跟随写权限显隐（与顶栏那个圆钮同条件）
+  function syncRtMenu() {
+    const src = $('editEntryBtn'), dst = $('rtMenuEdit');
+    if (src && dst) {
+      const show = src.style.display !== 'none';
+      dst.style.display = show ? 'flex' : 'none';
+    }
+    ttsUpdateBar();
+  }
+  // 点空白处 / 滚动 / 切视图都收起浮窗
+  document.addEventListener('click', (ev) => {
+    if (!rtMenuOpen()) return;
+    const m = $('rtMenu');
+    if (m && !m.contains(ev.target)) closeRtMenu();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { closeRtMenu(); $('settingsPop').classList.remove('open'); }
+  });
 
   /* ---------- 账号 / 登录态 ---------- */
   let ADMIN = false;            // 当前会话是否具备写权限（由 AUTH.role 派生）
@@ -967,6 +1110,8 @@
     const canEdit = !!D && canEditWork(D);
     const iconBtn = $('editEntryBtn');
     if (iconBtn) iconBtn.style.display = canEdit ? '' : 'none';
+    const rtMenuEdit = $('rtMenuEdit');
+    if (rtMenuEdit) rtMenuEdit.style.display = canEdit ? 'flex' : 'none';
     const textBtn = $('editEntryBtn2');
     if (textBtn) textBtn.style.display = canEdit ? 'inline-flex' : 'none';
     // 「后台」入口：与编辑权同条件（初始管理员 / 本部作品关联作者）
@@ -2094,6 +2239,7 @@
     openDrawer, closeDrawer, toggleSettings, toggleTheme,
     // 听书（TTS）
     ttsEntry, ttsToggle, ttsSpeed, ttsStop: stopTTS,
+    toggleRtMenu, closeRtMenu,
     rateCurrent, clearCurrentRating,
     renderComments, submitComment, deleteComment,
     openAnnouncement, closeAnnouncement, toggleAnnEdit, cancelAnnEdit, saveAnnouncement,
@@ -2159,7 +2305,6 @@
     RAW = d;
     AUTH_IDENTITIES = d.authorIdentities || [];
     _lastVersion = v;
-    _lastSyncAt = new Date();
     renderAnnouncement();   // 公告可能随目录一起更新，重绘小窗与浮窗
     window.NOVEL_CONTENT = {};   // 清空正文缓存，下次阅读按需拉取最新
     const locksChanged = syncRatedLocks();   // 比对服务端 epoch，释放已被清空作品的本地锁
@@ -2184,7 +2329,6 @@
       }
       if (locksChanged) renderRatingBlock();
     }
-    renderSyncStamp();
     if (!first) showSyncToast('已同步其他终端的改动 ✓');
   }
 
@@ -2210,12 +2354,10 @@
     // 读取评分开放配置（决定是否向非管理员展示评分控件）
     RATING_OPEN = (await SKD.getRatingConfig()).open || false;
     syncRatedLocks();   // 初始化即比对服务端 epoch，释放已被清空作品的本地锁
-    _lastSyncAt = new Date();
     renderShelf();
     // 深链已在开头渲染过对应视图，这里不要抢回书架（否则会闪一下再跳回去）
     if (!deepWork) showView('shelf');   // 初始化品牌名（书架态显示「OP文学社」），避免首屏闪现旧标题
     syncAdminUI();
-    renderSyncStamp();    // 左下角同步时间戳
     // 若编辑器有保存过修改，则合并到运行数据
     mergeEdit();
     if (D && !deepWork) renderDetail(D.id); // 刷新详情页使编辑按钮按模式显隐

@@ -1447,9 +1447,84 @@ img { display: block; max-width: 100%; }
   color: var(--ink-2); max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @media (max-width: 760px) {
-  .tts-bar { bottom: 96px; padding: 6px 8px; gap: 4px; }
-  .tts-info { max-width: 34vw; font-size: 11.5px; }
+  /* 移动端：贴边悬浮，留出安全区，避免被上一章/下一章按钮压住或溢出屏幕 */
+  .tts-bar {
+    left: 10px; right: 10px; transform: none;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 10px; gap: 8px; justify-content: center;
+    animation: none;
+  }
+  .tts-info { flex: 1 1 auto; max-width: none; font-size: 12px; }
+  .tts-btn { width: 34px; height: 34px; }
+  .tts-btn.tts-play { width: 40px; height: 40px; }
 }
 
 /* TOC item is a real link (/work/<id>/<n>): keep card layout, drop link decoration */
 a.toc-item { text-decoration: none; color: inherit; }
+
+/* ===== 顶栏按钮抗压 + 移动端「更多操作」浮窗（2026-10-28） =====
+   问题现象：移动端阅读器顶栏左侧两个菜单圆钮被压成竖椭圆、右侧挤成一团。
+   根因：.icon-btn 是 flex 子项，默认 flex-shrink:1；一行要塞下「2 个圆钮 + 书名」
+   与「4 个圆钮」，空间不够时圆钮被压缩（宽变窄、高不变）→ 变形。
+   修法：① 圆形按钮一律 flex:0 0 auto 不可压缩；② 书名变成可截断的弹性项；
+        ③ 窄屏下把右侧 4 个圆钮收进一个「⋯」浮窗。 */
+.icon-btn { flex: 0 0 auto; }
+.admin-btn { flex: 0 0 auto; }
+.reader-topbar { gap: 10px; }
+.reader-topbar .rt-left { min-width: 0; flex: 1 1 auto; }
+.reader-topbar .rt-title {
+  min-width: 0; flex: 1 1 auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.reader-topbar .top-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+
+/* 「更多操作」按钮：桌面端隐藏（桌面直接显示全部圆钮） */
+.rt-more-btn { display: none; }
+
+/* 展开浮窗 */
+.rt-menu {
+  position: absolute; right: 14px; top: calc(100% - 2px); z-index: 260;
+  min-width: 190px; padding: 6px;
+  display: none; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 14px; box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+}
+.rt-menu.open { display: flex; animation: rtMenuIn .18s ease; }
+@keyframes rtMenuIn {
+  from { opacity: 0; transform: translateY(-6px) scale(.97); }
+  to   { opacity: 1; transform: none; }
+}
+.rt-menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 11px 12px; border: 0; border-radius: 10px; cursor: pointer;
+  background: transparent; color: var(--ink-2);
+  font-family: var(--sans); font-size: 14px; letter-spacing: .5px; text-align: left;
+  transition: background .18s ease, color .18s ease;
+}
+.rt-menu-item:hover, .rt-menu-item:active { background: var(--surface-2); color: var(--ink); }
+.rt-menu-item.active { color: var(--accent); }
+.rt-menu-item svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.rt-menu-item .rt-menu-label {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rt-menu-sep { height: 1px; margin: 4px 8px; background: var(--line); }
+
+@media (max-width: 760px) {
+  .reader-topbar { padding: 10px 12px; gap: 8px; }
+  .reader-topbar .rt-left { gap: 8px; }
+  .reader-topbar .rt-title { font-size: 13px; letter-spacing: 1px; }
+  /* 右侧只保留「⋯」，编辑 / 听书 / 设置 / 返回 全部收进浮窗 */
+  .reader-topbar .rt-actions > .icon-btn:not(#rtMoreBtn) { display: none !important; }
+  #rtMoreBtn { display: grid; }
+  .rt-menu { right: 10px; min-width: 178px; }
+  /* 设置面板：窄屏贴边，避免固定 300px 溢出 */
+  .settings-pop {
+    top: 58px; right: 10px;
+    width: calc(100vw - 20px); max-width: 320px; padding: 18px;
+  }
+  .brand { min-width: 0; }
+  .brand .name { white-space: nowrap; }
+}
+

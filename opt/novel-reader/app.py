@@ -17,6 +17,7 @@ import datetime
 import time
 import html as _html
 from html.parser import HTMLParser
+from urllib.parse import quote
 
 from flask import Flask, send_from_directory, request, jsonify, abort, session
 from flask_compress import Compress
@@ -1392,6 +1393,237 @@ def api_announcement_post():
         return jsonify({"ok": True, "announcement": ann, "version": data_version()})
 
 
+# ---------- 域名子页面（真实路径，服务端直出） ----------
+# 每部作品、每一章、每一位作者都有独立的域名子页，可直接分享 / 收藏 / 被搜索引擎收录：
+#   /work/<作品id>             作品详情（含完整目录）
+#   /work/<作品id>/<章号>       直接翻开第 N 章
+#   /author/<笔名>             作者主页
+#   /me                        自己的个人主页（登录态由前端判断）
+#   /shelf                     书架
+# 这些子页共用同一个 SPA（index.html），服务端只负责把 <head> 元信息
+# （title / description / canonical / og:*）换成当前子页的，让分享卡片与
+# 搜索结果能直接显示书名、作者、简介与封面，而不是笼统的站名。
+SITE_ORIGIN = "https://www.opliterature.com"
+_INDEX_CACHE = {"html": None, "mtime": 0.0}
+
+
+def read_index_html():
+    """读取 index.html（按 mtime 缓存，改文件后自动失效）。失败返回 None。"""
+    p = os.path.join(BASE, "index.html")
+    try:
+        m = os.path.getmtime(p)
+        if _INDEX_CACHE["html"] is None or _INDEX_CACHE["mtime"] != m:
+            with open(p, "r", encoding="utf-8") as f:
+                _INDEX_CACHE["html"] = f.read()
+            _INDEX_CACHE["mtime"] = m
+        return _INDEX_CACHE["html"]
+    except Exception:
+        return None
+
+
+def _cover_url(cover):
+    """作品的分享封面：仅接受站内路径与 https 外链（data URI 不适合做 og:image）。"""
+    if not isinstance(cover, dict):
+        return None
+    img = str(cover.get("image") or "").strip()
+    if img.startswith("https://"):
+        return img
+    if img.startswith("/"):
+        return SITE_ORIGIN + img
+    return None
+
+
+def find_work(wid):
+    """按 id 取作品（目录里 id 可能含中文，统一按字符串比对）。"""
+    wid = str(wid or "")
+    for w in read_novel_data().get("works", []):
+        if isinstance(w, dict) and str(w.get("id")) == wid:
+            return w
+    return None
+
+
+def render_page(title=None, desc=None, path=None, cover=None, og_type="website", body_html=None):
+    """返回注入了本页专属 meta 的 index.html；title 为空时原样返回。"""
+    html = read_index_html()
+    if html is None:
+        abort(500)
+    if not title:
+        return html
+    esc = _html.escape
+    url = (SITE_ORIGIN + path) if path else (SITE_ORIGIN + "/")
+    desc = " ".join(str(desc or "").split())
+    if len(desc) > 150:
+        desc = desc[:150].rstrip() + "…"
+    tags = [
+        '<meta name="description" content="%s">' % esc(desc),
+        '<link rel="canonical" href="%s">' % esc(url),
+        '<meta property="og:site_name" content="OP文学社">',
+        '<meta property="og:type" content="%s">' % esc(og_type),
+        '<meta property="og:title" content="%s">' % esc(title),
+        '<meta property="og:description" content="%s">' % esc(desc),
+        '<meta property="og:url" content="%s">' % esc(url),
+    ]
+    if cover:
+        tags.append('<meta property="og:image" content="%s">' % esc(cover))
+    # 标题用 lambda 替换，避免书名里出现反斜杠时被 re.sub 当成转义
+    html = re.sub(r"<title>.*?</title>",
+                  lambda m: "<title>%s</title>" % esc(title),
+                  html, count=1, flags=re.S)
+    html = html.replace("</head>", "\n".join(tags) + "\n</head>", 1)
+    if body_html:
+        html = html.replace("</body>", body_html + "\n</body>", 1)
+    return html
+
+
+def _noscript_toc(w, chap=None):
+    """给作品子页塞一份 <noscript> 静态目录。
+    好处：搜索引擎与关闭 JS 的访客也能拿到「作品 → 章节」的真实链接，
+    而不是只看到一个空壳 SPA。"""
+    esc = _html.escape
+    wid = str(w.get("id") or "")
+    title = str(w.get("title") or "无题").strip()
+    author = str(w.get("author") or "").strip()
+    lines = ['<noscript><div style="max-width:900px;margin:0 auto;padding:28px 20px;'
+             'font-family:Georgia,\'Noto Serif SC\',serif;line-height:1.9">',
+             '<h1 style="font-size:24px">《%s》</h1>' % esc(title)]
+    if author:
+        lines.append('<p style="color:#666">作者 · %s</p>' % esc(author))
+    desc = str(w.get("desc") or "").strip()
+    if desc:
+        lines.append('<p>%s</p>' % esc(desc))
+    if chap:
+        lines.append('<p><strong>%s</strong></p>' % esc(str(chap.get("title") or "")))
+    lines.append('<h2 style="font-size:18px;margin-top:22px">目录</h2><ul>')
+    for c in (w.get("chapters") or []):
+        try:
+            n = int(c.get("index", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if not n:
+            continue
+        label = str(c.get("title") or ("第%d章" % n))
+        sub = str(c.get("subtitle") or "").strip()
+        lines.append('<li><a href="/work/%s/%d">%s%s</a></li>'
+                     % (quote(wid), n, esc(label), esc(" · " + sub) if sub else ""))
+    lines.append('</ul><p><a href="/">← 返回书架</a></p></div></noscript>')
+    return "".join(lines)
+
+
+# strict_slashes=False：/work/x 与 /work/x/ 命中同一条规则直接响应，
+# 避免 Werkzeug 因「同 endpoint 存在带斜杠规则」而把 /work/x 308 成 /work/x/。
+@app.route("/work/<wid>", defaults={"chap": None}, strict_slashes=False)
+@app.route("/work/<wid>/<chap>", strict_slashes=False)
+def page_work(wid, chap):
+    """作品子页 / 章节子页。作品不存在时仍返回 SPA（前端会回书架），但给 404 让爬虫别收录。"""
+    w = find_work(wid)
+    if not w:
+        html = read_index_html()
+        if html is None:
+            abort(404)
+        return html, 404
+    title = str(w.get("title") or "无题").strip()
+    author = str(w.get("author") or "").strip()
+    desc = str(w.get("desc") or "")
+    cover = _cover_url(w.get("cover"))
+    try:
+        n = int(chap) if chap is not None else 0
+    except (TypeError, ValueError):
+        n = 0
+    ch = None
+    if n:
+        for c in (w.get("chapters") or []):
+            try:
+                if int(c.get("index", 0) or 0) == n:
+                    ch = c
+                    break
+            except (TypeError, ValueError):
+                continue
+    if ch is not None:
+        cname = str(ch.get("title") or ("第%d章" % n)).strip()
+        sub = str(ch.get("subtitle") or "").strip()
+        page_title = "%s%s ·《%s》 · OP文学社" % (cname, (" · " + sub) if sub else "", title)
+        page_desc = "《%s》%s %s" % (title, cname, desc)
+        path = "/work/%s/%d" % (quote(str(wid)), n)
+    else:
+        page_title = "《%s》%s · OP文学社" % (title, (" · " + author) if author else "")
+        page_desc = desc or ("《%s》%s 在线阅读 · OP文学社" % (title, author))
+        path = "/work/%s" % quote(str(wid))
+    return render_page(page_title, page_desc, path, cover, og_type="article",
+                       body_html=_noscript_toc(w, ch))
+
+
+@app.route("/author/<path:pen>", strict_slashes=False)
+def page_author(pen):
+    """作者子页：/author/<笔名>。"""
+    pen = (pen or "").strip()
+    if not pen:
+        abort(404)
+    mine = [w for w in read_novel_data().get("works", [])
+            if isinstance(w, dict) and str(w.get("author") or "").strip() == pen]
+    names = "、".join("《%s》" % str(w.get("title") or "") for w in mine[:8])
+    return render_page(
+        "%s 的作品 · OP文学社" % pen,
+        ("%s 在 OP文学社发布的作品：%s" % (pen, names)) if names else ("%s 的作者主页 · OP文学社" % pen),
+        "/author/" + quote(pen),
+        og_type="profile",
+    )
+
+
+@app.route("/shelf", strict_slashes=False)
+@app.route("/me", strict_slashes=False)
+def page_root():
+    """书架 / 个人主页：也是真实路径，刷新不 404。"""
+    return render_page("OP文学社阅读器 · 在线阅读原创长篇",
+                       "OP文学社在线阅读器：站内全部原创长篇小说，支持听书、进度记忆、评分与评论。",
+                       "/")
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    txt = ("User-agent: *\n"
+           "Allow: /\n"
+           "Disallow: /api/\n"
+           "Disallow: /edit.html\n"
+           "\n"
+           "Sitemap: %s/sitemap.xml\n" % SITE_ORIGIN)
+    return app.response_class(txt, mimetype="text/plain")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    """把全部作品子页、章节子页与作者子页列给搜索引擎，子页才有被收录的可能。"""
+    esc = _html.escape
+    rows = [(SITE_ORIGIN + "/", None)]
+    data = read_novel_data()
+    pens = []
+    for w in data.get("works", []):
+        if not isinstance(w, dict) or not w.get("id"):
+            continue
+        wid = str(w["id"])
+        lm = str(w.get("lastModified") or "")[:10]
+        lm = lm if re.match(r"^\d{4}-\d{2}-\d{2}$", lm) else None
+        rows.append((SITE_ORIGIN + "/work/" + quote(wid), lm))
+        pen = str(w.get("author") or "").strip()
+        if pen and pen not in pens:
+            pens.append(pen)
+        for c in (w.get("chapters") or []):
+            try:
+                n = int(c.get("index", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if n:
+                rows.append((SITE_ORIGIN + "/work/%s/%d" % (quote(wid), n), lm))
+    for pen in pens:
+        rows.append((SITE_ORIGIN + "/author/" + quote(pen), None))
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for loc, lm in rows:
+        out.append("<url><loc>%s</loc>%s</url>"
+                   % (esc(loc), ("<lastmod>%s</lastmod>" % lm) if lm else ""))
+    out.append("</urlset>")
+    return app.response_class("\n".join(out), mimetype="application/xml")
+
+
 @app.route("/", defaults={"p": "index.html"})
 @app.route("/<path:p>")
 def static_route(p):
@@ -1400,6 +1632,12 @@ def static_route(p):
     full = os.path.join(BASE, p)
     if not os.path.isfile(full):
         abort(404)
+    if p == "index.html":
+        # 首页也带上默认 meta，分享/收录时不至于只有一个站名
+        return render_page(
+            "OP文学社阅读器 · 在线阅读原创长篇",
+            "OP文学社在线阅读器：站内全部原创长篇小说，支持听书、进度记忆、评分与评论。",
+            "/")
     return send_from_directory(BASE, p)
 
 

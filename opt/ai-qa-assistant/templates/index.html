@@ -593,9 +593,9 @@
     }
 
     /* ---------- 荐书卡片：在回答气泡下方渲染虚化跳转栏 ----------
-       链接格式与主站子标签路由一致：
-         /#/work/<作品id>               → 作品详情（作品子标签 + 章节标签）
-         /#/work/<作品id>/<章号>         → 直接翻开该作品的第 N 章
+       链接指向主站的作品子页 / 章节子页（真实域名路径，可分享、可被抓取）：
+         /work/<作品id>               → 作品详情页
+         /work/<作品id>/<章号>         → 直接翻开该作品的第 N 章
        workId 可能含中文，必须 encodeURIComponent。 */
     function appendRecCard(bubble, rec) {
       const bw = bubble.parentElement;   // bubble-wrap
@@ -603,7 +603,7 @@
       const chNo = parseInt(rec.chapter, 10) || 0;
       const a = document.createElement("a");
       a.className = "rec-card";
-      a.href = "/#/work/" + encodeURIComponent(rec.workId || "") + (chNo ? "/" + chNo : "");
+      a.href = "/work/" + encodeURIComponent(rec.workId || "") + (chNo ? "/" + chNo : "");
       a.title = chNo
         ? "直达《" + (rec.title || "") + "》" + (rec.chapterTitle || ("第" + chNo + "章"))
         : "去阅读器翻开《" + (rec.title || "") + "》";
@@ -637,7 +637,7 @@
       const chLine = document.createElement("div"); chLine.className = "rec-chan";
       if (chNo) chLine.textContent = "▶ " + (rec.chapterTitle || ("第" + chNo + "章"));
       const go = document.createElement("div"); go.className = "rec-go";
-      go.textContent = chNo ? "从这一章读起 →" : "去阅读器翻开（作品 + 章节子标签）→";
+      go.textContent = chNo ? "从这一章读起 →" : "去阅读器翻开这本书 →";
       body.append(cap, title, meta, intro);
       if (chNo) body.appendChild(chLine);
       body.appendChild(go);

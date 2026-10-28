@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+
+# 运行时密钥与本地标记（服务器上生成，不进仓库）
+opt/novel-reader/.secret_key
+opt/novel-reader/.enroll
+opt/*/.secret_key
+
+# 依赖与构建产物
+node_modules/
+*.zip
+*.log

@@ -201,11 +201,6 @@
     // 公告栏小窗：仅书架/详情页可见（阅读器为沉浸式全屏，隐藏）
     const aw = $('annWidget');
     if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
-    // 子标签导航（作品 → 章节）：书架与详情页可见；阅读器/个人主页隐藏
-    try {
-      setSubNavVisible(name === 'shelf' || name === 'detail');
-      syncTopbarHeight();
-    } catch (e) {}
     // 离开阅读视图时停止听书（tts 定义在下方，TDZ 期间调用需容错）
     if (name !== 'reader') { try { if (tts.on) stopTTS(); } catch (e) {} }
     // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品
@@ -220,69 +215,51 @@
     window.scrollTo(0, 0);
   }
 
-  /* ---------- 子标签导航：作品 → 章节 ----------
-     每部作品占一个子标签，当前作品的章节再拆成一排章节标签。
-     两者都绑定独立地址：#/work/<作品id>、#/work/<作品id>/<章号>，
-     这样 OP娘「荐书」卡片可以直接跳到具体作品（将来也能跳到具体章节）。 */
-  function workHash(id, ch) {
-    return '#/work/' + encodeURIComponent(id) + (ch ? '/' + ch : '');
+  /* ---------- 真实路径路由（域名子页） ----------
+     每部作品、每一章都是一个独立的域名子页，可直接分享 / 收藏 / 被抓取：
+       /work/<作品id>         作品详情页（含完整目录）
+       /work/<作品id>/<章号>   直接翻开第 N 章
+       /author/<笔名>         作者主页
+       /me                    自己的个人主页
+       /                      书架
+     作品 id 可能含中文（如 imp-夏之妖-改），一律 encodeURIComponent / decodeURIComponent。
+     历史 #/work/... 老链接访问时自动改写成真实路径，旧分享不会失效。 */
+  function workPath(id, ch) {
+    return '/work/' + encodeURIComponent(id) + (ch ? '/' + ch : '');
   }
-  function pushRoute(h) {
-    try { if (location.hash !== h) history.pushState(null, '', h); }
-    catch (e) { location.hash = h; }
+  function currentPath() {
+    return (location.pathname || '/').replace(/\/+$/, '') || '/';
   }
-  function clearRoute() {
+  function pushRoute(path) {
+    if (!path) return;
     try {
-      if (/^#\//.test(location.hash || '')) history.replaceState(null, '', location.pathname + location.search);
+      if (currentPath() + location.search !== path) history.pushState(null, '', path);
+    } catch (e) { location.hash = path; }
+  }
+  function clearRoute() { pushRoute('/'); }
+  // 浏览器标签标题跟着当前子页走：深链首屏由服务端注入，站内跳转在这里同步，
+  // 这样「新标签打开 / 收藏 / 浏览器历史」里都是正确的书名与章节名。
+  function setDocTitle(work, chap) {
+    try {
+      if (!work) { document.title = 'OP文学社阅读器 · 在线阅读原创长篇'; return; }
+      const t = work.title || '无题';
+      if (chap) {
+        const c = (work.chapters || []).find(x => x.index === chap);
+        const cn = (c && c.title) ? c.title : ('第' + chap + '章');
+        document.title = cn + ' ·《' + t + '》 · OP文学社';
+      } else {
+        document.title = '《' + t + '》' + (work.author ? ' · ' + work.author : '') + ' · OP文学社';
+      }
     } catch (e) {}
   }
-  // 顶栏高度随视口变化：子标签栏据此吸附在顶栏下方
-  function syncTopbarHeight() {
-    const tb = $('mainTopbar');
-    if (!tb) return;
-    const h = tb.style.display === 'none' ? 0 : tb.offsetHeight;
-    if (h) document.documentElement.style.setProperty('--topbar-h', h + 'px');
-  }
-  function setSubNavVisible(v) {
-    const s = $('subNav');
-    if (s) s.style.display = v ? 'block' : 'none';
-  }
-  function renderBookNav(activeId) {
-    const box = $('bookNavList');
-    if (!box) return;
-    const list = allWorks();
-    box.innerHTML = list.map(w => {
-      const on = activeId && w.id === activeId;
-      return '<button type="button" class="booknav-tab' + (on ? ' active' : '') + '"'
-        + ' data-wid="' + escapeAttr(w.id) + '"'
-        + ' title="' + escapeAttr(w.title + ' · ' + w.author) + '"'
-        + ' onclick="Reader.goDetail(this.dataset.wid)">'
-        + escapeHtml(w.title) + '</button>';
-    }).join('');
-    const act = box.querySelector('.booknav-tab.active');
-    if (act && act.scrollIntoView) {
-      try { act.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
-    }
-  }
-  function renderChapNav(activeIdx) {
-    const box = $('chapNavList'), bar = $('chapNav');
-    if (!box || !bar) return;
-    const chs = (D && D.chapters) ? D.chapters : [];
-    if (!chs.length) { bar.style.display = 'none'; box.innerHTML = ''; return; }
-    bar.style.display = 'block';
-    box.innerHTML = chs.map(c => {
-      const label = (c.subtitle || c.title || ('第' + c.index + '章'));
-      const on = c.index === activeIdx;
-      return '<button type="button" class="chapnav-chip' + (on ? ' active' : '') + '"'
-        + ' data-idx="' + c.index + '"'
-        + ' title="' + escapeAttr(c.title + (c.subtitle ? ' · ' + c.subtitle : '') + ' · ' + (c.paraCount || 0) + ' 段') + '"'
-        + ' onclick="Reader.openChapter(' + c.index + ')">'
-        + '<i>' + pad2(c.index) + '</i><span>' + escapeHtml(label) + '</span></button>';
-    }).join('');
-    const act = box.querySelector('.chapnav-chip.active');
-    if (act && act.scrollIntoView) {
-      try { act.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
-    }
+  // 把老 hash 链接（#/work/x、#/me、#/author/x）就地换成真实路径，不留历史垃圾
+  function upgradeLegacyHash() {
+    const h = location.hash || '';
+    if (!/^#\//.test(h)) return false;
+    try {
+      history.replaceState(null, '', h.slice(1) + location.search);
+      return true;
+    } catch (e) { return false; }
   }
 
   /* ---------- 书架（多作品） ---------- */
@@ -358,12 +335,8 @@
       b.classList.toggle('active', b.dataset.status === filterStatus));
     document.querySelectorAll('#filterSort button').forEach(b =>
       b.classList.toggle('active', b.dataset.sort === filterSort));
-    // 书架态：作品子标签全部平铺、无选中；章节标签隐藏
-    try {
-      renderBookNav(null);
-      const chapBar = $('chapNav');
-      if (chapBar) chapBar.style.display = 'none';
-    } catch (e) {}
+    // 回到书架才改回站名标题（在作品/章节页时不要覆盖服务端注入的标题）
+    if (currentPath() === '/' || currentPath() === '/shelf') setDocTitle(null);
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
 
@@ -416,21 +389,19 @@
       }
     }
 
+    // 目录项即章节子页的真实链接（/work/<id>/<n>）：可复制、可新开标签、可被搜索引擎抓取；
+    // 普通左键点击仍走站内无刷新切换，修饰键/中键交给浏览器开新标签。
     $('tocList').innerHTML = D.chapters.map(c => `
-      <div class="toc-item ${c.index === saved ? 'reading' : ''}" onclick="Reader.openChapter(${c.index})">
+      <a class="toc-item ${c.index === saved ? 'reading' : ''}" href="${workPath(D.id, c.index)}" onclick="return Reader.chapterLink(event, ${c.index})">
         <div class="num">${pad2(c.index)}</div>
         <div class="ti-body">
           <div class="ti-t">${c.title}${c.subtitle ? ' · ' + c.subtitle : ''}</div>
           <div class="ti-s">${c.paraCount || 0} 段 · 约 ${estWords(c)} 字</div>
         </div>
         <div class="ti-read">${c.index === saved ? '在读 ›' : '阅读 ›'}</div>
-      </div>`).join('');
+      </a>`).join('');
     renderComments();    // 评论区（数据随 /api/data 下发，按时间排序）
-    // 子标签：本书高亮 + 章节标签（高亮「在读」那一章）
-    try {
-      renderBookNav(D.id);
-      renderChapNav(saved);
-    } catch (e) {}
+    setDocTitle(D, 0);   // 标签标题 = 作品子页标题
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
   function estWords(c) {
@@ -755,6 +726,7 @@
 
     buildDrawer(idx);
     updateProgress();
+    setDocTitle(D, idx);   // 标签标题 = 章节子页标题
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
   function escapeHtml(s) {
@@ -1607,14 +1579,9 @@
   function pfExpand() { PF_EXPAND = !PF_EXPAND; pfRenderAuthorPane(); }
 
   /* ---------- 进入个人主页 / 作者主页 ---------- */
-  function pfPushHash(h) {
-    try { if (h && location.hash !== h) history.pushState(null, '', h); } catch (e) {}
-  }
-  function pfClearHash() {
-    try {
-      if (/^#\//.test(location.hash || '')) history.replaceState(null, '', location.pathname + location.search);
-    } catch (e) {}
-  }
+  // 个人主页同样是域名子页：/me（自己）、/author/<笔名>（公开作者页）
+  function pfPushHash(p) { pushRoute(p); }
+  function pfClearHash() { clearRoute(); }
   function openProfile(opts) {
     opts = opts || {};
     if (!AUTH.username) { openAuth(); return; }
@@ -1624,7 +1591,8 @@
     PF_TAB = opts.tab === 'author' ? 'author' : 'user';
     pfRender();
     showView('profile');
-    pfPushHash('#/me');
+    pfPushHash('/me');
+    try { document.title = '我的个人主页 · OP文学社'; } catch (e) {}
   }
   async function openAuthor(pen) {
     pen = String(pen || '').trim();
@@ -1636,51 +1604,66 @@
     PF_REMOTE_FEATURED = null;
     pfRender();                     // 先用本地目录渲染，再补服务端保存的罗列顺序
     showView('profile');
-    pfPushHash('#/author/' + encodeURIComponent(pen));
+    pfPushHash('/author/' + encodeURIComponent(pen));
+    try { document.title = pen + ' 的作品 · OP文学社'; } catch (e) {}
     const r = await SKD.authorProfile(pen);
     if (r && r.ok && PF_PEN === pen) {
       PF_REMOTE_FEATURED = Array.isArray(r.featured) ? r.featured : [];
       pfRender();
     }
   }
-  // 首屏 / 前进后退：识别 #/me 与 #/author/<笔名>
+  /* ---------- 路由解析：把地址栏还原成对应视图 ----------
+     这些都是真实的域名子页（服务端同样支持直出，刷新不 404）：
+       /work/<作品id>           作品详情页（完整目录）
+       /work/<作品id>/<章号>     直接翻开第 N 章
+       /author/<笔名>           作者主页
+       /me                      自己的个人主页
+       /（或 /shelf）            书架
+     作品 id 可能含中文（如 imp-夏之妖-改），先取原始段再 decodeURIComponent。
+     老 hash 形式（#/work/...）由 upgradeLegacyHash 就地改写成真实路径，旧分享不失效。 */
   function pfRoute() {
-    const h = location.hash || '';
-    const m = /^#\/author\/(.+)$/.exec(h);
+    upgradeLegacyHash();
+    const p = currentPath();
+
+    // 作品子页：/work/<id>[/<章号>]
+    let m = /^\/work\/([^\/]+?)(?:\/(\d+))?$/.exec(p);
+    if (m) {
+      let wid = m[1];
+      try { wid = decodeURIComponent(wid); } catch (e) {}
+      const w = (RAW.works || []).find(x => String(x.id) === wid);
+      if (w) {
+        const n = m[2] ? parseInt(m[2], 10) : 0;
+        renderDetail(w.id);
+        showView('detail');
+        if (n && (w.chapters || []).some(c => c.index === n)) {
+          renderReader(n).then(() => showView('reader'));
+        }
+        return true;
+      }
+      // 作品已不存在（被删/改 id）：静默回书架并把地址还原，别让用户卡在死链上
+      clearRoute();
+      renderShelf(); showView('shelf');
+      return true;
+    }
+
+    // 作者主页：/author/<笔名>
+    m = /^\/author\/(.+)$/.exec(p);
     if (m) {
       let pen = m[1];
       try { pen = decodeURIComponent(pen); } catch (e) {}
       if (PF_PEN !== pen) openAuthor(pen);
       return true;
     }
-    if (/^#\/me$/.test(h)) {
-      if (AUTH.username && (PF_PEN !== null || !$('view-profile').classList.contains('active'))) openProfile();
+
+    // 自己的个人主页：/me
+    if (p === '/me') {
+      if (!AUTH.username) { openAuth(); clearRoute(); return true; }
+      openProfile();
       return true;
     }
-    // 深链：#/work/<作品id>（详情页）、#/work/<作品id>/<章号>（直达阅读器某章）
-    // 作品 id 可能含中文（如 imp-夏之妖-改），因此先取原始段再 decodeURIComponent；
-    // 供问答助手「荐书」卡片、站外分享等外链精确跳转。
-    const mw = /^#\/work\/([^\/]+)(?:\/(\d+))?$/.exec(h);
-    if (mw) {
-      let wid = mw[1];
-      try { wid = decodeURIComponent(wid); } catch (e) {}
-      const w = (RAW.works || []).find(x => String(x.id) === wid);
-      if (w) {
-        const n = mw[2] ? parseInt(mw[2], 10) : 0;
-        if (n && w.chapters.some(c => c.index === n)) {
-          renderDetail(w.id);
-          showView('detail');
-          renderReader(n).then(() => showView('reader'));
-        } else {
-          renderDetail(w.id);
-          showView('detail');
-        }
-        return true;
-      }
-      return false;
-    }
-    // 无 hash（或清空 hash）→ 回到书架，保证浏览器「后退」符合直觉
-    if (!h || h === '#' || h === '#/') {
+
+    // 书架
+    if (p === '/' || p === '/shelf') {
       if (!$('view-shelf').classList.contains('active')) { renderShelf(); showView('shelf'); }
       return true;
     }
@@ -2069,36 +2052,45 @@
           : '请先以管理员身份登录');
         return;
       }
-      location.href = 'edit.html?work=new';
+      location.href = '/edit.html?work=new';
     },
     // workId 可省略（阅读器「返回」按钮）：省略时回到当前作品，避免 hash 出现 undefined
     goDetail(workId) {
       const id = workId || curWorkId;
-      renderDetail(id); showView('detail'); pushRoute(workHash(id));
+      renderDetail(id); showView('detail'); pushRoute(workPath(id));
+    },
+    // 目录项（<a href="/work/<id>/<n>">）的点击处理：
+    // 普通左键 → 站内无刷新切换章节；修饰键 / 中键 → 放行浏览器默认，开新标签访问该章节子页
+    chapterLink(ev, idx) {
+      if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey
+                 || (typeof ev.button === 'number' && ev.button !== 0))) return true;
+      if (ev) ev.preventDefault();
+      window.Reader.openChapter(idx);
+      return false;
     },
     async openChapter(idx, fromDrawer) {
       if (fromDrawer) closeDrawer();
       await renderReader(idx);
       showView('reader');
-      pushRoute(workHash(curWorkId, idx));
+      pushRoute(workPath(curWorkId, idx));
     },
     // 外链直达：某部作品的某一章（OP娘荐书卡片升级为「跳到第 N 章」时使用）
     async openWorkAt(workId, idx) {
       renderDetail(workId); showView('detail');
       const n = parseInt(idx, 10) || 1;
       if (D.chapters.some(c => c.index === n)) {
-        await renderReader(n); showView('reader'); pushRoute(workHash(D.id, n));
+        await renderReader(n); showView('reader'); pushRoute(workPath(D.id, n));
       } else {
-        pushRoute(workHash(D.id));
+        pushRoute(workPath(D.id));
       }
     },
-    async startReading() { await renderReader(1); showView('reader'); pushRoute(workHash(curWorkId, 1)); },
+    async startReading() { await renderReader(1); showView('reader'); pushRoute(workPath(curWorkId, 1)); },
     async continueReading() {
       const saved = getProgress(curWorkId) || 1;  // 取当前作品的在读章节
-      await renderReader(saved); showView('reader'); pushRoute(workHash(curWorkId, saved));
+      await renderReader(saved); showView('reader'); pushRoute(workPath(curWorkId, saved));
     },
-    async prevChapter() { if (curChapter > 1) { await renderReader(curChapter - 1); window.scrollTo(0, 0); pushRoute(workHash(curWorkId, curChapter)); } },
-    async nextChapter() { const n = curChapter + 1; if (D.chapters.find(x => x.index === n)) { await renderReader(n); window.scrollTo(0, 0); pushRoute(workHash(curWorkId, curChapter)); } },
+    async prevChapter() { if (curChapter > 1) { await renderReader(curChapter - 1); window.scrollTo(0, 0); pushRoute(workPath(curWorkId, curChapter)); } },
+    async nextChapter() { const n = curChapter + 1; if (D.chapters.find(x => x.index === n)) { await renderReader(n); window.scrollTo(0, 0); pushRoute(workPath(curWorkId, curChapter)); } },
     openDrawer, closeDrawer, toggleSettings, toggleTheme,
     // 听书（TTS）
     ttsEntry, ttsToggle, ttsSpeed, ttsStop: stopTTS,
@@ -2120,7 +2112,7 @@
       // 先合并当前编辑保存的数据，确保打开的是最新版
       mergeEdit();
       // 跳转编辑页：query 在前、hash 在后，否则 URLSearchParams 读不到 work
-      location.href = 'edit.html?work=' + encodeURIComponent(curWorkId) + '#ch' + curChapter;
+      location.href = '/edit.html?work=' + encodeURIComponent(curWorkId) + '#ch' + curChapter;
     },
     toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout,
     openAgreement, closeAgreement, acceptAgreement,
@@ -2197,6 +2189,10 @@
   }
 
   async function init() {
+    // 作品子页（/work/<id>[/<n>]）先用随 HTML 一起下发的静态目录直出，
+    // 不必等 /api/data 往返，深链打开就是内容而不是空书架。
+    const deepWork = /^\/work\//.test(currentPath());
+    if (deepWork) { try { pfRoute(); } catch (e) {} }
     _lastVersion = await SKD.getDataVersion() || '';   // 记初始版本，避免首轮误拉
     // 启动即拉取服务端数据（含 authorIdentities 等运行时注入字段），覆盖静态快照
     const d0 = await SKD.getData();
@@ -2216,12 +2212,13 @@
     syncRatedLocks();   // 初始化即比对服务端 epoch，释放已被清空作品的本地锁
     _lastSyncAt = new Date();
     renderShelf();
-    showView('shelf');   // 初始化品牌名（书架态显示「OP文学社」），避免首屏闪现旧标题
+    // 深链已在开头渲染过对应视图，这里不要抢回书架（否则会闪一下再跳回去）
+    if (!deepWork) showView('shelf');   // 初始化品牌名（书架态显示「OP文学社」），避免首屏闪现旧标题
     syncAdminUI();
     renderSyncStamp();    // 左下角同步时间戳
     // 若编辑器有保存过修改，则合并到运行数据
     mergeEdit();
-    if (D) renderDetail(D.id); // 刷新详情页使编辑按钮按模式显隐
+    if (D && !deepWork) renderDetail(D.id); // 刷新详情页使编辑按钮按模式显隐
     renderAnnouncement();      // 渲染公告小窗 + 浮窗（按管理员态显隐编辑按钮）
     initAnnCollapse();         // 恢复公告小窗的收起/展开状态（本机偏好）
 
@@ -2255,10 +2252,6 @@
       filterAuthor = 'all'; filterStatus = 'all'; filterSort = 'default'; renderShelf();
     });
 
-    // 顶栏高度变化（窗口缩放 / 字体差异）→ 重算子标签栏的吸附位置
-    syncTopbarHeight();
-    window.addEventListener('resize', syncTopbarHeight, { passive: true });
-
     // 滚动进度
     window.addEventListener('scroll', () => {
       if ($('view-reader').classList.contains('active')) updateProgress();
@@ -2284,10 +2277,12 @@
     // 阅读/浏览时滚动到底也不触发，靠上面的定时轮询即可；此处再加窗口 focus 兜底
     window.addEventListener('focus', () => pollData());
 
-    // 个人主页深链接：#/me（自己的个人主页）、#/author/<笔名>（作者主页），可分享、可前进后退
+    // 地址栏 ↔ 视图：前进/后退（popstate）与老 hash 链接（hashchange）都重新定位
     window.addEventListener('popstate', () => { pfRoute(); });
     window.addEventListener('hashchange', () => { pfRoute(); });
-    pfRoute();
+    // 作品子页开头已渲染过；这里只处理 /me、/author/<笔名>、书架，
+    // 避免在用户已开始阅读时把章节重新渲染、把滚动位置拉回顶部
+    if (!deepWork) pfRoute();
   }
   document.addEventListener('DOMContentLoaded', init);
 })();

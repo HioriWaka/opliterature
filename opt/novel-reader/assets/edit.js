@@ -494,7 +494,7 @@
     flash('已删除「' + name + '」✓ 即将返回书架');
     const btn = $('delBtn');
     if (btn) { btn.disabled = true; btn.textContent = '已删除 ✓'; }
-    setTimeout(() => { location.href = 'index.html'; }, 1200);
+    setTimeout(() => { location.href = '/'; }, 1200);
   }
 
   // ===== 移动端：侧栏折叠为抽屉，编辑区占满屏幕 =====
@@ -671,7 +671,7 @@
     acceptAgreement, closeAgreement,
     importCoverImage, clearCoverImage, clearCoverText, setTitleColor,
     loginFromLock,
-    backToReader() { location.href = 'index.html'; }
+    backToReader() { location.href = '/'; }
   };
 
   async function init() {
@@ -736,7 +736,7 @@
   function closeAgreement() {
     const mask = $('agreementMask');
     if (mask) mask.style.display = 'none';
-    location.href = 'index.html';   // 未签署不能编辑：退回书架
+    location.href = '/';   // 未签署不能编辑：退回书架
   }
   // 无作者归属编辑权限：弹窗提示（不破坏底层编辑 DOM）
   function showWorkLock() {

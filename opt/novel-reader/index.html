@@ -6,7 +6,7 @@
 <title>OP文学社阅读器</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261028d">
+<link rel="stylesheet" href="/assets/style.css?v=20261028e">
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
 </head>
 <body>
@@ -190,9 +190,9 @@
     <div class="detail-hero">
       <div class="book-cover" id="detailCover"></div>
       <div class="detail-meta">
-        <div class="kicker">Long Novel</div>
-        <h2 id="detailTitle">少女骑士病</h2>
-        <div class="by" id="detailBy">作者 · Saruma / 续写</div>
+        <div class="kicker" id="detailKicker"></div>
+        <h2 id="detailTitle">加载中…</h2>
+        <div class="by" id="detailBy">作者 · —</div>
         <span class="status-badge" id="detailStatus"></span>
         <div class="detail-modified" id="detailModified"></div>
         <div class="tags" id="detailTags"></div>
@@ -212,7 +212,7 @@
     </div>
     <div class="comment-section" id="commentSection"></div>
   </div>
-  <div class="footer" id="detailFooter">「我不知道故事里的谁是骑士，谁是少女。」</div>
+  <div class="footer" id="detailFooter"></div>
 </section>
 
 <!-- ========== 视图 4：个人主页（用户主页 / 作者主页） ==========
@@ -245,7 +245,7 @@
         <button class="icon-btn" title="目录" onclick="Reader.openDrawer()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
         </button>
-        <div class="rt-title"><b id="rtBook">少女骑士病</b> · <span id="rtChapter">第一章</span></div>
+        <div class="rt-title"><b id="rtBook"></b><span id="rtChapter"></span></div>
       </div>
       <div class="top-actions rt-actions" id="rtActions">
         <button class="icon-btn" id="editEntryBtn" title="编辑本章" onclick="Reader.editCurrent()" style="display:none">
@@ -294,7 +294,7 @@
     <div class="reader-body">
       <div class="ch-num" id="chNum">Chapter 01</div>
       <h1 class="ch-title" id="chTitle">第一章</h1>
-      <div class="ch-sub" id="chSub">少女骑士病</div>
+      <div class="ch-sub" id="chSub"></div>
       <div class="ch-ornament">
         <svg viewBox="0 0 90 20" fill="none"><path d="M2 10H36" stroke-width="1.2"/><path d="M54 10H88" stroke-width="1.2"/><path d="M45 4L50 10L45 16L40 10L45 4Z" stroke-width="1.2"/><circle cx="45" cy="10" r="1.5"/></svg>
       </div>
@@ -309,7 +309,7 @@
         <div class="rn-label">下一章 ▶</div><div class="rn-title" id="nextTitle">—</div>
       </button>
     </div>
-    <div class="footer" id="readerFooter">少女骑士病 · 沉浸式阅读器</div>
+    <div class="footer" id="readerFooter"></div>
   </div>
 </section>
 
@@ -318,7 +318,7 @@
 <aside class="drawer" id="drawer">
   <div class="drawer-head">
     <div class="dh-t">目录</div>
-    <div class="dh-s" id="drawerSub">少女骑士病 · 共 5 章</div>
+    <div class="dh-s" id="drawerSub">目录</div>
   </div>
   <div class="drawer-list" id="drawerList"></div>
 </aside>
@@ -417,9 +417,9 @@
   </div>
 </div>
 
-<script src="/assets/novel-data.js?v=20261026a"></script>
-<script src="/assets/api.js?v=20261026a"></script>
-<script src="/assets/app.js?v=20261028d"></script>
+<script src="/assets/novel-data.js?v=20261028e"></script>
+<script src="/assets/api.js?v=20261028e"></script>
+<script src="/assets/app.js?v=20261028e"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

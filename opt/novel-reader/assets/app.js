@@ -1,4 +1,4 @@
-/* ===== 少女骑士病 · 阅读器逻辑 ===== */
+/* ===== OP文学社阅读器 · 阅读器逻辑 ===== */
 (function () {
   let RAW = window.NOVEL_DATA;            // 数据文件即真理（轮询更新时重指向）
   window.NOVEL_CONTENT = window.NOVEL_CONTENT || {};  // 按需缓存：{ workId: [ [ch1 paras], [ch2 paras], ... ] }
@@ -118,9 +118,11 @@
   }
 
   const $ = id => document.getElementById(id);
+  /* 封面模板：{{title}} 是占位符，由 coverCrestHTML() 按作品标题/自定义封面文字替换。
+     注意：不要在这里写死任何具体书名，否则非该书作品会共用那段文字。 */
   const covCrest = `<div class="cv-line"></div><div class="cv-inner">
       <svg class="cv-crest" viewBox="0 0 100 56" fill="none"><path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2.2"/><line x1="50" y1="40" x2="50" y2="52" stroke-width="2.2"/><circle cx="50" cy="52" r="3"/></svg>
-      <div class="cv-title">少女骑士病</div>
+      <div class="cv-title">{{title}}</div>
     </div><div class="cv-en">OP LITERATURE CLUB</div>`;
 
   // 封面色：优先用作品导入图片 cover.image，其次 cover.css，否则回退按 id 的预设渐变
@@ -137,12 +139,14 @@
   function coverCrestHTML(w) {
     const label = w.cover && w.cover.label;        // 可能是 undefined / '' / 文字
     const col = (w.cover && w.cover.titleColor === 'black') ? '#141414' : '#ffffff';
-    let html;
+    let html = covCrest;
     if (label === '') {
-      html = covCrest.replace('少女骑士病', w.title).replace(/<div class="cv-title">[^<]*<\/div>/, '');
+      // 显式「移除文字」：整块标题 div 去掉，不留空行
+      html = html.replace(/<div class="cv-title">\{\{title\}\}<\/div>/, '');
     } else {
-      const text = (label && label.trim()) ? label : w.title;
-      html = covCrest.replace('少女骑士病', text);
+      const text = (label && String(label).trim()) ? String(label).trim() : String(w.title || '');
+      // 用函数式替换：书名里若含 $& / $1 之类的字符，不会被当成替换模式解析
+      html = html.replace('{{title}}', () => escapeHtml(text));
     }
     // 给封面文字统一上色（同时调整英文名，使浅/深底协调）
     return html
@@ -191,13 +195,13 @@
     if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
     // 离开阅读视图时停止听书（tts 定义在下方，TDZ 期间调用需容错）
     if (name !== 'reader') { try { if (tts.on) stopTTS(); } catch (e) {} }
-    // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品
+    // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品（整串书名着色，不绑定任何具体书名）
     const bn = $('brandName'), bp = $('brandPort');
     if (name === 'shelf' || name === 'profile') {
       bn.innerHTML = 'OP<em>文学社</em>';
       bp.textContent = SITE;
     } else {
-      bn.innerHTML = (D.title || '少女骑士病').replace(/骑士/, '<em>骑士</em>');
+      bn.innerHTML = '<em>' + escapeHtml(D.title || '无题') + '</em>';
       bp.textContent = SITE;
     }
     window.scrollTo(0, 0);
@@ -229,7 +233,7 @@
   // 这样「新标签打开 / 收藏 / 浏览器历史」里都是正确的书名与章节名。
   function setDocTitle(work, chap) {
     try {
-      if (!work) { document.title = 'OP文学社阅读器 · 在线阅读原创长篇'; return; }
+      if (!work) { document.title = SITE + ' · 在线阅读原创长篇'; return; }
       const t = work.title || '无题';
       if (chap) {
         const c = (work.chapters || []).find(x => x.index === chap);
@@ -329,7 +333,22 @@
   }
 
   /* ---------- 详情 + 目录 ---------- */
-  const DEFAULT_SLOGAN = '「我不知道故事里的谁是骑士，谁是少女。」';
+  // 站级默认标志语：仅在作品完全没有 slogan 字段时兜底，不再借用任何单本作品的书摘
+  const DEFAULT_SLOGAN = '「每一个故事，都值得被读完。」';
+
+  /* 底部标志语渲染：
+     - slogan 是字符串 → 按作者设定显示；显式空串表示「本作不要底下这行」，隐藏该元素
+     - slogan 字段缺失（早期数据）→ 回退站级默认语
+     这样既不把某本书的语录当成全站默认，也给了作者「留白」的表达方式。 */
+  function applySlogan(el, w) {
+    if (!el) return;
+    const has = w && typeof w.slogan === 'string';
+    const s = has ? w.slogan.trim() : '';
+    if (has && !s) { el.textContent = ''; el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.textContent = s || DEFAULT_SLOGAN;
+  }
+
   function renderDetail(workId) {
     if (workId) selectWork(workId);
     $('detailCover').className = 'book-cover book-cover--' + D.id;
@@ -343,6 +362,12 @@
     // 封面文字：有文字依文字；显式空串移除标题；未设置回退书名（与编辑页一致）
     $('detailCover').innerHTML = coverCrestHTML(D);
     $('detailTitle').textContent = D.title;
+    // 顶部小标签：按实际章节数生成（原先是写死的 "Long Novel"，短篇集也会被标成长篇）
+    const kick = $('detailKicker');
+    if (kick) {
+      const n = (D.chapters && D.chapters.length) || 0;
+      kick.textContent = n ? (n + (n === 1 ? ' CHAPTER' : ' CHAPTERS')) : '';
+    }
     // 作者名可点：进入该作者的「作者主页」（作品罗列 + 书页层叠）
     $('detailBy').innerHTML = '作者 · <a class="by-author" href="#" data-pen="' + escapeAttr(D.author)
       + '" onclick="event.preventDefault();Reader.goAuthor(this.dataset.pen)" title="查看作者主页">'
@@ -360,8 +385,7 @@
       dm.textContent = segs.join('　·　');
     }
     // 底部标志语：优先用本作品自定义 slogan，否则回退默认语
-    const df = $('detailFooter');
-    if (df) df.textContent = (D.slogan && D.slogan.trim()) ? D.slogan.trim() : DEFAULT_SLOGAN;
+    applySlogan($('detailFooter'), D);
     $('detailTags').innerHTML = D.meta.split(' · ').map(t => `<span class="tag">${t}</span>`).join('');
     renderRatingBlock();   // 渲染评分展示 + 管理员/开放模式下的评分控件
     $('tocCount').textContent = '共 ' + D.chapters.length + ' 章';
@@ -689,8 +713,7 @@
       rc.innerHTML = coverCrestHTML(D);
     }
     // 阅读器底部：显示本书设定的「下方标志语」，未设置则回退默认语
-    const rf = $('readerFooter');
-    if (rf) rf.textContent = (D.slogan && D.slogan.trim()) ? D.slogan.trim() : DEFAULT_SLOGAN;
+    applySlogan($('readerFooter'), D);
 
     let firstDone = false;
     $('readerContent').innerHTML = chapParas.map(p => {

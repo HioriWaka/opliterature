@@ -197,9 +197,9 @@
   }
 
   function renderHeader() {
-    // 品牌名始终跟随当前编辑中的 data（含未保存/已改标题）
+    // 品牌名始终跟随当前编辑中的 data（含未保存/已改标题）；整串书名着色，不绑定具体书名
     const brand = $('editBrandName');
-    if (brand) brand.innerHTML = (data.title || '少女骑士病').replace(/骑士/, '<em>骑士</em>');
+    if (brand) brand.innerHTML = '<em>' + esc(data.title || '新作品') + '</em>';
     // 元信息表单初值
     $('mTitle').value = data.title || '';
     $('mAuthor').value = data.author || '';
@@ -577,7 +577,7 @@
       c.paras = $('editArea').value.split('\n').map(s => s.trim()).filter(Boolean);
       persist();
     }
-    location.href = 'edit.html?work=new';
+    location.href = '/edit.html?work=new';
   }
 
   function addChapter() {

@@ -1,4 +1,4 @@
-/* ===== 少女骑士病 · 沉浸式阅读器 ===== */
+/* ===== OP文学社阅读器 · 沉浸式阅读器 ===== */
 :root {
   /* 浅色主题（默认）—— 清冷文学 */
   --bg: #F4F2EC;
@@ -74,6 +74,11 @@ img { display: block; max-width: 100%; }
   letter-spacing: 3px; color: var(--ink);
 }
 .brand .name em { font-style: normal; color: var(--accent); }
+/* 作品页品牌名会换成整本书名（长度不定），限制宽度并省略，避免把右侧按钮挤出屏幕 */
+.brand .name {
+  min-width: 0; max-width: 46vw;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .brand-port {
   font-family: var(--sans); font-size: 13px; letter-spacing: 2px;
   color: var(--ink-3); padding-left: 14px; margin-left: 4px;
@@ -437,6 +442,8 @@ img { display: block; max-width: 100%; }
 .reader-topbar .rt-left { display: flex; align-items: center; gap: 16px; }
 .reader-topbar .rt-title { font-family: var(--serif); font-size: 15px; letter-spacing: 2px; color: var(--ink-2); }
 .reader-topbar .rt-title b { color: var(--ink); }
+/* 「书名 · 章节名」的分隔符交给 CSS 生成：章节名为空时不留下孤立的「 · 」 */
+.reader-topbar .rt-title #rtChapter:not(:empty)::before { content: " · "; }
 .progress-track { position: fixed; top: 0; left: 0; right: 0; height: 3px; background: transparent; z-index: 60; }
 .progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .1s linear; }
 
@@ -778,26 +785,8 @@ img { display: block; max-width: 100%; }
 :root[data-theme="dark"] .book-cover--shao-nv-qi-shi-bing {
   background: linear-gradient(155deg, #26333F 0%, #1B2731 55%, #12191F 100%);
 }
-.book-cover--dear-stardust {
-  background: linear-gradient(155deg, #26333F 0%, #1B2731 55%, #12191F 100%);
-}
 .book-cover--flore-yuanwei-yuxingui {
   background: linear-gradient(155deg, #F0DDEC 0%, #E2C3D8 45%, #CDA6C2 100%);
-}
-.book-cover--buxing-zhi-si-qianzhuan {
-  background: linear-gradient(155deg, #CFD6DD 0%, #B3BCC6 45%, #94A0AD 100%);
-}
-.book-cover--guixiang-zhuan {
-  background: linear-gradient(155deg, #F2E6CF 0%, #E4CFA6 45%, #CFA877 100%);
-}
-.book-cover--hai-bian-bei-ying {
-  background: linear-gradient(155deg, #DCE4EC 0%, #C4D0DC 45%, #AAB9C8 100%);
-}
-.book-cover--jing-xiang-hui-sheng {
-  background: linear-gradient(155deg, #DED4EC 0%, #C9BBE0 45%, #AD9CCB 100%);
-}
-:root[data-theme="dark"] .book-cover--jing-xiang-hui-sheng {
-  background: linear-gradient(155deg, #1F1A2E 0%, #2A2440 55%, #15101F 100%);
 }
 
 /* ---------- 站点公告：右侧小窗 + 浮窗 ---------- */

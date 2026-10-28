@@ -6,7 +6,7 @@
 <title>OP文学社阅读器</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261027a">
+<link rel="stylesheet" href="assets/style.css?v=20261028a">
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
 </head>
 <body>
@@ -251,6 +251,9 @@
         <button class="icon-btn" id="editEntryBtn" title="编辑本章" onclick="Reader.editCurrent()" style="display:none">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
         </button>
+        <button class="icon-btn" id="ttsEntryBtn" title="听书 · 朗读本章" onclick="Reader.ttsEntry()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13a8 8 0 0 1 16 0"/><rect x="3" y="14" width="4" height="6" rx="1.6"/><rect x="17" y="14" width="4" height="6" rx="1.6"/></svg>
+        </button>
         <button class="icon-btn" title="阅读设置" onclick="Reader.toggleSettings(event)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h11M4 12h16M4 17h8"/><circle cx="18" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="8" cy="17" r="2" fill="currentColor" stroke="none"/></svg>
         </button>
@@ -293,6 +296,14 @@
   </div>
   <div class="drawer-list" id="drawerList"></div>
 </aside>
+
+<!-- 听书控制条（朗读中显示） -->
+<div class="tts-bar" id="ttsBar" style="display:none">
+  <button class="tts-btn tts-play" id="ttsPlayBtn" onclick="Reader.ttsToggle()" title="播放 / 暂停">⏸</button>
+  <div class="tts-info" id="ttsInfo">正在朗读…</div>
+  <button class="tts-btn tts-speed" id="ttsSpeedBtn" onclick="Reader.ttsSpeed()" title="切换语速">1.0×</button>
+  <button class="tts-btn tts-stop" onclick="Reader.ttsStop()" title="停止听书">✕</button>
+</div>
 
 <!-- 阅读设置面板 -->
 <div class="settings-pop" id="settingsPop">
@@ -382,7 +393,7 @@
 
 <script src="assets/novel-data.js?v=20261026a"></script>
 <script src="assets/api.js?v=20261026a"></script>
-<script src="assets/app.js?v=20261027a"></script>
+<script src="assets/app.js?v=20261028a"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

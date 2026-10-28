@@ -227,6 +227,45 @@
       30% { transform: translateY(-5px); opacity: 1; }
     }
 
+    /* ---------- 荐书卡片：OP娘 推荐藏书时的虚化跳转栏 ---------- */
+    .rec-card {
+      display: flex; gap: 12px; margin-top: 10px; padding: 12px 14px;
+      max-width: 400px; border-radius: 14px;
+      border: 1px solid var(--line);
+      background: color-mix(in srgb, var(--surface) 52%, transparent);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 8px 30px rgba(35, 41, 46, .10);
+      text-decoration: none; color: inherit; cursor: pointer;
+      transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
+      animation: recIn .3s ease;
+    }
+    @keyframes recIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .rec-card:hover {
+      border-color: var(--accent); transform: translateY(-3px);
+      box-shadow: 0 14px 36px rgba(91, 122, 153, .22);
+    }
+    .rec-cover {
+      width: 66px; height: 92px; flex: 0 0 auto; border-radius: 6px; overflow: hidden;
+      background: var(--surface-2); border: 1px solid var(--line);
+      box-shadow: 0 4px 14px rgba(35, 41, 46, .16);
+    }
+    .rec-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .rec-cover-fallback { display: grid; place-items: center; height: 100%; font-size: 26px; opacity: .55; }
+    .rec-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .rec-cap { font-size: 11px; letter-spacing: 1.5px; color: var(--accent); }
+    .rec-title {
+      font-family: var(--serif); font-weight: 700; font-size: 15.5px;
+      color: var(--ink); line-height: 1.4;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .rec-meta { font-size: 12px; color: var(--ink-3); }
+    .rec-intro {
+      font-size: 12.5px; line-height: 1.55; color: var(--ink-2);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .rec-go { font-size: 12px; color: var(--accent); margin-top: 3px; letter-spacing: 1px; }
+    .msg.user .rec-card { align-self: flex-end; }
+
     .empty {
       margin: auto; text-align: center; color: var(--ink-3);
       font-family: var(--serif);
@@ -546,6 +585,46 @@
       statusDot.classList.toggle("off", !ok);
     }
 
+    /* ---------- 荐书卡片：在回答气泡下方渲染虚化跳转栏 ---------- */
+    function appendRecCard(bubble, rec) {
+      const bw = bubble.parentElement;   // bubble-wrap
+      if (!bw || bw.querySelector(".rec-card")) return;
+      const a = document.createElement("a");
+      a.className = "rec-card";
+      a.href = "/#/work/" + encodeURIComponent(rec.workId || "");
+      a.title = "去阅读器翻开《" + (rec.title || "") + "》";
+
+      const cover = document.createElement("div");
+      cover.className = "rec-cover";
+      if (rec.cover) {
+        const img = document.createElement("img");
+        img.src = rec.cover;   // 站内相对路径（/assets/covers/...），与主站同源
+        img.alt = rec.title || "封面";
+        img.loading = "lazy";
+        img.onerror = () => { cover.innerHTML = ""; const fb = document.createElement("div"); fb.className = "rec-cover-fallback"; fb.textContent = "📖"; cover.appendChild(fb); };
+        cover.appendChild(img);
+      } else {
+        const fb = document.createElement("div");
+        fb.className = "rec-cover-fallback";
+        fb.textContent = "📖";
+        cover.appendChild(fb);
+      }
+      a.appendChild(cover);
+
+      const body = document.createElement("div");
+      body.className = "rec-body";
+      const cap = document.createElement("div"); cap.className = "rec-cap"; cap.textContent = "OP娘想递给你这本书";
+      const title = document.createElement("div"); title.className = "rec-title"; title.textContent = "《" + (rec.title || "未知作品") + "》";
+      const meta = document.createElement("div"); meta.className = "rec-meta"; meta.textContent = (rec.author || "佚名") + " · " + (rec.status || "");
+      const intro = document.createElement("div"); intro.className = "rec-intro"; intro.textContent = rec.intro || "";
+      const go = document.createElement("div"); go.className = "rec-go"; go.textContent = "去阅读器翻开 →";
+      body.append(cap, title, meta, intro, go);
+      a.appendChild(body);
+
+      bw.appendChild(a);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
     async function send() {
       const text = inputEl.value.trim();
       if (!text || sendBtn.disabled) return;
@@ -583,6 +662,7 @@
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let recData = null;   // 荐书卡片数据（后端在 [DONE] 前下发）
 
         while (true) {
           const { done, value } = await reader.read();
@@ -601,6 +681,8 @@
                 bubble.classList.remove("cursor");
                 bubble.textContent = (firstChunk ? "" : full) + "\n⚠️ " + obj.error;
                 full = bubble.textContent;
+              } else if (obj.rec) {
+                recData = obj.rec;   // 记下卡片数据，流结束后统一渲染
               } else if (obj.content) {
                 if (firstChunk) { bubble.textContent = ""; bubble.classList.remove("cursor"); firstChunk = false; }
                 full += obj.content;
@@ -611,7 +693,11 @@
           }
           messagesEl.scrollTop = messagesEl.scrollHeight;
         }
+        // 流结束：清理 [[REC:...]] 标记（不再展示给用户），再渲染荐书卡片
+        full = full.replace(/\[\s*REC\s*[:：][^\]\n]*\]\s*/g, "").replace(/\n{3,}/g, "\n\n").trim();
+        bubble.textContent = full || "（无内容）";
         bubble.classList.remove("cursor");
+        if (recData && full) appendRecCard(bubble, recData);
         history.push({ role: "assistant", content: full || "（无内容）" });
       } catch (e) {
         bubble.classList.remove("cursor");

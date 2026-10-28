@@ -59,6 +59,20 @@ CONDITIONS = [
 ]
 
 
+# ──────────────────────────────────────────────────────────────
+# 荐书卡片规则：回答里推荐了店里藏书时，在末尾输出结构化标记。
+# 前端 / 后端会识别 [[REC:书名]] 并渲染成可点击的书籍卡片（书名、封面、作者、简介）。
+# 标记本身不会展示给客人。app.py 负责最终识别与查库，这里只负责把规则写进提示词。
+# ──────────────────────────────────────────────────────────────
+REC_RULE = """【荐书卡片规则】当你的回答向客人推荐或介绍了店里的某本藏书（上面书目中的作品）时，请在回答的最末尾另起一行输出一个标记，格式严格为半角双方括号：
+[[REC:书名]]
+例如：[[REC:少女骑士病]]
+要求：
+1. 标记单独成行，放在整条回答的最后；书名不带书名号，以「书店书目」中的书名为准。
+2. 一条回答最多标记一本——选最核心、你最想亲手递给客人的那本；没有推荐任何店里藏书时，不要输出标记。
+3. 标记是给书店系统看的暗号，不是对话内容：绝不要向客人提起、解释或朗读它。"""
+
+
 def apply_conditions(query, conditions=None):
     """根据 query 命中条件列表，返回需要追加的设定文本（多条约以换行拼接）。"""
     conds = CONDITIONS if conditions is None else conditions
@@ -87,6 +101,7 @@ def assemble_opgirl_system(query, catalog, retrieved, conditions=None):
     prompt = OPGIRL_PROMPT.format(catalog=catalog, retrieved=retrieved)
     if extra:
         prompt += "\n\n【附加设定（按对话情境触发）】\n" + extra
+    prompt += "\n\n" + REC_RULE
     return prompt
 
 

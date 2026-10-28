@@ -201,6 +201,8 @@
     // 公告栏小窗：仅书架/详情页可见（阅读器为沉浸式全屏，隐藏）
     const aw = $('annWidget');
     if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
+    // 离开阅读视图时停止听书（tts 定义在下方，TDZ 期间调用需容错）
+    if (name !== 'reader') { try { if (tts.on) stopTTS(); } catch (e) {} }
     // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品
     const bn = $('brandName'), bp = $('brandPort');
     if (name === 'shelf' || name === 'profile') {
@@ -619,6 +621,7 @@
     if (ct && Array.isArray(ct)) window.NOVEL_CONTENT[workId] = ct;
   }
   async function renderReader(idx) {
+    stopTTS();   // 切章/重渲染后段落元素会重建：朗读必须停止，避免高亮失效
     await ensureContent(curWorkId);          // 按需加载本章所属作品正文
     const allParas = window.NOVEL_CONTENT[curWorkId];
     const c = D.chapters.find(x => x.index === idx);
@@ -678,6 +681,101 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
   function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
+
+  /* ---------- 听书（TTS 朗读） ----------
+     使用浏览器原生 SpeechSynthesis，不依赖后端与网络。
+     - 逐段朗读当前章节，高亮当前段并滚动跟随
+     - 播放/暂停、语速循环切换、停止
+     - 切章 / 离开阅读视图自动停止
+     - iOS Safari 要求首次朗读发生在用户手势内：顶栏「听书」按钮点击即开始 */
+  const TTS_SPEEDS = [0.8, 1, 1.25, 1.5, 2];
+  const TTS_LS_SPEED = 'skd_tts_speed';
+  const tts = { on: false, paused: false, idx: 0, paras: [], speed: 1, keepAlive: null };
+  (function () {
+    let s = 1;
+    try { s = parseFloat(localStorage.getItem(TTS_LS_SPEED)); } catch (e) {}
+    tts.speed = TTS_SPEEDS.includes(s) ? s : 1;
+  })();
+  function ttsSupported() {
+    return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+  }
+  function ttsCollectParas() {
+    const out = [];
+    document.querySelectorAll('#readerContent p').forEach(p => {
+      const t = (p.textContent || '').trim();
+      if (t) out.push({ el: p, text: t });
+    });
+    return out;
+  }
+  function ttsUpdateBar() {
+    const bar = $('ttsBar'), play = $('ttsPlayBtn'), info = $('ttsInfo'), sp = $('ttsSpeedBtn');
+    if (bar) bar.style.display = tts.on ? 'flex' : 'none';
+    if (play) play.textContent = tts.paused ? '▶' : '⏸';
+    if (info) info.textContent = tts.on
+      ? ('朗读中 · 第 ' + (tts.idx + 1) + '/' + tts.paras.length + ' 段' + (tts.paused ? '（已暂停）' : ''))
+      : '';
+    if (sp) sp.textContent = tts.speed.toFixed(1) + '×';
+    const entry = $('ttsEntryBtn');
+    if (entry) entry.classList.toggle('active', tts.on);
+  }
+  function ttsHighlight(i) {
+    tts.paras.forEach((p, j) => p.el.classList.toggle('tts-active', j === i));
+    if (tts.paras[i]) tts.paras[i].el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  function ttsSpeak(i) {
+    if (!tts.on || i >= tts.paras.length) { if (tts.on) stopTTS(); return; }
+    tts.idx = i;
+    ttsHighlight(i);
+    ttsUpdateBar();
+    const u = new SpeechSynthesisUtterance(tts.paras[i].text);
+    u.lang = 'zh-CN';
+    u.rate = tts.speed;
+    u.onend = () => { if (tts.on && !tts.paused) ttsSpeak(i + 1); };
+    u.onerror = () => { if (tts.on) stopTTS(); };
+    window.speechSynthesis.speak(u);
+  }
+  // Chrome 切后台播放超 15 秒会静默暂停：定时 resume 保活
+  function ttsStartKeepAlive() {
+    tts.keepAlive = setInterval(() => {
+      if (tts.on && !tts.paused && window.speechSynthesis.speaking) {
+        window.speechSynthesis.pause();
+        window.speechSynthesis.resume();
+      }
+    }, 10000);
+  }
+  function startTTS() {
+    if (!ttsSupported()) { flashAdmin('当前浏览器不支持语音朗读'); return; }
+    tts.paras = ttsCollectParas();
+    if (!tts.paras.length) { flashAdmin('本章没有可朗读的内容'); return; }
+    window.speechSynthesis.cancel();
+    tts.on = true; tts.paused = false;
+    ttsStartKeepAlive();
+    ttsSpeak(0);
+  }
+  function stopTTS() {
+    tts.on = false; tts.paused = false;
+    if (tts.keepAlive) { clearInterval(tts.keepAlive); tts.keepAlive = null; }
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    tts.paras.forEach(p => p.el.classList.remove('tts-active'));
+    ttsUpdateBar();
+  }
+  async function ttsEntry() {
+    if (tts.on) { ttsToggle(); return; }   // 已在朗读 → 变为播放/暂停
+    await startTTS();
+  }
+  function ttsToggle() {
+    if (!tts.on) { startTTS(); return; }
+    if (tts.paused) { window.speechSynthesis.resume(); tts.paused = false; }
+    else { window.speechSynthesis.pause(); tts.paused = true; }
+    ttsUpdateBar();
+  }
+  function ttsSpeed() {
+    const next = TTS_SPEEDS[(TTS_SPEEDS.indexOf(tts.speed) + 1) % TTS_SPEEDS.length];
+    tts.speed = next;
+    try { localStorage.setItem(TTS_LS_SPEED, String(next)); } catch (e) {}
+    if (tts.on && !tts.paused) ttsSpeak(tts.idx);   // 以新语速重读当前段
+    ttsUpdateBar();
+  }
 
   /* ---------- 评分 ---------- */
   let RATING_OPEN = false;   // 服务端评分开放开关（init 时拉取）
@@ -1478,6 +1576,12 @@
       if (AUTH.username && (PF_PEN !== null || !$('view-profile').classList.contains('active'))) openProfile();
       return true;
     }
+    // 深链：#/work/<作品id> → 直接打开该作品详情页（供问答助手「荐书」卡片等外链跳转）
+    const mw = /^#\/work\/([A-Za-z0-9_-]+)$/.exec(h);
+    if (mw) {
+      const w = (RAW.works || []).find(x => x.id === mw[1]);
+      if (w) { renderDetail(w.id); showView('detail'); return true; }
+    }
     return false;
   }
 
@@ -1879,6 +1983,8 @@
     async prevChapter() { if (curChapter > 1) { await renderReader(curChapter - 1); window.scrollTo(0, 0); } },
     async nextChapter() { const n = curChapter + 1; if (D.chapters.find(x => x.index === n)) { await renderReader(n); window.scrollTo(0, 0); } },
     openDrawer, closeDrawer, toggleSettings, toggleTheme,
+    // 听书（TTS）
+    ttsEntry, ttsToggle, ttsSpeed, ttsStop: stopTTS,
     rateCurrent, clearCurrentRating,
     renderComments, submitComment, deleteComment,
     openAnnouncement, closeAnnouncement, toggleAnnEdit, cancelAnnEdit, saveAnnouncement,

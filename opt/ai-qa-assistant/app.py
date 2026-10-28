@@ -248,6 +248,66 @@ for _p in _paths:
 LIBRARY["books"] = _books
 
 
+# ──────────────────────────────────────────────────────────────
+# 荐书卡片：读取主站阅读器数据（novel-data.js），建立 书名 → {id, 封面, 简介} 映射。
+# 仅在 OP娘 回答命中 [[REC:书名]] 标记时用于下发卡片数据；读取失败不影响问答主流程。
+# ──────────────────────────────────────────────────────────────
+READER_DATA_PATH = os.environ.get("READER_DATA_PATH", "/opt/novel-reader/assets/novel-data.js")
+
+
+def _load_reader_books():
+    try:
+        with open(READER_DATA_PATH, "r", encoding="utf-8") as f:
+            txt = f.read()
+        m = re.search(r"window\.NOVEL_DATA\s*=\s*", txt)
+        if not m:
+            return []
+        body = txt[m.end():]
+        start, end = body.find("{"), body.rfind("}")   # 截取完整 JSON 对象（容忍结尾的 ; 等杂字符）
+        data = json.loads(body[start:end + 1]) if 0 <= start < end else {}
+    except Exception:
+        return []
+    out = []
+    for w in data.get("works", []):
+        if not w.get("id") or not w.get("title"):
+            continue
+        cov = w.get("cover") or {}
+        out.append({
+            "id": str(w["id"]),
+            "title": str(w["title"]).strip(),
+            "author": str(w.get("author") or "").strip() or "佚名",
+            "status": "已完结" if w.get("status") == "finished" else "连载中",
+            "desc": " ".join(str(w.get("desc") or "").split()),
+            "cover": str(cov.get("image") or "").strip(),
+        })
+    return out
+
+
+READER_BOOKS = _load_reader_books()
+
+
+def _norm_title(s):
+    return re.sub(r"\s+", "", str(s or ""))
+
+
+def find_reader_book(title):
+    """按 OP娘 输出的书名查找主站作品（先精确、后包含，忽略空白与书名号）。"""
+    t = _norm_title(title).strip("《》[]【】")
+    if not t:
+        return None
+    for b in READER_BOOKS:
+        if _norm_title(b["title"]) == t:
+            return b
+    for b in READER_BOOKS:
+        bt = _norm_title(b["title"])
+        if t in bt or bt in t:
+            return b
+    return None
+
+
+REC_MARKER_RE = re.compile(r"\[\s*REC\s*[:：]\s*([^\]\n]{1,60}?)\s*\]")
+
+
 def _extract_tokens(query):
     """提取查询词：连续中文串（≥2字）与英文单词，去重保序。"""
     return list(dict.fromkeys(re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{2,}", query)))
@@ -553,6 +613,7 @@ def health():
                 "model": OPENAI_MODEL,
                 "base_url": OPENAI_BASE_URL,
                 "opgirl_books": len(LIBRARY["books"]),
+                "reader_books": len(READER_BOOKS),
             },
             ensure_ascii=False,
         ),
@@ -613,6 +674,7 @@ def chat():
     }
 
     def generate():
+        acc = []   # 累积完整回答，用于结束后识别 [[REC:书名]] 荐书标记
         try:
             with requests.post(
                 f"{base_url.rstrip('/')}/chat/completions",
@@ -636,17 +698,36 @@ def chat():
                         continue
                     chunk = line[len("data:"):].strip()
                     if chunk == "[DONE]":
-                        yield "data: [DONE]\n\n"
                         break
                     try:
                         obj = json.loads(chunk)
                         delta = obj["choices"][0]["delta"].get("content", "")
                         if delta:
+                            acc.append(delta)
                             yield "data: " + json.dumps(
                                 {"content": delta}, ensure_ascii=False
                             ) + "\n\n"
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue
+
+                # 流结束：识别荐书标记，命中则在下发 [DONE] 前推送卡片数据
+                full_text = "".join(acc)
+                rec_payload = None
+                m = REC_MARKER_RE.search(full_text)
+                if m:
+                    rb = find_reader_book(m.group(1))
+                    if rb:
+                        rec_payload = {
+                            "workId": rb["id"],
+                            "title": rb["title"],
+                            "author": rb["author"],
+                            "status": rb["status"],
+                            "intro": rb["desc"][:120],
+                            "cover": rb["cover"],
+                        }
+                if rec_payload:
+                    yield "data: " + json.dumps({"rec": rec_payload}, ensure_ascii=False) + "\n\n"
+                yield "data: [DONE]\n\n"
         except requests.exceptions.Timeout:
             yield "data: " + json.dumps(
                 {"error": "请求上游服务超时，请稍后重试"}, ensure_ascii=False

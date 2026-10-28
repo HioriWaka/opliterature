@@ -272,6 +272,18 @@ def _load_reader_books():
         if not w.get("id") or not w.get("title"):
             continue
         cov = w.get("cover") or {}
+        chs = []
+        for c in (w.get("chapters") or []):
+            try:
+                idx = int(c.get("index"))
+            except (TypeError, ValueError):
+                continue
+            chs.append({
+                "index": idx,
+                "title": str(c.get("title") or ("第%d章" % idx)).strip(),
+                "subtitle": str(c.get("subtitle") or "").strip(),
+            })
+        chs.sort(key=lambda x: x["index"])
         out.append({
             "id": str(w["id"]),
             "title": str(w["title"]).strip(),
@@ -279,6 +291,7 @@ def _load_reader_books():
             "status": "已完结" if w.get("status") == "finished" else "连载中",
             "desc": " ".join(str(w.get("desc") or "").split()),
             "cover": str(cov.get("image") or "").strip(),
+            "chapters": chs,
         })
     return out
 
@@ -287,7 +300,9 @@ READER_BOOKS = _load_reader_books()
 
 
 def _norm_title(s):
-    return re.sub(r"\s+", "", str(s or ""))
+    # 去掉空白与全部标点/括号（《》「」·— 等），只保留文字与数字，
+    # 这样 OP娘 写「夜是夕的推」也能命中书目里的「夜」是夕的推
+    return re.sub(r"[\W_]+", "", str(s or ""), flags=re.UNICODE)
 
 
 def find_reader_book(title):
@@ -305,7 +320,10 @@ def find_reader_book(title):
     return None
 
 
-REC_MARKER_RE = re.compile(r"\[\s*REC\s*[:：]\s*([^\]\n]{1,60}?)\s*\]")
+# 荐书暗号：[[REC:书名]] 或 [[REC:书名@章号]]（章号为可选，指向该书的具体章节）
+REC_MARKER_RE = re.compile(
+    r"\[\s*REC\s*[:：]\s*([^\]\n@#]{1,60}?)\s*(?:[@#]\s*(\d{1,3}))?\s*\]"
+)
 
 
 def _extract_tokens(query):
@@ -717,6 +735,9 @@ def chat():
                 if m:
                     rb = find_reader_book(m.group(1))
                     if rb:
+                        chs = rb.get("chapters") or []
+                        ch_no = int(m.group(2)) if m.group(2) else 0
+                        ch_hit = next((c for c in chs if c["index"] == ch_no), None)
                         rec_payload = {
                             "workId": rb["id"],
                             "title": rb["title"],
@@ -724,6 +745,10 @@ def chat():
                             "status": rb["status"],
                             "intro": rb["desc"][:120],
                             "cover": rb["cover"],
+                            "chapterCount": len(chs),
+                            # 命中章节时带上章号与标题，卡片链接直达该章
+                            "chapter": ch_hit["index"] if ch_hit else 0,
+                            "chapterTitle": (ch_hit["title"] + (" · " + ch_hit["subtitle"] if ch_hit["subtitle"] else "")) if ch_hit else "",
                         }
                 if rec_payload:
                     yield "data: " + json.dumps({"rec": rec_payload}, ensure_ascii=False) + "\n\n"

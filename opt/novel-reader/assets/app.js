@@ -201,6 +201,11 @@
     // 公告栏小窗：仅书架/详情页可见（阅读器为沉浸式全屏，隐藏）
     const aw = $('annWidget');
     if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
+    // 子标签导航（作品 → 章节）：书架与详情页可见；阅读器/个人主页隐藏
+    try {
+      setSubNavVisible(name === 'shelf' || name === 'detail');
+      syncTopbarHeight();
+    } catch (e) {}
     // 离开阅读视图时停止听书（tts 定义在下方，TDZ 期间调用需容错）
     if (name !== 'reader') { try { if (tts.on) stopTTS(); } catch (e) {} }
     // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品
@@ -213,6 +218,71 @@
       bp.textContent = SITE;
     }
     window.scrollTo(0, 0);
+  }
+
+  /* ---------- 子标签导航：作品 → 章节 ----------
+     每部作品占一个子标签，当前作品的章节再拆成一排章节标签。
+     两者都绑定独立地址：#/work/<作品id>、#/work/<作品id>/<章号>，
+     这样 OP娘「荐书」卡片可以直接跳到具体作品（将来也能跳到具体章节）。 */
+  function workHash(id, ch) {
+    return '#/work/' + encodeURIComponent(id) + (ch ? '/' + ch : '');
+  }
+  function pushRoute(h) {
+    try { if (location.hash !== h) history.pushState(null, '', h); }
+    catch (e) { location.hash = h; }
+  }
+  function clearRoute() {
+    try {
+      if (/^#\//.test(location.hash || '')) history.replaceState(null, '', location.pathname + location.search);
+    } catch (e) {}
+  }
+  // 顶栏高度随视口变化：子标签栏据此吸附在顶栏下方
+  function syncTopbarHeight() {
+    const tb = $('mainTopbar');
+    if (!tb) return;
+    const h = tb.style.display === 'none' ? 0 : tb.offsetHeight;
+    if (h) document.documentElement.style.setProperty('--topbar-h', h + 'px');
+  }
+  function setSubNavVisible(v) {
+    const s = $('subNav');
+    if (s) s.style.display = v ? 'block' : 'none';
+  }
+  function renderBookNav(activeId) {
+    const box = $('bookNavList');
+    if (!box) return;
+    const list = allWorks();
+    box.innerHTML = list.map(w => {
+      const on = activeId && w.id === activeId;
+      return '<button type="button" class="booknav-tab' + (on ? ' active' : '') + '"'
+        + ' data-wid="' + escapeAttr(w.id) + '"'
+        + ' title="' + escapeAttr(w.title + ' · ' + w.author) + '"'
+        + ' onclick="Reader.goDetail(this.dataset.wid)">'
+        + escapeHtml(w.title) + '</button>';
+    }).join('');
+    const act = box.querySelector('.booknav-tab.active');
+    if (act && act.scrollIntoView) {
+      try { act.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
+    }
+  }
+  function renderChapNav(activeIdx) {
+    const box = $('chapNavList'), bar = $('chapNav');
+    if (!box || !bar) return;
+    const chs = (D && D.chapters) ? D.chapters : [];
+    if (!chs.length) { bar.style.display = 'none'; box.innerHTML = ''; return; }
+    bar.style.display = 'block';
+    box.innerHTML = chs.map(c => {
+      const label = (c.subtitle || c.title || ('第' + c.index + '章'));
+      const on = c.index === activeIdx;
+      return '<button type="button" class="chapnav-chip' + (on ? ' active' : '') + '"'
+        + ' data-idx="' + c.index + '"'
+        + ' title="' + escapeAttr(c.title + (c.subtitle ? ' · ' + c.subtitle : '') + ' · ' + (c.paraCount || 0) + ' 段') + '"'
+        + ' onclick="Reader.openChapter(' + c.index + ')">'
+        + '<i>' + pad2(c.index) + '</i><span>' + escapeHtml(label) + '</span></button>';
+    }).join('');
+    const act = box.querySelector('.chapnav-chip.active');
+    if (act && act.scrollIntoView) {
+      try { act.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
+    }
   }
 
   /* ---------- 书架（多作品） ---------- */
@@ -288,6 +358,12 @@
       b.classList.toggle('active', b.dataset.status === filterStatus));
     document.querySelectorAll('#filterSort button').forEach(b =>
       b.classList.toggle('active', b.dataset.sort === filterSort));
+    // 书架态：作品子标签全部平铺、无选中；章节标签隐藏
+    try {
+      renderBookNav(null);
+      const chapBar = $('chapNav');
+      if (chapBar) chapBar.style.display = 'none';
+    } catch (e) {}
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
 
@@ -350,6 +426,11 @@
         <div class="ti-read">${c.index === saved ? '在读 ›' : '阅读 ›'}</div>
       </div>`).join('');
     renderComments();    // 评论区（数据随 /api/data 下发，按时间排序）
+    // 子标签：本书高亮 + 章节标签（高亮「在读」那一章）
+    try {
+      renderBookNav(D.id);
+      renderChapNav(saved);
+    } catch (e) {}
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
   function estWords(c) {
@@ -1576,11 +1657,32 @@
       if (AUTH.username && (PF_PEN !== null || !$('view-profile').classList.contains('active'))) openProfile();
       return true;
     }
-    // 深链：#/work/<作品id> → 直接打开该作品详情页（供问答助手「荐书」卡片等外链跳转）
-    const mw = /^#\/work\/([A-Za-z0-9_-]+)$/.exec(h);
+    // 深链：#/work/<作品id>（详情页）、#/work/<作品id>/<章号>（直达阅读器某章）
+    // 作品 id 可能含中文（如 imp-夏之妖-改），因此先取原始段再 decodeURIComponent；
+    // 供问答助手「荐书」卡片、站外分享等外链精确跳转。
+    const mw = /^#\/work\/([^\/]+)(?:\/(\d+))?$/.exec(h);
     if (mw) {
-      const w = (RAW.works || []).find(x => x.id === mw[1]);
-      if (w) { renderDetail(w.id); showView('detail'); return true; }
+      let wid = mw[1];
+      try { wid = decodeURIComponent(wid); } catch (e) {}
+      const w = (RAW.works || []).find(x => String(x.id) === wid);
+      if (w) {
+        const n = mw[2] ? parseInt(mw[2], 10) : 0;
+        if (n && w.chapters.some(c => c.index === n)) {
+          renderDetail(w.id);
+          showView('detail');
+          renderReader(n).then(() => showView('reader'));
+        } else {
+          renderDetail(w.id);
+          showView('detail');
+        }
+        return true;
+      }
+      return false;
+    }
+    // 无 hash（或清空 hash）→ 回到书架，保证浏览器「后退」符合直觉
+    if (!h || h === '#' || h === '#/') {
+      if (!$('view-shelf').classList.contains('active')) { renderShelf(); showView('shelf'); }
+      return true;
     }
     return false;
   }
@@ -1969,19 +2071,34 @@
       }
       location.href = 'edit.html?work=new';
     },
-    goDetail(workId) { renderDetail(workId); showView('detail'); },
+    // workId 可省略（阅读器「返回」按钮）：省略时回到当前作品，避免 hash 出现 undefined
+    goDetail(workId) {
+      const id = workId || curWorkId;
+      renderDetail(id); showView('detail'); pushRoute(workHash(id));
+    },
     async openChapter(idx, fromDrawer) {
       if (fromDrawer) closeDrawer();
       await renderReader(idx);
       showView('reader');
+      pushRoute(workHash(curWorkId, idx));
     },
-    async startReading() { await renderReader(1); showView('reader'); },
+    // 外链直达：某部作品的某一章（OP娘荐书卡片升级为「跳到第 N 章」时使用）
+    async openWorkAt(workId, idx) {
+      renderDetail(workId); showView('detail');
+      const n = parseInt(idx, 10) || 1;
+      if (D.chapters.some(c => c.index === n)) {
+        await renderReader(n); showView('reader'); pushRoute(workHash(D.id, n));
+      } else {
+        pushRoute(workHash(D.id));
+      }
+    },
+    async startReading() { await renderReader(1); showView('reader'); pushRoute(workHash(curWorkId, 1)); },
     async continueReading() {
       const saved = getProgress(curWorkId) || 1;  // 取当前作品的在读章节
-      await renderReader(saved); showView('reader');
+      await renderReader(saved); showView('reader'); pushRoute(workHash(curWorkId, saved));
     },
-    async prevChapter() { if (curChapter > 1) { await renderReader(curChapter - 1); window.scrollTo(0, 0); } },
-    async nextChapter() { const n = curChapter + 1; if (D.chapters.find(x => x.index === n)) { await renderReader(n); window.scrollTo(0, 0); } },
+    async prevChapter() { if (curChapter > 1) { await renderReader(curChapter - 1); window.scrollTo(0, 0); pushRoute(workHash(curWorkId, curChapter)); } },
+    async nextChapter() { const n = curChapter + 1; if (D.chapters.find(x => x.index === n)) { await renderReader(n); window.scrollTo(0, 0); pushRoute(workHash(curWorkId, curChapter)); } },
     openDrawer, closeDrawer, toggleSettings, toggleTheme,
     // 听书（TTS）
     ttsEntry, ttsToggle, ttsSpeed, ttsStop: stopTTS,
@@ -2137,6 +2254,10 @@
     if (fReset) fReset.addEventListener('click', () => {
       filterAuthor = 'all'; filterStatus = 'all'; filterSort = 'default'; renderShelf();
     });
+
+    // 顶栏高度变化（窗口缩放 / 字体差异）→ 重算子标签栏的吸附位置
+    syncTopbarHeight();
+    window.addEventListener('resize', syncTopbarHeight, { passive: true });
 
     // 滚动进度
     window.addEventListener('scroll', () => {

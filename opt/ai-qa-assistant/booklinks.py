@@ -208,6 +208,35 @@ class BookLinker:
         return out
 
     # ────────────────────────── 渲染 ──────────────────────────
+    CARD_FIELDS = ("key", "workId", "title", "chapter", "chapterTitle",
+                   "author", "status", "cover", "intro", "chapterCount", "collection")
+
+    def by_keys(self, keys):
+        """按存储的 key 还原卡片数据（历史回放用；找不到的跳过）。
+
+        key 形如 `workId`（整本）或 `workId#章号`（精确到章，来自 [[REC:书名@N]]），
+        所以除条目自身的 key 外，还要把每部作品的每个章节键都补进索引。
+        """
+        idx = getattr(self, "_by_key", None)
+        if idx is None:
+            idx = {e["key"]: e for e in self.entries}      # 先占位：单篇条目优先
+            for e in self.entries:
+                for c in self._chapters.get(e["workId"], []):
+                    k = "%s#%d" % (e["workId"], c[0])
+                    if k in idx:
+                        continue
+                    ne = dict(e)
+                    ne.update(chapter=c[0], key=k,
+                              chapterTitle=" · ".join(x for x in (c[1], c[2]) if x))
+                    idx[k] = ne
+            self._by_key = idx
+        out = []
+        for k in keys or ():
+            e = idx.get(str(k))
+            if e:
+                out.append({f: e[f] for f in self.CARD_FIELDS})
+        return out
+
     def render(self, text, exclude_ids=None, chapter_hints=None):
         """返回 (html, recs)：html 已转义，只在书名处插入 <a>。"""
         text = text or ""

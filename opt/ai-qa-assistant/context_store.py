@@ -120,8 +120,12 @@ class ContextStore:
             ent = self._users.get(u) or {}
             return [dict(m) for m in (ent.get("messages") or []) if isinstance(m, dict)]
 
-    def append(self, username, role, content, recs=None):
-        """追加一条消息并立即落盘；返回入库后的消息（被裁剪则为 None）。"""
+    def append(self, username, role, content, recs=None, html=None):
+        """追加一条消息并立即落盘；返回入库后的消息（被裁剪则为 None）。
+
+        html: 可选，服务端渲染好的展示版（书名带链接）。存下来是为了刷新页面
+        回放历史时，与当轮实际看到的完全一致（含「3 轮内不重复」的排除结果）。
+        """
         u = (username or "").strip()
         if not u:
             return None
@@ -132,6 +136,8 @@ class ContextStore:
         ids = [str(r) for r in (recs or []) if r]
         if ids:
             item["recs"] = list(dict.fromkeys(ids))[:16]
+        if html:
+            item["html"] = str(html)
         with self._lock:
             ent = self._users.setdefault(u, {"updatedAt": 0, "messages": []})
             msgs = ent.setdefault("messages", [])

@@ -674,7 +674,12 @@ def context_get():
         item = {"role": m.get("role"), "content": m.get("content") or "",
                 "ts": m.get("ts")}
         if m.get("role") == "assistant":
-            item["html"], item["recs"] = BOOKLINK.render(item["content"])
+            # 优先回放当轮实际渲染的 html（含「3 轮内不重复」的排除结果），
+            # 老数据没有 html 时按当前索引重新生成
+            if m.get("html"):
+                item["html"], item["recs"] = m["html"], BOOKLINK.by_keys(m.get("recs"))
+            else:
+                item["html"], item["recs"] = BOOKLINK.render(item["content"])
         out.append(item)
     payload = {"ok": True, "username": username, "messages": out}
     payload.update(CTX.info(username))
@@ -821,7 +826,7 @@ def chat():
                 html_out, links = BOOKLINK.render(clean, recent_rec_ids(username), hints)
                 if clean:
                     CTX.append(username, "assistant", clean,
-                               recs=[l["key"] for l in links])
+                               recs=[l["key"] for l in links], html=html_out)
                 if clean:
                     yield "data: " + json.dumps(
                         {"html": html_out, "recs": links}, ensure_ascii=False) + "\n\n"

@@ -160,15 +160,63 @@ const App = (() => {
       const url = prompt('输入链接地址（http/https）：', 'https://');
       if (url) document.execCommand('createLink', false, url);
     }));
-    // 颜色
-    const colors = [['#23292E', '黑'], ['#5B7A99', '蓝'], ['#C0392B', '红'], ['#B08A4A', '金'], ['#2f9e8f', '绿']];
-    colors.forEach(([c, n]) => {
-      const b = ce(`<button type="button" title="文字颜色：${n}" style="width:30px;height:30px;border-radius:8px;background:${c};"></button>`);
+    // 颜色：写成语义 class（.tx-*），由 CSS 变量按明暗主题取值。
+    // 不用 execCommand('foreColor')——它会把绝对色值写进内联 style，切到暗色主题后深色文字会直接消失。
+    const stripColorClasses = (root) => {
+      Array.from(root.querySelectorAll('span')).forEach(sp => {
+        const keep = (sp.getAttribute('class') || '').split(/\s+/).filter(c => c && !/^tx-/.test(c));
+        if (keep.length) { sp.setAttribute('class', keep.join(' ')); return; }
+        const p = sp.parentNode;
+        if (!p) return;
+        while (sp.firstChild) p.insertBefore(sp.firstChild, sp);
+        p.removeChild(sp);
+      });
+    };
+    const applyColor = (token) => {
+      area.focus();
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      if (!area.contains(range.commonAncestorContainer)) return;
+      const frag = range.extractContents();
+      stripColorClasses(frag);              // 先剥掉旧的语义色，避免叠加
+      const span = document.createElement('span');
+      span.className = 'tx-' + token;
+      span.appendChild(frag);
+      range.insertNode(span);
+      const after = document.createRange();  // 光标落到 span 之后，接着打不会继承颜色
+      after.setStartAfter(span);
+      after.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(after);
+    };
+    const colors = [
+      ['ink', '正文色（跟随主题）', 'var(--ink)'],
+      ['muted', '弱化色（跟随主题）', 'var(--ink-2)'],
+      ['accent', '强调蓝', 'var(--accent)'],
+      ['gold', '金色', 'var(--gold)'],
+      ['danger', '强调红', 'var(--danger)'],
+    ];
+    colors.forEach(([token, title, swatch]) => {
+      const b = ce(`<button type="button" title="文字颜色：${title}" style="width:30px;height:30px;border-radius:8px;background:${swatch};"></button>`);
       b.addEventListener('mousedown', e => e.preventDefault());
-      b.addEventListener('click', () => { area.focus(); execCmd('foreColor', c, true); });
+      b.addEventListener('click', () => applyColor(token));
       tb.appendChild(b);
     });
-    tb.appendChild(btn(icon('close', 15), '清除格式', cmd('removeFormat')));
+    tb.appendChild(btn(icon('close', 15), '清除格式', () => {
+      area.focus();
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && !sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        if (area.contains(range.commonAncestorContainer)) {
+          const frag = range.extractContents();
+          stripColorClasses(frag);
+          range.insertNode(frag);
+          sel.removeAllRanges();
+        }
+      }
+      try { document.execCommand('removeFormat', false, null); } catch (e) {}
+    }));
 
     wrap.getHTML = () => area.innerHTML;
     wrap.getText = () => area.textContent.trim();

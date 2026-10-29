@@ -339,6 +339,13 @@ button { font-family: var(--sans); }
   font-style: italic; margin: 1em 0; }
 .rte-content a { color: var(--accent); text-decoration: underline; }
 .rte-content img { max-width: 100%; border-radius: 8px; margin: 8px 0; }
+/* 富文本语义色：只存 class，颜色由主题变量决定 —— 同一段文字在明暗两套主题下都清晰可读。
+   编辑器里写入 span.tx-*，阅读页 / 节点 / 简介的渲染同样吃这套规则。 */
+.tx-ink    { color: var(--ink); }
+.tx-muted  { color: var(--ink-2); }
+.tx-accent { color: var(--accent); }
+.tx-gold   { color: var(--gold); }
+.tx-danger { color: var(--danger); }
 
 /* ---------- 表单 ---------- */
 .field { margin-bottom: 16px; }

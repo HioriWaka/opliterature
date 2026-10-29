@@ -973,9 +973,14 @@ img { display: block; max-width: 100%; }
 .ann-content .f-m, .ann-content-input .f-m { font-size: 16px; }
 .ann-content .f-l, .ann-content-input .f-l { font-size: 19px; }
 .ann-content .f-xl, .ann-content-input .f-xl { font-size: 23px; }
-.ann-content .c-black, .ann-content-input .c-black { color: #1a1a1a; }
-.ann-content .c-white, .ann-content-input .c-white { color: #f3f3f3; }
-.ann-content .c-red, .ann-content-input .c-red { color: #d23b3b; }
+/* 颜色：语义 token，随明暗主题自动反转；绝不写死绝对色值。
+   c-ink / c-muted / c-red 为现行类；c-black / c-white 是旧数据的类名，
+   一并映射到 var(--ink)（旧「白字」在亮色主题下本就不可见，改后自动可读）。 */
+.ann-content .c-ink, .ann-content-input .c-ink,
+.ann-content .c-black, .ann-content-input .c-black,
+.ann-content .c-white, .ann-content-input .c-white { color: var(--ink); }
+.ann-content .c-muted, .ann-content-input .c-muted { color: var(--ink-2); }
+.ann-content .c-red, .ann-content-input .c-red { color: var(--danger); }
 /* 公告正文的富文本元素（浮窗正文与编辑框同款样式，所见即所得） */
 .ann-content strong, .ann-content-input strong { font-weight: 700; color: var(--ink); }
 .ann-content em, .ann-content-input em { font-style: italic; }
@@ -999,9 +1004,11 @@ img { display: block; max-width: 100%; }
   border-radius: 8px; margin: 8px 0; border: 1px solid var(--line);
 }
 /* 右侧小窗预览仅取颜色（保持小字号，不被 f-* 撑大） */
-.ann-widget-preview .c-black { color: #1a1a1a; }
-.ann-widget-preview .c-white { color: #f3f3f3; }
-.ann-widget-preview .c-red { color: #d23b3b; }
+.ann-widget-preview .c-ink,
+.ann-widget-preview .c-black,
+.ann-widget-preview .c-white { color: var(--ink); }
+.ann-widget-preview .c-muted { color: var(--ink-2); }
+.ann-widget-preview .c-red { color: var(--danger); }
 /* 颜色分段：带色点 */
 .ann-color-seg { display: inline-flex; gap: 6px; }
 .ann-color-seg button {
@@ -1014,9 +1021,12 @@ img { display: block; max-width: 100%; }
   content: ''; width: 12px; height: 12px; border-radius: 50%;
   border: 1px solid rgba(0,0,0,.16); box-shadow: inset 0 0 0 1px rgba(255,255,255,.35);
 }
-.ann-color-seg button[data-color="black"]::before { background: #1a1a1a; }
-.ann-color-seg button[data-color="white"]::before { background: #f3f3f3; }
-.ann-color-seg button[data-color="red"]::before   { background: #d23b3b; }
+.ann-color-seg button[data-color="ink"]::before   { background: var(--ink); }
+.ann-color-seg button[data-color="muted"]::before { background: var(--ink-2); }
+.ann-color-seg button[data-color="red"]::before   { background: var(--danger); }
+/* 旧按钮数据（黑 / 白）保留样式，避免缓存页面里色点空白 */
+.ann-color-seg button[data-color="black"]::before { background: var(--ink); }
+.ann-color-seg button[data-color="white"]::before { background: var(--ink); }
 .ann-color-seg button:hover { border-color: var(--accent); }
 .ann-color-seg button.active {
   border-color: var(--accent); color: var(--accent);

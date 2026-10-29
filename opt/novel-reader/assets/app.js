@@ -1944,7 +1944,9 @@
 
   /* ---------- 站点公告（右侧小窗 + 浮窗，编辑仅管理员） ---------- */
   // 富文本公告：选中内容后单独设置字号/颜色，存为 class 化 <span> 标签（安全可白名单化）。
-  // 字号：f-s/f-m/f-l/f-xl；颜色：c-black/c-white/c-red。
+  // 字号：f-s/f-m/f-l/f-xl；颜色：c-ink（正文）/c-muted（弱化）/c-red（强调）。
+  // 颜色一律走语义 class，由 CSS 变量随主题反转——绝不写入绝对色值，否则切到暗色主题会看不清。
+  // 旧数据里的 c-black / c-white 仍被白名单放行（CSS 已把它们映射到 var(--ink)）。
   // 公告图片 src 白名单：内嵌 data URI（保存时服务端解码为静态文件）、
   // 同域 /assets/ 路径（已归一化的图）、https 外链。其余（javascript: 等）一律拒绝。
   function isValidAnnImgSrc(src) {
@@ -1980,7 +1982,7 @@
           }
         } else if (tag === 'span') {
           const cls = (child.getAttribute('class') || '').split(/\s+/).filter(c =>
-            /^f-(s|m|l|xl)$/.test(c) || /^c-(black|white|red)$/.test(c));
+            /^f-(s|m|l|xl)$/.test(c) || /^c-(ink|muted|red|black|white)$/.test(c));
           if (cls.length) child.setAttribute('class', cls.join(' '));
           else child.removeAttribute('class');
           Array.from(child.attributes).forEach(a => { if (a.name !== 'class') child.removeAttribute(a.name); });

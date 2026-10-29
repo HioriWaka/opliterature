@@ -178,26 +178,59 @@ ALLOWED_TAGS = {
 }
 TAGS_WITH_STYLE = {"p", "div", "span", "h2", "h3", "h4", "blockquote", "li", "pre", "code"}
 
+# 富文本文字颜色：只认语义 class，不存绝对色值。
+# 前端编辑器写 span.tx-*，CSS 用主题变量取值 —— 同一段文字在明暗两套主题下都清晰可读。
+TEXT_COLOR_CLASSES = ("tx-ink", "tx-muted", "tx-accent", "tx-gold", "tx-danger")
+# 历史内联色 → 语义 class（迁移旧数据 / 粘贴内容时用）
+_LEGACY_COLOR_MAP = {
+    "#23292e": "tx-ink", "#1a1a1a": "tx-ink", "#000000": "tx-ink", "#111111": "tx-ink",
+    "#ffffff": "tx-ink", "#f3f3f3": "tx-ink",   # 旧「白字」在亮色主题下本就不可见，归一到正文色
+    "#4a5158": "tx-muted", "#8a9099": "tx-muted", "#666666": "tx-muted", "#999999": "tx-muted",
+    "#5b7a99": "tx-accent", "#2f9e8f": "tx-accent",
+    "#b08a4a": "tx-gold", "#c9a45e": "tx-gold",
+    "#c0392b": "tx-danger", "#e0574b": "tx-danger", "#d23b3b": "tx-danger",
+}
+
+
+def _hex6(val):
+    """#abc / #aabbcc / rgb(r,g,b) → 小写 #aabbcc；无法识别返回空串。"""
+    v = (val or "").strip().lower()
+    m = re.match(r"^#([0-9a-f]{3})$", v)
+    if m:
+        return "#" + "".join(ch * 2 for ch in m.group(1))
+    if re.match(r"^#[0-9a-f]{6}$", v):
+        return v
+    m = re.match(r"^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$", v)
+    if m:
+        return "#%02x%02x%02x" % tuple(max(0, min(255, int(x))) for x in m.groups())
+    return ""
+
+
 def sanitize_style(style):
+    """白名单化内联样式；颜色不再写进 style，改为返回语义 token 由上层转成 class。
+
+    返回 (style_str, color_token)。color_token 为空表示没有可识别的颜色。
+    background-color 一律丢弃：写死的底色在另一套主题下会与文字撞色。
+    """
+    out, token = [], ""
     if not style:
-        return ""
-    out = []
+        return "", ""
     for part in style.split(";"):
         if ":" not in part:
             continue
         prop, val = part.split(":", 1)
         prop, val = prop.strip().lower(), val.strip()
-        if prop in ("color", "background-color"):
-            if re.match(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", val) or \
-               re.match(r"^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$", val):
-                out.append(f"{prop}:{val}")
+        if prop == "color":
+            token = _LEGACY_COLOR_MAP.get(_hex6(val), "") or token
+        elif prop == "background-color":
+            continue
         elif prop == "text-align" and val in ("left", "center", "right", "justify"):
             out.append(f"text-align:{val}")
         elif prop == "font-weight" and re.match(r"^(bold|normal|bolder|lighter|[1-9]00)$", val):
             out.append(f"font-weight:{val}")
         elif prop == "font-style" and val in ("italic", "normal", "oblique"):
             out.append(f"font-style:{val}")
-    return ";".join(out)
+    return ";".join(out), token
 
 class _Sanitizer(HTMLParser):
     # 这些标签的内容整体丢弃（不允许出现在富文本里）
@@ -225,9 +258,17 @@ class _Sanitizer(HTMLParser):
             return
         extra = ""
         if tag in TAGS_WITH_STYLE:
-            style = sanitize_style(dict(attrs).get("style", ""))
+            d = dict(attrs)
+            style, color_token = sanitize_style(d.get("style", ""))
             if style:
-                extra = f' style="{html_module.escape(style)}"'
+                extra += f' style="{html_module.escape(style)}"'
+            # 颜色只挂在 span 上（编辑器就是包 span），避免和 p / h2 的块级 color 规则打架
+            if tag == "span":
+                cls = [c for c in (d.get("class") or "").split() if c in TEXT_COLOR_CLASSES]
+                if color_token and color_token not in cls:
+                    cls.append(color_token)
+                if cls:
+                    extra += f' class="{html_module.escape(" ".join(cls))}"'
         self.out.append(f"<{tag}{extra}>")
         self.stack.append(tag)
 

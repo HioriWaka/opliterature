@@ -1296,11 +1296,12 @@ def sanitize_ann_html(raw):
 
     白名单标签：strong/b、em/i、u、s/strike/del、ul/ol/li、blockquote、div/p。
     语义归一化：b→strong、i→em、strike/del→s、p→div，避免同一含义多种写法。
-    字号/颜色经 class 编码（f-s|f-m|f-l|f-xl、c-black|c-white|c-red）；
+    字号/颜色经 class 编码（f-s|f-m|f-l|f-xl、c-ink|c-muted|c-red；旧类 c-black|c-white 兼容保留）；
+    颜色只认语义 class，不存绝对色值——由前端 CSS 变量按明暗主题取值，保证切主题后仍可读；
     图片仅允许 src 为 data:image/（保存时已由 normalize_ann_images 解码为静态文件）、
     https:// 外链、/assets/ 同域路径；避免任何内联 style / 事件属性 / javascript: 导致的 XSS。"""
     _FS = re.compile(r"^f-(s|m|l|xl)$")
-    _COLOR = re.compile(r"^c-(black|white|red)$")
+    _COLOR = re.compile(r"^c-(ink|muted|red|black|white)$")
     _SKIP = {"script", "style"}
     _IMG_SRC_OK = re.compile(r"^(data:image/|https://|/assets/)", re.I)
     _TAG_MAP = {

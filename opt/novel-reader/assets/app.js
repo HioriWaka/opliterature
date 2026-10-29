@@ -349,6 +349,24 @@
     el.textContent = s || DEFAULT_SLOGAN;
   }
 
+  /* ---------- 详情页「继续阅读」按钮：长文本不换行、末尾淡出 ----------
+     章节名 + 副标题拼起来很容易超长，旧实现会让按钮里的文字折成两行、把整行按钮撑高。
+     现在：按钮宽度受 CSS 限制（桌面 / 移动端各一套上限），文字强制单行；
+     只有真正溢出时才加 .is-overflow，用 mask 把末尾淡出，未溢出时不会淡化正常文字。 */
+  function setContinueLabel(txt) {
+    const lab = $('continueBtnLabel');
+    if (lab) { lab.textContent = txt; return; }
+    const btn = $('continueBtn');          // 兜底：结构被改动时退回直接设文本
+    if (btn) btn.textContent = txt;
+  }
+  function fitContinueBtn() {
+    const btn = $('continueBtn'), lab = $('continueBtnLabel');
+    if (!btn || !lab) return;
+    if (btn.style.display === 'none') { lab.classList.remove('is-overflow'); return; }
+    lab.classList.remove('is-overflow');   // 先去掉遮罩再量真实宽度
+    if (lab.scrollWidth > lab.clientWidth + 1) lab.classList.add('is-overflow');
+  }
+
   function renderDetail(workId) {
     if (workId) selectWork(workId);
     $('detailCover').className = 'book-cover book-cover--' + D.id;
@@ -397,9 +415,10 @@
       if (ch) {
         let txt = '继续 · ' + (ch.title || ('第' + num2cn(saved) + '章'));
         if (ch.subtitle) txt += ' · ' + ch.subtitle;
-        $('continueBtn').textContent = txt;
+        setContinueLabel(txt);
       }
     }
+    fitContinueBtn();
 
     // 目录项即章节子页的真实链接（/work/<id>/<n>）：可复制、可新开标签、可被搜索引擎抓取；
     // 普通左键点击仍走站内无刷新切换，修饰键/中键交给浏览器开新标签。
@@ -1931,7 +1950,18 @@
   function isValidAnnImgSrc(src) {
     return /^data:image\//i.test(src) || /^https:\/\//i.test(src) || /^\/assets\//i.test(src);
   }
-  // 公告 HTML 净化：仅放行 <span class="f-*/c-*">、<br> 与 <img src=白名单>，杜绝 XSS。
+  // 公告 HTML 净化：放行白名单标签（加粗/斜体/下划线/删除线/列表/引用/段落）、
+  // <span class="f-*/c-*">、<br> 与白名单图片；其余标签脱壳保留文字，杜绝 XSS。
+  // 语义标签统一归一化（b→strong、i→em、strike/del→s、p→div），避免同一含义多种写法。
+  const ANN_TAG_MAP = {
+    strong: 'strong', b: 'strong',
+    em: 'em', i: 'em',
+    u: 'u',
+    s: 's', strike: 's', del: 's',
+    ul: 'ul', ol: 'ol', li: 'li',
+    blockquote: 'blockquote',
+    div: 'div', p: 'div',
+  };
   function sanitizeAnnHtml(html) {
     const tpl = document.createElement('template');
     tpl.innerHTML = html || '';
@@ -1959,6 +1989,12 @@
           Array.from(child.attributes).forEach(a => child.removeAttribute(a.name));
         } else if (tag === 'script' || tag === 'style') {
           child.remove();   // 整段丢弃，含内部文字（防 XSS 注入）
+        } else if (ANN_TAG_MAP[tag]) {
+          // 换成归一化后的标签，属性一律丢弃（不保留 style/on* 等）
+          const el = document.createElement(ANN_TAG_MAP[tag]);
+          child.parentNode.replaceChild(el, child);
+          while (child.firstChild) el.appendChild(child.firstChild);
+          walk(el);
         } else {
           walk(child);  // 先净化其子孙
           const parent = child.parentNode;   // 再脱去非法标签，保留内部已净化的内容
@@ -2081,7 +2117,41 @@
     const cls = kind === 'fs' ? ('f-' + val) : ('c-' + val);
     wrapAnnSelection([cls]);
   }
-  // 清除选中文字的 span 格式（保留文字与换行）
+  // 富文本命令（加粗 / 斜体 / 下划线 / 删除线 / 列表 / 引用 …）
+  // 用 execCommand：全平台可用、无需引入第三方编辑器，产物是标准标签，会被净化白名单收口。
+  function annCmd(cmd, val) {
+    if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
+    const ed = $('annContentInput');
+    if (!ed) return;
+    ed.focus();
+    const sel = window.getSelection();
+    const inside = sel && sel.rangeCount > 0 && !sel.isCollapsed &&
+      ed.contains(sel.getRangeAt(0).commonAncestorContainer);
+    // 列表 / 引用对「折叠光标」也有效，其余命令需要先有选区
+    if (!inside) {
+      const anchor = document.createRange();
+      anchor.selectNodeContents(ed);
+      anchor.collapse(false);            // 光标落到末尾，避免命令作用到页面别处
+      if (sel) { sel.removeAllRanges(); sel.addRange(anchor); }
+    }
+    try {
+      document.execCommand(cmd, false, val || null);
+    } catch (e) {
+      flash('当前浏览器不支持该格式');
+      return;
+    }
+  }
+  // 粘贴：带格式内容先净化再插入，避免整段样式（字体/字号/颜色/外链样式）污染公告
+  function onAnnPaste(e) {
+    if (!ADMIN) return;
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const html = dt.getData('text/html');
+    if (!html) return;                   // 纯文本：交给浏览器默认行为（会自动换行）
+    e.preventDefault();
+    document.execCommand('insertHTML', false, sanitizeAnnHtml(html));
+  }
+  // 清除选中文字的全部格式（span 字号/颜色 + 加粗/斜体/下划线/删除线）
   function clearAnnSelectionFormat() {
     if (!ADMIN) { flashAdmin('请先开启管理员模式'); return; }
     const ed = $('annContentInput');
@@ -2102,6 +2172,12 @@
       p.removeChild(s);
     });
     range.insertNode(frag);
+    sel.removeAllRanges();
+    // 再清一次语义标签格式（b/i/u/s 等），需要重新定位选区
+    const r2 = document.createRange();
+    r2.selectNodeContents(ed.contains(frag) ? frag : ed);
+    sel.addRange(r2);
+    try { document.execCommand('removeFormat', false, null); } catch (e) {}
     sel.removeAllRanges();
   }
   // 去掉 HTML 中的 <img> 标签（小窗文字预览用）
@@ -2268,6 +2344,7 @@
     openAnnouncement, closeAnnouncement, toggleAnnEdit, cancelAnnEdit, saveAnnouncement,
     toggleAnnWidget, onAnnWidgetClick,
     setAnnSelectionFormat, clearAnnSelectionFormat,
+    annCmd, onAnnPaste, sanitizeAnnHtml,
     toggleAnnImgPanel, insertAnnImageFromUrl, onAnnImgFile,
     setTheme(t) { applyTheme(t); },
     editCurrent() {
@@ -2396,6 +2473,11 @@
     }));
     // 公告富文本编辑：让内容框回车产生 <br> 而非 <div>（便于白名单净化）
     try { document.execCommand('defaultParagraphSeparator', false, 'br'); } catch (e) {}
+    // 公告粘贴：带格式内容先净化再插入（字体/字号/颜色等内联样式不会污染公告）
+    const annEd = $('annContentInput');
+    if (annEd) annEd.addEventListener('paste', onAnnPaste);
+    // 「继续阅读」按钮：窗口尺寸变化后重新判定是否溢出（是否显示末尾淡出）
+    window.addEventListener('resize', () => { try { fitContinueBtn(); } catch (e) {} });
     // 公告图片：本地选图 → data URI 插入（保存时服务端解码为静态文件）
     const annImgFile = document.getElementById('annImgFile');
     if (annImgFile) annImgFile.addEventListener('change', onAnnImgFile);

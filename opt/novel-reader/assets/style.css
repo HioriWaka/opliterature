@@ -397,7 +397,23 @@ img { display: block; max-width: 100%; }
   font-family: var(--serif); font-size: 17px; line-height: 1.95; color: var(--ink-2);
   max-width: 640px; margin-bottom: 30px;
 }
-.detail-actions { display: flex; gap: 14px; }
+.detail-actions { display: flex; gap: 14px; align-items: center; flex-wrap: nowrap; }
+.detail-actions > .btn { flex: 0 0 auto; }
+/* 「继续阅读」按钮：章节名 + 副标题拼起来常常超长，旧版会把文字折成两行、把整行按钮撑高。
+   现在强制单行、宽度受断点约束（桌面 360px / 移动端按同行剩余空间），
+   只有真正溢出时（JS 加 .is-overflow）才把末尾淡出，未溢出时文字不受影响。 */
+#continueBtn {
+  flex: 0 1 auto; min-width: 0; max-width: 360px;
+  padding-right: 30px; white-space: nowrap; overflow: hidden;
+}
+#continueBtn .btn-label {
+  display: block; max-width: 100%; overflow: hidden;
+  white-space: nowrap; text-overflow: clip;
+}
+#continueBtn .btn-label.is-overflow {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent 100%);
+}
 .btn {
   font-family: var(--sans); font-size: 15px; letter-spacing: 2px; cursor: pointer;
   border-radius: 40px; padding: 14px 34px; border: 1px solid var(--line-strong);
@@ -680,6 +696,12 @@ img { display: block; max-width: 100%; }
   .detail-meta .desc { font-size: 15px; line-height: 1.8; }
   .detail-actions { flex-wrap: wrap; }
   .btn { font-size: 13px; padding: 10px 24px; letter-spacing: 1px; }
+  /* 移动端：「▶ 开始阅读」约占 131px + 14px 间距，剩下的宽度才留给「继续阅读」 */
+  #continueBtn { max-width: calc(100% - 150px); padding-right: 26px; }
+  #continueBtn .btn-label.is-overflow {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+  }
 
   /* 评分输入 */
   .detail-rating { margin: 16px 0 22px; padding: 12px 14px; gap: 10px; }
@@ -903,6 +925,17 @@ img { display: block; max-width: 100%; }
 .ann-rt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 12px; }
 .ann-rt-hint { font-size: 12px; color: var(--ink-3); letter-spacing: 1px; }
 .ann-rt-fs button { min-width: 38px; }
+/* 字符格式（加粗 / 斜体 / 下划线 / 删除线）与块级格式（列表 / 引用）按钮 */
+.ann-rt-style button, .ann-rt-block button {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 32px; padding: 0 9px; white-space: nowrap;
+}
+.ann-rt-style button { min-width: 34px; font-size: 14px; }
+.ann-rt-style button b { font-weight: 700; }
+.ann-rt-style button i { font-style: italic; }
+.ann-rt-style button u { text-decoration: underline; }
+.ann-rt-style button s { text-decoration: line-through; }
+.ann-rt-block button { letter-spacing: 0; }
 .ann-rt-color { margin-left: -4px; }
 .ann-rt-clear {
   height: 32px; padding: 0 12px; border-radius: 9px;
@@ -943,6 +976,23 @@ img { display: block; max-width: 100%; }
 .ann-content .c-black, .ann-content-input .c-black { color: #1a1a1a; }
 .ann-content .c-white, .ann-content-input .c-white { color: #f3f3f3; }
 .ann-content .c-red, .ann-content-input .c-red { color: #d23b3b; }
+/* 公告正文的富文本元素（浮窗正文与编辑框同款样式，所见即所得） */
+.ann-content strong, .ann-content-input strong { font-weight: 700; color: var(--ink); }
+.ann-content em, .ann-content-input em { font-style: italic; }
+.ann-content u, .ann-content-input u { text-decoration: underline; text-underline-offset: 3px; }
+.ann-content s, .ann-content-input s { text-decoration: line-through; opacity: .7; }
+.ann-content ul, .ann-content ol, .ann-content-input ul, .ann-content-input ol {
+  margin: 8px 0; padding-left: 24px; white-space: normal;
+}
+.ann-content ul, .ann-content-input ul { list-style: disc outside; }
+.ann-content ol, .ann-content-input ol { list-style: decimal outside; }
+.ann-content li, .ann-content-input li { margin: 3px 0; white-space: normal; }
+.ann-content blockquote, .ann-content-input blockquote {
+  margin: 10px 0; padding: 8px 14px; white-space: normal;
+  border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.ann-content div, .ann-content-input div { white-space: normal; }
 /* 公告图片渲染（浮窗正文 + 编辑框，所见即所得） */
 .ann-content img, .ann-content-input img {
   display: block; max-width: 100%; height: auto;

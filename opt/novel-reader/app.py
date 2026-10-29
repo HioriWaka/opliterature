@@ -1291,8 +1291,11 @@ def api_comment_delete(work_id, cid):
 
 
 def sanitize_ann_html(raw):
-    """公告正文净化：仅放行 <span class="f-*/c-*">、<br> 与 <img src=白名单>，其余标签去标签留文本。
+    """公告正文净化：放行富文本白名单标签、<span class="f-*/c-*">、<br> 与 <img src=白名单>，
+    其余标签去标签留文本。
 
+    白名单标签：strong/b、em/i、u、s/strike/del、ul/ol/li、blockquote、div/p。
+    语义归一化：b→strong、i→em、strike/del→s、p→div，避免同一含义多种写法。
     字号/颜色经 class 编码（f-s|f-m|f-l|f-xl、c-black|c-white|c-red）；
     图片仅允许 src 为 data:image/（保存时已由 normalize_ann_images 解码为静态文件）、
     https:// 外链、/assets/ 同域路径；避免任何内联 style / 事件属性 / javascript: 导致的 XSS。"""
@@ -1300,6 +1303,15 @@ def sanitize_ann_html(raw):
     _COLOR = re.compile(r"^c-(black|white|red)$")
     _SKIP = {"script", "style"}
     _IMG_SRC_OK = re.compile(r"^(data:image/|https://|/assets/)", re.I)
+    _TAG_MAP = {
+        "strong": "strong", "b": "strong",
+        "em": "em", "i": "em",
+        "u": "u",
+        "s": "s", "strike": "s", "del": "s",
+        "ul": "ul", "ol": "ol", "li": "li",
+        "blockquote": "blockquote",
+        "div": "div", "p": "div",
+    }
 
     class _S(HTMLParser):
         def __init__(self):
@@ -1324,6 +1336,8 @@ def sanitize_ann_html(raw):
                 self.out.append('<span class="%s">' % " ".join(toks) if toks else "<span>")
             elif tag == "br":
                 self.out.append("<br>")
+            elif tag in _TAG_MAP:
+                self.out.append("<%s>" % _TAG_MAP[tag])
 
         def handle_startendtag(self, tag, attrs):
             if tag.lower() == "br":
@@ -1336,6 +1350,8 @@ def sanitize_ann_html(raw):
                 return
             if tag == "span":
                 self.out.append("</span>")
+            elif tag in _TAG_MAP:
+                self.out.append("</%s>" % _TAG_MAP[tag])
 
         def handle_data(self, data):
             if not self.skip:

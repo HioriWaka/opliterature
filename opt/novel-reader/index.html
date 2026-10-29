@@ -6,7 +6,7 @@
 <title>OP文学社阅读器</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261028e">
+<link rel="stylesheet" href="/assets/style.css?v=20261029a">
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
 </head>
 <body>
@@ -200,7 +200,7 @@
         <div class="detail-rating" id="detailRating"></div>
         <div class="detail-actions">
           <button class="btn primary" onclick="Reader.startReading()">▶ 开始阅读</button>
-          <button class="btn" onclick="Reader.continueReading()" id="continueBtn">继续上次</button>
+          <button class="btn" onclick="Reader.continueReading()" id="continueBtn"><span class="btn-label" id="continueBtnLabel">继续上次</span></button>
           <button class="btn ghost" id="editEntryBtn2" onclick="Reader.editCurrent()" style="display:none">编辑作品</button>
           <button class="btn ghost" id="dashBtn" onclick="Reader.openDashboard()" style="display:none">后台</button>
         </div>
@@ -385,6 +385,18 @@
         <input class="ann-title-input" id="annTitleInput" placeholder="公告标题（如：站点公告）" maxlength="120">
         <div class="ann-rt-bar">
           <span class="ann-rt-hint">选中文字后设置：</span>
+          <div class="seg ann-rt-style">
+            <button type="button" title="加粗" onmousedown="event.preventDefault()" onclick="Reader.annCmd('bold')"><b>B</b></button>
+            <button type="button" title="斜体" onmousedown="event.preventDefault()" onclick="Reader.annCmd('italic')"><i>I</i></button>
+            <button type="button" title="下划线" onmousedown="event.preventDefault()" onclick="Reader.annCmd('underline')"><u>U</u></button>
+            <button type="button" title="删除线" onmousedown="event.preventDefault()" onclick="Reader.annCmd('strikeThrough')"><s>S</s></button>
+          </div>
+          <div class="seg ann-rt-block">
+            <button type="button" title="无序列表" onmousedown="event.preventDefault()" onclick="Reader.annCmd('insertUnorderedList')">• 列表</button>
+            <button type="button" title="有序列表" onmousedown="event.preventDefault()" onclick="Reader.annCmd('insertOrderedList')">1. 编号</button>
+            <button type="button" title="引用" onmousedown="event.preventDefault()" onclick="Reader.annCmd('formatBlock', 'blockquote')">引用</button>
+            <button type="button" title="恢复为普通段落" onmousedown="event.preventDefault()" onclick="Reader.annCmd('formatBlock', 'div')">正文</button>
+          </div>
           <div class="seg ann-rt-fs">
             <button type="button" data-fs="s" onmousedown="event.preventDefault()" onclick="Reader.setAnnSelectionFormat('fs', this.dataset.fs)">小</button>
             <button type="button" data-fs="m" onmousedown="event.preventDefault()" onclick="Reader.setAnnSelectionFormat('fs', this.dataset.fs)">中</button>
@@ -406,7 +418,7 @@
             <button type="button" class="ann-rt-clear" onclick="Reader.insertAnnImageFromUrl()">插入链接图</button>
           </div>
         </div>
-        <div class="ann-content-input ann-rt" id="annContentInput" contenteditable="true" data-placeholder="公告内容（输入后选中文字，可单独设置字号 / 颜色）"></div>
+        <div class="ann-content-input ann-rt" id="annContentInput" contenteditable="true" data-placeholder="公告内容（支持加粗 / 斜体 / 下划线 / 列表 / 引用 / 字号 / 颜色 / 图片，可直接粘贴带格式的文本）"></div>
         <div class="ann-edit-actions">
           <button class="btn ghost" onclick="Reader.cancelAnnEdit()">取消</button>
           <button class="btn primary" id="annSaveBtn" onclick="Reader.saveAnnouncement()">保存</button>
@@ -417,9 +429,9 @@
   </div>
 </div>
 
-<script src="/assets/novel-data.js?v=20261028e"></script>
-<script src="/assets/api.js?v=20261028e"></script>
-<script src="/assets/app.js?v=20261028e"></script>
+<script src="/assets/novel-data.js?v=20261029a"></script>
+<script src="/assets/api.js?v=20261029a"></script>
+<script src="/assets/app.js?v=20261029a"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

@@ -741,11 +741,12 @@
        上下文按用户存在服务端（data/contexts.json），刷新、换设备都能接着聊；
        清空按钮只清自己的那一份。 */
     function updateCtxUI(delta) {
-      if (delta) ctxInfo.count = (ctxInfo.count || 0) + delta;
+      const lim = (ctxInfo && ctxInfo.limits) || {};
+      const maxMsg = lim.maxMessages || 12;
+      if (delta) ctxInfo.count = Math.min((ctxInfo.count || 0) + delta, maxMsg);
       const btn = document.getElementById("ctxClearBtn");
       if (!btn) return;
-      const lim = (ctxInfo && ctxInfo.limits) || {};
-      const maxRounds = Math.max(1, Math.floor((lim.maxMessages || 12) / 2));
+      const maxRounds = Math.max(1, Math.floor(maxMsg / 2));
       const rounds = Math.ceil((ctxInfo.count || 0) / 2);
       btn.title = ctxInfo.count
         ? ("清空与 OP娘 的对话上下文（已存 " + rounds + " / " + maxRounds + " 轮）")

@@ -9,8 +9,10 @@
 - 💬 流式输出回答（Server-Sent Events）
 - 🌙 明 / 暗双主题，记忆到浏览器
 - 📖 **OP娘模式**：一键切换书店少女角色，带轻量 RAG（按关键词检索藏书节选注入 system prompt）
-- 🔗 顶栏 OP文学社官网链接（https://opliterature.com）
-- ✅ `/health` 健康检查接口（返回模型与藏书数量）
+- 🧠 **按用户保存上下文**：刷新页面、换设备都能接着聊，用户可一键清空（容量上限见下文）
+- 🔗 **书名自动成链**：回答里出现的每本书都会链到主站作品/章节子页，并在书页浮窗里可翻页查看
+- 🗂️ 顶栏 OP文学社官网链接（https://opliterature.com）
+- ✅ `/health` 健康检查接口（返回模型、藏书数量与上下文用量）
 
 ## 目录结构
 
@@ -18,9 +20,12 @@
 ai-qa-assistant/
 ├── app.py                 # Flask 后端：接口、流式、藏书解析与检索
 ├── opgirl_prompt.py       # OP娘 提示词库（角色设定 + 条件扩展点，独立维护）
+├── context_store.py       # 按用户持久化的对话上下文（限额、裁剪、过期）
+├── booklinks.py           # 书名识别 → 主站子页链接（含最近 3 轮去重）
 ├── requirements.txt       # Python 依赖
 ├── .env.example           # 配置模板（复制为 .env 后填写）
 ├── .gitignore
+├── data/                  # 藏书文本 + 运行时生成的 contexts.json（不入库）
 ├── templates/
 │   └── index.html         # 前端页面（纯前端，无构建步骤）
 └── static/
@@ -84,9 +89,40 @@ python app.py
 ## 接口说明
 
 - `GET /`：前端页面
-- `GET /health`：健康检查，返回 `{"status":"ok","model":...,"opgirl_books":33}`
-- `POST /api/chat`：问答，请求体 `{"message","history","mode"}`，
-  `mode` 为 `"opgirl"` 时启用 OP娘 角色；响应为 SSE 流，逐段返回 `{"content": "..."}`，结束发 `[DONE]`。
+- `GET /health`：健康检查，返回 `{"status":"ok","model":...,"opgirl_books":33,"linked_books":34,"context":{...}}`
+- `POST /api/chat`：问答，请求体 `{"message"}`（上下文在服务端按用户保存，前端不再上传 history）；
+  响应为 SSE 流，逐段返回 `{"content": "..."}`，结束时先下发
+  `{"html": "...", "recs": [...]}`（书名已带链接、卡片数据），再发 `[DONE]`
+- `GET /api/context`：取回本人上下文（`messages` 里 assistant 条目附 `html`、`recs`）与用量上限
+- `POST /api/context/clear`：清空本人上下文，返回被清掉的条数
+
+## 对话上下文（按用户保存）
+
+每位登录用户一份，落盘在 `data/contexts.json`（原子写入、权限 600、文件损坏自动另存 `.corrupt` 并重建）。
+
+| 变量 | 含义 | 默认 |
+| --- | --- | --- |
+| `AI_CTX_MAX_MESSAGES` | 单用户最多保留的消息条数 | `12`（6 轮） |
+| `AI_CTX_MAX_CHARS` | 单用户上下文总字数上限 | `6000` |
+| `AI_CTX_MSG_CHARS` | 单条消息入库前截断长度 | `900` |
+| `AI_CTX_MAX_USERS` | 最多保存的用户数（超出按最近活跃淘汰） | `200` |
+| `AI_CTX_TTL_DAYS` | 闲置多少天自动过期 | `30` |
+| `AI_CTX_FILE` | 存储文件路径 | `data/contexts.json` |
+| `AI_REC_DEDUPE_TURNS` | 同一本书多少轮内不重复给链接 | `3` |
+
+这些默认值按当前服务器（1.6G 内存 / 33G 可用盘 / DeepSeek 64K 窗口）定：
+200 用户 × 约 6KB ≈ 1.2MB，磁盘与内存都可忽略；真正的瓶颈是模型窗口——
+整本注入最多 4 万字（约 3 万 token），叠加 6000 字历史（约 4500 token）仍留有余量。
+超过上限时从最旧的整轮开始丢，保证最近的对话完整。
+
+## 书名链接与书页浮窗
+
+- 回答里出现的**每一本**藏书都会被识别并变成链接：作品页 `/work/<id>`，
+  合集里的单篇直达章节 `/work/<合集id>/<章号>`（如《死河》→ 随笔及短篇合集第 1 章）；
+- 书名带书名号、引号、间隔号都能命中（`「夜」是夕的推` 写成 `夜是夕的推` 也认）；
+- **最近 3 轮（OP娘 的 3 条回答）里已经给过链接的书，本轮不再给**，避免反复推同一本；
+- 每条回答下方是一组「书页浮窗」，一次只显示一本，左右两侧是半透明翻页按钮，右上角显示 `1 / N`；
+- 模型的 `[[REC:书名@章号]]` 标记只用于补精确章号，标记本身不会出现在页面上。
 
 ## 注意事项
 

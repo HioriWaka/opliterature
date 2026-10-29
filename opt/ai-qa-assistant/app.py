@@ -25,6 +25,8 @@ import requests
 from flask import Flask, request, Response, render_template, jsonify
 from dotenv import load_dotenv
 from opgirl_prompt import build_opgirl_system  # OP娘 提示词库（独立文件）
+from context_store import ContextStore          # 按用户持久化的对话上下文
+from booklinks import BookLinker, norm as norm_book   # 书名 → 主站子页链接
 
 load_dotenv()  # 从 .env 文件加载配置（如存在）
 
@@ -144,6 +146,22 @@ _ESSAY_PATH = os.path.join(_BASE_DIR, "data", "OP文学社-随笔及短篇合集
 # 单文件覆盖（兼容旧配置）；双文件追加则用 OPGIRL_LIBRARY_EXTRA_PATH
 OPGIRL_LIBRARY_PATH = os.environ.get("OPGIRL_LIBRARY_PATH", _NOVEL_PATH)
 OPGIRL_LIBRARY_EXTRA_PATH = os.environ.get("OPGIRL_LIBRARY_EXTRA_PATH", _ESSAY_PATH)
+
+# ──────────────────────────────────────────────────────────────
+# 对话上下文：按用户持久化到 data/contexts.json
+#   容量上限见 context_store.py 顶部说明（默认 12 条 / 6000 字 / 单条 900 字 /
+#   最多 200 用户 / 闲置 30 天过期），全部可用环境变量覆盖。
+# ──────────────────────────────────────────────────────────────
+CTX = ContextStore(
+    os.environ.get("AI_CTX_FILE", os.path.join(_BASE_DIR, "data", "contexts.json")),
+    max_messages=int(os.environ.get("AI_CTX_MAX_MESSAGES", "12")),
+    max_chars=int(os.environ.get("AI_CTX_MAX_CHARS", "6000")),
+    msg_chars=int(os.environ.get("AI_CTX_MSG_CHARS", "900")),
+    max_users=int(os.environ.get("AI_CTX_MAX_USERS", "200")),
+    ttl_days=int(os.environ.get("AI_CTX_TTL_DAYS", "30")),
+)
+# 上下文里保留最近几轮的「已推荐书目」用于去重（同一条书 3 轮内不重复给链接）
+REC_DEDUPE_TURNS = int(os.environ.get("AI_REC_DEDUPE_TURNS", "3"))
 
 LIBRARY = {"books": []}
 
@@ -298,6 +316,9 @@ def _load_reader_books():
 
 READER_BOOKS = _load_reader_books()
 
+# 书名 → 跳转目标索引：主站 15 部作品 + 合集里收录的 19 篇单篇（直达章节）
+BOOKLINK = BookLinker(READER_BOOKS, LIBRARY["books"])
+
 
 def _norm_title(s):
     # 去掉空白与全部标点/括号（《》「」·— 等），只保留文字与数字，
@@ -320,7 +341,25 @@ def find_reader_book(title):
     return None
 
 
-# 荐书暗号：[[REC:书名]] 或 [[REC:书名@章号]]（章号为可选，指向该书的具体章节）
+def recent_rec_ids(username, turns=None):
+    """最近 N 轮（OP娘 的 N 条回答）里已经给过链接的作品 id 集合。
+
+    需求：上文三条对话内推荐过的书目，本轮不再给链接，避免反复推同一本。
+    """
+    turns = REC_DEDUPE_TURNS if turns is None else turns
+    ids, seen = set(), 0
+    for m in reversed(CTX.get(username)):
+        if m.get("role") != "assistant":
+            continue
+        ids.update(str(r) for r in (m.get("recs") or []))
+        seen += 1
+        if seen >= max(1, turns):
+            break
+    return ids
+
+
+# 章节标记：[[REC:书名@章号]]（章号可省略）——URL 与链接由 BOOKLINK 统一生成，
+# 标记只用来给「确实知道章号」的书补一个精确章节。
 REC_MARKER_RE = re.compile(
     r"\[\s*REC\s*[:：]\s*([^\]\n@#]{1,60}?)\s*(?:[@#]\s*(\d{1,3}))?\s*\]"
 )
@@ -620,6 +659,41 @@ def access_post():
                     "by": d["by"]})
 
 
+@app.route("/api/context", methods=["GET"])
+def context_get():
+    """本人与 OP娘 的对话上下文（刷新 / 换设备后可接着聊）。
+
+    返回 messages 里 assistant 条目额外带 html（书名已变成主站链接）与 recs。
+    """
+    me = current_identity()
+    username = me.get("username")
+    if not username:
+        return jsonify({"ok": False, "error": "请先在主站登录", "messages": []}), 403
+    out = []
+    for m in CTX.get(username):
+        item = {"role": m.get("role"), "content": m.get("content") or "",
+                "ts": m.get("ts")}
+        if m.get("role") == "assistant":
+            item["html"], item["recs"] = BOOKLINK.render(item["content"])
+        out.append(item)
+    payload = {"ok": True, "username": username, "messages": out}
+    payload.update(CTX.info(username))
+    return jsonify(payload)
+
+
+@app.route("/api/context/clear", methods=["POST"])
+def context_clear():
+    """清空本人上下文（仅能清自己的）。"""
+    me = current_identity()
+    username = me.get("username")
+    if not username:
+        return jsonify({"ok": False, "error": "请先在主站登录"}), 403
+    n = CTX.clear(username)
+    payload = {"ok": True, "cleared": n}
+    payload.update(CTX.info(username))
+    return jsonify(payload)
+
+
 @app.route("/health")
 def health():
     """健康检查接口，返回 JSON"""
@@ -632,6 +706,8 @@ def health():
                 "base_url": OPENAI_BASE_URL,
                 "opgirl_books": len(LIBRARY["books"]),
                 "reader_books": len(READER_BOOKS),
+                "linked_books": len(BOOKLINK.entries),
+                "context": CTX.stats(),
             },
             ensure_ascii=False,
         ),
@@ -643,8 +719,10 @@ def health():
 def chat():
     """
     流式对话接口（Server-Sent Events）。
-    请求体：{"message": "用户问题", "history": [{"role":"user","content":""}, ...]}
-    返回：text/event-stream，每条数据为 data: {"content": "增量文本"} 或 {"error": "..."}
+    请求体：{"message": "用户问题"}
+    上下文由服务端按用户保存（data/contexts.json），前端不再上传 history。
+    返回：text/event-stream，每条数据为
+          {"content": "增量文本"} / {"html": "...", "recs": [...]} / {"error": "..."}
     """
     # 使用权限校验：未登录 / 不在开放范围内一律拒绝，不消耗上游额度
     _ident = current_identity()
@@ -654,10 +732,10 @@ def chat():
             json.dumps({"error": _why}, ensure_ascii=False),
             status=403, mimetype="application/json",
         )
+    username = _ident.get("username")
 
     data = request.get_json(silent=True) or {}
     user_message = (data.get("message") or "").strip()
-    history = data.get("history") or []
 
     # 允许前端「设置」面板临时覆盖配置（缺省则回退环境变量 / 默认值）
     api_key = (data.get("api_key") or "").strip() or OPENAI_API_KEY
@@ -671,13 +749,15 @@ def chat():
             mimetype="application/json",
         )
 
+    # 先把本轮提问写进该用户的上下文，再连同历史一起送给模型
+    CTX.append(username, "user", user_message)
+    history = [{"role": m.get("role"), "content": m.get("content") or ""}
+               for m in CTX.get(username)
+               if m.get("role") in ("user", "assistant")]
+
     # 组装消息：只有 OP娘 一种人格（书店少女 + 藏书检索），不再区分普通模式
     system_prompt = build_opgirl_system_local(user_message)
-    messages = [{"role": "system", "content": system_prompt}]
-    for h in history[-20:]:  # 最多保留最近 20 条历史，避免超出上下文
-        if isinstance(h, dict) and h.get("role") in ("user", "assistant"):
-            messages.append({"role": h["role"], "content": str(h.get("content", ""))})
-    messages.append({"role": "user", "content": user_message})
+    messages = [{"role": "system", "content": system_prompt}] + history
 
     payload = {
         "model": model,
@@ -728,30 +808,23 @@ def chat():
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue
 
-                # 流结束：识别荐书标记，命中则在下发 [DONE] 前推送卡片数据
+                # 流结束：清掉章节标记 → 给回答里出现的每本书生成链接 → 存上下文
                 full_text = "".join(acc)
-                rec_payload = None
-                m = REC_MARKER_RE.search(full_text)
-                if m:
-                    rb = find_reader_book(m.group(1))
-                    if rb:
-                        chs = rb.get("chapters") or []
-                        ch_no = int(m.group(2)) if m.group(2) else 0
-                        ch_hit = next((c for c in chs if c["index"] == ch_no), None)
-                        rec_payload = {
-                            "workId": rb["id"],
-                            "title": rb["title"],
-                            "author": rb["author"],
-                            "status": rb["status"],
-                            "intro": rb["desc"][:120],
-                            "cover": rb["cover"],
-                            "chapterCount": len(chs),
-                            # 命中章节时带上章号与标题，卡片链接直达该章
-                            "chapter": ch_hit["index"] if ch_hit else 0,
-                            "chapterTitle": (ch_hit["title"] + (" · " + ch_hit["subtitle"] if ch_hit["subtitle"] else "")) if ch_hit else "",
-                        }
-                if rec_payload:
-                    yield "data: " + json.dumps({"rec": rec_payload}, ensure_ascii=False) + "\n\n"
+                hints = {}
+                for hm in REC_MARKER_RE.finditer(full_text):
+                    if hm.group(2):
+                        hints[norm_book(hm.group(1))] = int(hm.group(2))
+                clean = REC_MARKER_RE.sub("", full_text)
+                clean = re.sub(r"[ \t]+\n", "\n", clean)
+                clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+                # 上文 3 轮内已给过链接的书，本轮不再给（既不亮书名，也不出浮窗）
+                html_out, links = BOOKLINK.render(clean, recent_rec_ids(username), hints)
+                if clean:
+                    CTX.append(username, "assistant", clean,
+                               recs=[l["key"] for l in links])
+                if clean:
+                    yield "data: " + json.dumps(
+                        {"html": html_out, "recs": links}, ensure_ascii=False) + "\n\n"
                 yield "data: [DONE]\n\n"
         except requests.exceptions.Timeout:
             yield "data: " + json.dumps(

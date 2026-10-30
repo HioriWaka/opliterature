@@ -11,7 +11,7 @@ OP娘 对话上下文存储（按用户）
   AI_CTX_MAX_CHARS     单用户上下文总字数上限     默认 6000 字
   AI_CTX_MSG_CHARS     单条消息入库前截断长度     默认 900 字
   AI_CTX_MAX_USERS     最多保存的用户数           默认 200（超出按最近活跃淘汰）
-  AI_CTX_TTL_DAYS      闲置多久自动过期           默认 30 天
+  AI_CTX_TTL_DAYS      闲置多久自动过期           默认 7 天
 
 为什么是这些数（依据当前服务器：1.6G 内存 / 33G 可用盘 / DeepSeek 64K 窗口）：
   - 磁盘：200 用户 × 约 6KB ≈ 1.2MB，可忽略；进程内常驻同样在 MB 级。
@@ -30,7 +30,7 @@ class ContextStore:
     """按用户名保存对话消息列表的小型持久化容器（线程安全）。"""
 
     def __init__(self, path, max_messages=12, max_chars=6000, msg_chars=900,
-                 max_users=200, ttl_days=30):
+                 max_users=200, ttl_days=7):
         self.path = path
         self.max_messages = max(2, int(max_messages))
         self.max_chars = max(200, int(max_chars))

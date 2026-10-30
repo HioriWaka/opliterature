@@ -150,7 +150,7 @@ OPGIRL_LIBRARY_EXTRA_PATH = os.environ.get("OPGIRL_LIBRARY_EXTRA_PATH", _ESSAY_P
 # ──────────────────────────────────────────────────────────────
 # 对话上下文：按用户持久化到 data/contexts.json
 #   容量上限见 context_store.py 顶部说明（默认 12 条 / 6000 字 / 单条 900 字 /
-#   最多 200 用户 / 闲置 30 天过期），全部可用环境变量覆盖。
+#   最多 200 用户 / 闲置 7 天过期），全部可用环境变量覆盖。
 # ──────────────────────────────────────────────────────────────
 CTX = ContextStore(
     os.environ.get("AI_CTX_FILE", os.path.join(_BASE_DIR, "data", "contexts.json")),
@@ -158,7 +158,7 @@ CTX = ContextStore(
     max_chars=int(os.environ.get("AI_CTX_MAX_CHARS", "6000")),
     msg_chars=int(os.environ.get("AI_CTX_MSG_CHARS", "900")),
     max_users=int(os.environ.get("AI_CTX_MAX_USERS", "200")),
-    ttl_days=int(os.environ.get("AI_CTX_TTL_DAYS", "30")),
+    ttl_days=int(os.environ.get("AI_CTX_TTL_DAYS", "7")),
 )
 # 上下文里保留最近几轮的「已推荐书目」用于去重（同一条书 3 轮内不重复给链接）
 REC_DEDUPE_TURNS = int(os.environ.get("AI_REC_DEDUPE_TURNS", "3"))
@@ -751,6 +751,25 @@ def chat():
         return Response(
             json.dumps({"error": "message is required"}, ensure_ascii=False),
             status=400,
+            mimetype="application/json",
+        )
+
+    # 满额熔断：上下文条数或字数任一到上限，就拒绝新提问（code=context_full）。
+    # 旧逻辑是静默丢最旧的整轮；现在改为「先保护、先清空」，用户必须点
+    # 「清空上下文」才能继续。这样历史长度有硬上限，服务端与上游额度都不会
+    # 被单用户的长对话拖垮。_trim 仍保留作为兜底（老数据 / 边界并发）。
+    _ctx_now = CTX.info(username)
+    _lim = _ctx_now["limits"]
+    if (_ctx_now["count"] >= _lim["maxMessages"]
+            or _ctx_now["chars"] >= _lim["maxChars"]):
+        _msg = ("与 OP娘 的对话上下文已满（%d/%d 条 · %d/%d 字），请先点右上角扫帚或输入框上方"
+                "「清空上下文」后继续提问。"
+                % (_ctx_now["count"], _lim["maxMessages"],
+                   _ctx_now["chars"], _lim["maxChars"]))
+        return Response(
+            json.dumps({"error": _msg, "code": "context_full",
+                        "info": _ctx_now}, ensure_ascii=False),
+            status=429,
             mimetype="application/json",
         )
 

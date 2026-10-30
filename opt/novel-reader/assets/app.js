@@ -432,7 +432,10 @@
         <div class="ti-read">${c.index === saved ? '在读 ›' : '阅读 ›'}</div>
       </a>`).join('');
     renderComments();    // 评论区（数据随 /api/data 下发，按时间排序）
-    setDocTitle(D, 0);   // 标签标题 = 作品子页标题
+    // 标签标题 = 作品子页标题。仅当真的处于 /work/ 子页路由时才覆盖：
+    // init() 在首页也会调用 renderDetail 刷新「编辑」按钮显隐，此前会把
+    // 标签页标题错误改成 D（默认第一部作品，如《夏之妖》·作者）。
+    if (/^\/work\//.test(currentPath())) setDocTitle(D, 0);
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
   function estWords(c) {

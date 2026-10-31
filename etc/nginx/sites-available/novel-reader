@@ -12,6 +12,7 @@ server {
         default_type "text/plain";
     }
 
+
     location / {
         return 301 https://www.opliterature.com$request_uri;
     }
@@ -78,6 +79,56 @@ server {
         chunked_transfer_encoding on;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
+    }
+
+    # ── ACGN Tag 大师：/tagbattle/ 前缀反代到本机 127.0.0.1:8087 ──
+    # 后端 APP_BASE=/tagbattle，页面内 /tagbattle/static 与 /tagbattle/api 由模板生成，前后一致
+    location = /tagbattle {
+        return 301 /tagbattle/;
+    }
+
+    location /tagbattle/ {
+        proxy_pass http://127.0.0.1:8087/;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Port  443;
+        proxy_redirect off;
+    }
+
+    # ---- story-relay 写作接龙（8088）----
+    # ── DTC game: /dtc/ prefix reverse proxy to 127.0.0.1:8090 ──
+    location = /dtc {
+        return 301 /dtc/;
+    }
+
+    location /dtc/ {
+        proxy_pass http://127.0.0.1:8090/;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Port  443;
+    }
+
+    location = /storyrelay {
+        return 301 /storyrelay/;
+    }
+    location /storyrelay/ {
+        proxy_pass http://127.0.0.1:8088/;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header X-Forwarded-Port  443;
+        proxy_redirect off;
     }
 
     location / {

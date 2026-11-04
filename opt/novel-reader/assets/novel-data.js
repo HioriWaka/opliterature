@@ -915,11 +915,12 @@ window.NOVEL_DATA = {
       "lastModified": "2026-09-27 14:22:23",
       "meta": "原创",
       "raters": {
-        "u:HiroiWaka": 8
+        "u:HiroiWaka": 8,
+        "u:唯一寒生之平": 10
       },
-      "ratingCount": 1,
+      "ratingCount": 2,
       "ratingEpoch": 1,
-      "ratingSum": 8,
+      "ratingSum": 18,
       "slogan": "谁赔了信仰，谁对自己撒谎，谁喝着最便宜的酒去陪葬",
       "status": "finished",
       "title": "不可幸之死·前传"
@@ -1138,13 +1139,46 @@ window.NOVEL_DATA = {
         "u:ShourdU": 10
       },
       "lastModified": "2026-10-01 22:02:31"
+    },
+    {
+      "author": "零寒心的唯一",
+      "chapters": [
+        {
+          "charCount": 1420,
+          "index": 1,
+          "paraCount": 51,
+          "subtitle": "愚恋",
+          "title": "一"
+        }
+      ],
+      "comments": [],
+      "cover": {
+        "image": "/assets/covers/user-mvwlljen.jpg",
+        "kind": "image",
+        "label": "",
+        "titleColor": "black"
+      },
+      "creator": "唯一寒生之平",
+      "desc": "仅以此书，悼念儿时的一些过往",
+      "id": "user-mvwlljen",
+      "lastModified": "2026-11-01 00:35:13",
+      "meta": "原创",
+      "raters": {
+        "u:唯一寒生之平": 10
+      },
+      "ratingCount": 1,
+      "ratingEpoch": 0,
+      "ratingSum": 10,
+      "slogan": "",
+      "status": "ongoing",
+      "title": "夜蔷薇的亡语"
     }
   ],
   "current": "imp-夏之妖-改",
   "announcement": {
     "title": "站点公告",
-    "content": "哈喽，我们是OP(Orginator&#x27;s Party)文学社。<br>这是我们的创作内容的纯净阅读器，内容会和微信同名公众号&quot;OP文学社&quot;同步更新。<br>OP文学社于2023年10月14日开始正式运营。<div><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"></span></span></span><blockquote><span class=\"c-white\"><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"><span class=\"c-red\">运营此网站的主要</span></span></span><span class=\"c-black\"><span class=\"c-red\">目的是为OP文学社读者提供体验感更好的阅读环境，同时欢迎粉丝或有意向投稿的用户加入粉丝群。<br></span></span></span></span></span></span></span></span></span></span></span><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-black\"><span class=\"c-red\">本网站为非盈利网站，不涉及专业的网络小说创</span></span><span class=\"c-red\">作以及变现的相关内容，欢迎有兴趣进行轻小说创作的同好或ACGN爱好者加入。</span></span></span></span></span></span></blockquote><div><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-red\"><span class=\"c-black\">相关联B站账号:莳轩拾雨uid455065934</span></span></span></span></span></span></span></div>微信:​<img src=\"/assets/ann/3007151438eccdf6.png\">​QQ：<div><img src=\"/assets/ann/88bb92842d4ec53b.png\"></div></div>",
-    "updatedAt": "2026-10-30 21:39"
+    "content": "哈喽，我们是OP(Orginator&#x27;s Party)文学社。<br>这是我们的创作内容的纯净阅读器，内容会和微信同名公众号&quot;OP文学社&quot;同步更新。<br>OP文学社于2023年10月14日开始正式运营。<div><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"></span></span></span><blockquote><span class=\"c-white\"><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"><span class=\"c-red\">运营此网站的主要</span></span></span><span class=\"c-black\"><span class=\"c-red\">目的是为OP文学社读者提供体验感更好的阅读环境，同时欢迎粉丝或有意向投稿的用户加入粉丝群。<br></span></span></span></span></span></span></span></span></span></span></span><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-black\"><span class=\"c-red\">本网站为非盈利网站，不涉及专业的网络小说创</span></span><span class=\"c-red\">作以及变现的相关内容，欢迎有兴趣进行轻小说创作的同好或ACGN爱好者加入。</span></span></span></span></span></span></blockquote><div><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-red\"><span class=\"c-black\">相关联B站账号:莳轩拾雨uid455065934</span></span></span></span></span></span></span></div>微信:​</div><img src=\"/assets/ann/fa9ca2768b10ca19.png\"><div>​QQ：<div><img src=\"/assets/ann/88bb92842d4ec53b.png\"></div></div>",
+    "updatedAt": "2026-11-04 15:18"
   },
   "initialAdmins": [
     "dmrnkmtt5vs1fe8ds",

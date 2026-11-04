@@ -2456,6 +2456,13 @@
     // 读取服务端会话中的登录态（账号角色），并据此派生本地写权限标志
     await SKD.me();
     ADMIN = canWriteSite();
+    // 深链（/work/<id>，如从 OP娘 问答页的书名链接进入）在上方 pfRoute() 时就已渲染详情页，
+    // 那时 session 还没换成登录态，评论区与评分区按「游客」渲染后会一直停留（2468 行对
+    // deepWork 有意跳过 renderDetail，避免重置滚动位置）。这里拿到 AUTH 后补一次重渲染：
+    // 只重建这两个依赖登录态的区块，不碰正文、不动滚动位置。
+    if (deepWork && D) {
+      try { renderComments(); renderRatingBlock(); } catch (e) {}
+    }
     // 读取评分开放配置（决定是否向非管理员展示评分控件）
     RATING_OPEN = (await SKD.getRatingConfig()).open || false;
     syncRatedLocks();   // 初始化即比对服务端 epoch，释放已被清空作品的本地锁

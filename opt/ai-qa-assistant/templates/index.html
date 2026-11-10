@@ -141,9 +141,14 @@
       mask-image: linear-gradient(to left, rgba(0,0,0,.85) 0%, rgba(0,0,0,.38) 46%, transparent 78%);
     }
     body.opgirl .bg-art { opacity: .92; }
-    /* 暗色主题：反转线稿（白底→黑、墨线→浅色），screen 让黑底消失、线条浮现 */
+    /* 暗色主题：新立绘是彩色插画，不再反色（invert/screen 是旧线稿的做法，
+       会把色调整个翻转）。保持与亮色一致的原始色调，仅降低不透明度，
+       让立绘在暗背景上更透、更收敛，不抢对话内容的视觉焦点。 */
     :root[data-theme="dark"] body.opgirl .bg-art {
-      opacity: .30; filter: invert(1); mix-blend-mode: screen;
+      opacity: .40; filter: none; mix-blend-mode: normal;
+      /* 径向蒙版：以右下角（立绘所在角落）为中心向四周渐隐，暗色下四周无硬边 */
+      -webkit-mask-image: radial-gradient(115% 115% at 100% 100%, rgba(0,0,0,.92) 0%, rgba(0,0,0,.42) 45%, transparent 74%);
+      mask-image: radial-gradient(115% 115% at 100% 100%, rgba(0,0,0,.92) 0%, rgba(0,0,0,.42) 45%, transparent 74%);
     }
     /* 底部渐隐，衔接输入区并压住图片边缘水印 */
     .bg-art::after {

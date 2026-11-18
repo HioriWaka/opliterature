@@ -664,7 +664,7 @@ img { display: block; max-width: 100%; }
   .detail-rating .dr-avg { font-size: 22px; }
   .detail-rating .dr-avg.none { font-size: 16px; }
   .detail-rating .dr-count, .detail-rating .dr-label { font-size: 12px; }
-  .detail-rating .rate-btn { width: 30px; height: 30px; font-size: 13px; }
+  .detail-rating .rate-btn { width: 40px; height: 40px; font-size: 14px; }
   .detail-rating .rate-clear-btn { height: 30px; padding: 0 12px; font-size: 12px; }
 
   /* ---- 目录列表：移动端单列 ---- */
@@ -690,7 +690,7 @@ img { display: block; max-width: 100%; }
   /* ---- 站点公告：移动端改为顶部小条（不遮挡内容，点击展开浮窗）---- */
   .ann-widget {
     top: 58px; right: auto; left: 10px; bottom: auto;
-    width: auto; max-width: calc(100vw - 20px);
+    width: auto; max-width: calc(100% - 20px);
     padding: 7px 12px; border-radius: 22px;
     display: flex; align-items: center; gap: 7px;
     background: color-mix(in srgb, var(--surface) 90%, transparent);
@@ -1524,9 +1524,21 @@ a.toc-item { text-decoration: none; color: inherit; }
   /* 设置面板：窄屏贴边，避免固定 300px 溢出 */
   .settings-pop {
     top: 58px; right: 10px;
-    width: calc(100vw - 20px); max-width: 320px; padding: 18px;
+    width: calc(100% - 20px); max-width: 320px; padding: 18px;
   }
   .brand { min-width: 0; }
   .brand .name { white-space: nowrap; }
+}
+
+/* ---------- 超窄屏（iPhone SE 一代 / 小屏安卓）----------
+   此处仍保持书架两列（改成单列会让封面变成一整屏，失去"书架"的观感），
+   但把封面内的竖排书名缩小 —— 书名是 writing-mode: vertical-rl 的，一个字
+   占一行，22px 字号在 140px 宽的卡片里，七个字就会溢出封面底部。 */
+@media (max-width: 400px) {
+  .shelf-grid { gap: 16px 12px; }
+  .book-cover .cv-inner { padding: 10px; }
+  .book-cover .cv-crest { width: 26px; height: 15px; margin-bottom: 8px; }
+  .book-cover .cv-title { font-size: 19px; letter-spacing: 2px; }
+  .book-cover .cv-en { bottom: 8px; font-size: 7px; letter-spacing: 1px; }
 }
 

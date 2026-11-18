@@ -42,9 +42,15 @@
     return null;
   }
 
+  // 页面底色：与 palette.css 的 --bg 保持一致。移动端地址栏、iOS 状态栏
+  // 用它上色，不跟着主题走的话切到深色时顶上会留一条刺眼的白条。
+  var BGC = { light: "#F4F2EC", dark: "#0E141B" };
+
   function apply(t) {
     t = VALID[t] ? t : "light";
     document.documentElement.setAttribute("data-theme", t);
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute("content", BGC[t]);
     return t;
   }
 

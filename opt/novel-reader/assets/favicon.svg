@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OP文学社">
+  <!-- 与站内顶栏 crest 同形：一枚菱形徽记 + 竖线 + 底点。
+       用 #556F8C（--accent）在浅色标签栏上清晰；系统为深色时换成 --accent 的深色值。 -->
+  <style>
+    .s { stroke: #556F8C; }
+    .d { fill: #556F8C; }
+    @media (prefers-color-scheme: dark) {
+      .s { stroke: #7FA6CC; }
+      .d { fill: #7FA6CC; }
+    }
+  </style>
+  <g class="s" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 4l9 9v12l-9 9-9-9V13z"/>
+    <path d="M32 34v12"/>
+  </g>
+  <circle class="d" cx="32" cy="52" r="3.6"/>
+</svg>

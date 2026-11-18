@@ -3,15 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#F4F2EC">
+  <meta name="description" content="和站内藏书的 AI 助手聊两句：问问某部作品的设定、人物或伏笔。">
   <title>AI 问答助手 · OP文学社</title>
   <!-- 字体与主站一致：Noto Serif SC（标题/正文衬线）+ Inter（UI） -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/palette.css?v=1">
+  <link rel="stylesheet" href="/assets/palette.css?v=2">
   <link rel="stylesheet" href="/assets/sitenav.css?v=1">
   <!-- 全站主题：必须同步执行（不加 defer），在解析 body 前就把 data-theme 定好，
        否则会先按浅色绘制一帧再跳成深色。四站共用 localStorage['skd_theme']。 -->
-  <script src="/assets/theme.js?v=1"></script>
+  <script src="/assets/theme.js?v=2"></script>
   <style>
     /* ===== 视觉语言取自 OP 文学社阅读器（清冷文学） ===== */
     /* 颜色变量不在这里定义。四站配色基线统一在 /assets/palette.css，
@@ -271,6 +274,8 @@
     }
     .rec-nav[data-dir="-1"] { left: 0; }
     .rec-nav[data-dir="1"] { right: 0; }
+    /* 触控热区：视觉上仍是 30px，可点区域撑到 44px（iOS HIG 建议值）。 */
+    .rec-nav::after { content: ""; position: absolute; inset: -7px; }
     .rec-nav:hover { opacity: 1; color: var(--accent); border-color: var(--accent); }
     .rec-nav[data-dir="-1"]:hover { transform: translateY(-50%) translateX(-2px); }
     .rec-nav[data-dir="1"]:hover { transform: translateY(-50%) translateX(2px); }

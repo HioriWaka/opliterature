@@ -26,7 +26,7 @@ button { font-family: var(--sans); }
 /* ---------- 顶栏 ---------- */
 .topbar {
   position: sticky; top: 0; z-index: 50; display: flex; align-items: center;
-  justify-content: space-between; padding: 16px 40px;
+  justify-content: space-between; padding: 18px 40px;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: blur(14px); border-bottom: 1px solid var(--line);
 }
@@ -234,7 +234,7 @@ button { font-family: var(--sans); }
 .net-dot.is-more:hover { color: var(--accent); border-color: var(--accent); }
 
 .net-pop {
-  position: absolute; width: 324px; background: var(--surface); border: 1px solid var(--line);
+  position: absolute; width: min(324px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--line);
   border-radius: 14px; box-shadow: var(--shadow-lg); padding: 14px 16px 13px;
   z-index: 30; animation: popIn .18s cubic-bezier(.2,.8,.2,1);
 }

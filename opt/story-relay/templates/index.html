@@ -3,14 +3,16 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#F4F2EC">
 <meta name="app-base" content="{{ app_base }}">
 <title>故事接龙 · Story Relay</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/palette.css?v=1">
-<link rel="stylesheet" href="{{ app_base }}/static/style.css?v=18">
+<link rel="stylesheet" href="/assets/palette.css?v=2">
+<link rel="stylesheet" href="{{ app_base }}/static/style.css?v=19">
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
-<script src="/assets/theme.js?v=1"></script>
+<script src="/assets/theme.js?v=2"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
 </head>
 <body>
@@ -40,7 +42,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
     </button>
     <button class="btn sm" id="authBtn" onclick="App.openAuth()">登录 / 注册</button>
-    <button class="btn sm" id="meBtn" onclick="App.goProfileMe()" style="display:none"></button>
+    <button class="btn sm" id="meBtn" onclick="App.goProfileMe()" style="display:none" aria-label="我的主页" title="我的主页"></button>
   </div>
 </header>
 

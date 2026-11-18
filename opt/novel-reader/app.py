@@ -89,6 +89,8 @@ ASSET_FILES = {
     "stylecheck.js", "stylecheck.css",
     # 四站公用的配色基线与主题脚本（主站 / 文风鉴定 / 写作接龙 / AI 问答 都引用）
     "palette.css", "theme.js",
+    # 站点图标：四站的 <head> 都指向这一份（子站从主站根路径取）
+    "favicon.svg",
 }
 # assets/ 下允许直出的子目录及其扩展名：封面图、公告图、作品正文
 ASSET_DIRS = {

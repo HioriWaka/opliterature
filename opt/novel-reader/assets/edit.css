@@ -1,7 +1,11 @@
 /* ===== 文章编辑页 ===== */
 .edit-shell {
   display: grid; grid-template-columns: 300px 1fr;
-  height: calc(100vh - 75px); min-height: 0;
+  /* 用 dvh 而不是 vh：iOS Safari 的 100vh 取的是"工具栏收起时"的高度，
+     比实际可视区高，会把编辑区底部的工具栏顶出屏幕。先写 vh 给老浏览器兜底，
+     再用 dvh 覆盖（不支持 dvh 的浏览器会忽略第二行）。 */
+  height: calc(100vh - 75px);
+  height: calc(100dvh - 75px); min-height: 0;
 }
 .edit-side {
   border-right: 1px solid var(--line);

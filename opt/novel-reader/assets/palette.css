@@ -31,20 +31,28 @@
   --surface:       #FFFFFF;
   --surface-2:     #F7F5EF;
 
-  --ink:           #23292E;
-  --ink-2:         #4A5158;
-  --ink-3:         #8A9099;
+  /* 三级文字。原 #8A9099 在 #F4F2EC 上只有 2.87 对比度，达不到 WCAG AA
+     的 4.5，而这正好是时间戳、字数、表单说明、占位符的通用色。压到
+     #666B73 后是 4.79，肉眼几乎看不出差别，但小字从"要凑近看"变成可读。 */
+  --ink:           #23292E;   /* 13.14 */
+  --ink-2:         #4A5158;   /*  7.19 */
+  --ink-3:         #666B73;   /*  4.79 */
 
   --line:          #E3DFD4;
   --line-strong:   #CFC9BA;
 
-  --accent:        #5B7A99;   /* 雪原冷蓝 */
+  /* 主色。原 #5B7A99 是 4.00，未达 AA；#556F8C 是 4.64，白字压在上面
+     也有 5.20（原来是 4.55，擦边）。色相一致，只是稳了一档。 */
+  --accent:        #556F8C;   /* 4.64 / 白字于其上 5.20 */
   --accent-soft:   #A9BFD3;
-  --gold:          #B08A4A;
-  --danger:        #C0392B;
+  /* 金色用于收藏星与状态徽标。原 #B08A4A 只有 2.85，压到 #84612D
+     后 5.03、白字于其上 5.63 —— 收藏星选中态是白字压金底，两个方向都够用了。 */
+  --gold:          #84612D;   /* 5.03 / 白字于其上 5.63 */
+  --danger:        #C0392B;   /* 4.86 */
   /* 语义色：成功 / 在线。AI 问答的服务状态指示灯用它，
-     此前那里直接写死 #4ade80（偏荧光绿），与全站冷调不搭。 */
-  --ok:            #2E8B57;
+     此前那里直接写死 #4ade80（偏荧光绿），与全站冷调不搭。
+     原 #2E8B57 只有 3.79，压到 #2A7A4C 是 4.71。 */
+  --ok:            #2A7A4C;   /* 4.71 */
 
   --shadow:        0 8px 40px rgba(91,122,153,0.10);
   --shadow-lg:     0 20px 60px rgba(35,41,46,0.14);
@@ -76,9 +84,11 @@
   --surface:       #18212B;
   --surface-2:     #1E2833;
 
+  /* 深色下的三级文字原为 #6E7A88：在页面底色上是 4.23（擦边），
+     落到 --surface-2 卡片内只剩 3.41。提到 #8896A6 后分别是 6.13 / 4.95。 */
   --ink:           #E6EAF0;
   --ink-2:         #B4BDC8;
-  --ink-3:         #6E7A88;
+  --ink-3:         #8896A6;   /* 6.13 / 面2 4.95 */
 
   --line:          #26313D;
   --line-strong:   #33404E;
@@ -86,7 +96,9 @@
   --accent:        #7FA6CC;
   --accent-soft:   #3C556E;
   --gold:          #C9A45E;
-  --danger:        #E0574B;
+  /* 暗色报错红原为 #E0574B：在 --surface-2 卡片内只有 4.01，不达 AA；
+     提到 #EC6E62 后是 4.96（页面底色上 6.15）。 */
+  --danger:        #EC6E62;   /* 6.15 / 面2 4.96 */
   --ok:            #55B37F;
 
   --shadow:        0 8px 40px rgba(0,0,0,0.35);
@@ -113,4 +125,52 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* ============================================================
+   以下是与配色无关、但四站共用的可用性基线
+   ============================================================ */
+
+/* ---------- 键盘焦点 ----------
+   全站有 16 处 outline: none（各站的输入框、按钮），本意是去掉鼠标点击后
+   的方框，但连带把键盘焦点也抹掉了 —— 用 Tab 走一遍完全看不到自己停在哪。
+   :focus-visible 只在键盘/辅助设备触发时命中，鼠标点击不会出现。 */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- 减少动态效果 ----------
+   主站有 .5s 的主题过渡、浮层动画、按钮 transform 反馈。前庭功能敏感的用户
+   在系统里开了"减少动态效果"后，这些应该停下来。 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- 触控热区 ----------
+   移动端这几个图标按钮只有 27~34px，手指点不准（iOS HIG 建议 44×44）。
+   这里不动视觉尺寸，只用透明伪元素把可点区域撑大，版式不会变。
+   注意：星级评分不在此列 —— 它们紧挨着排列，撑热区会导致点不准"第几颗"。 */
+.icon-btn, .admin-btn, .tts-btn, .modal-close { position: relative; }
+.icon-btn::after, .admin-btn::after, .tts-btn::after, .modal-close::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+/* ---------- 移动端输入控件字号 ----------
+   iOS Safari 在 input/textarea/select 的 font-size < 16px 时，一聚焦就把整页
+   放大，而且失焦后不会自动缩回（本站在 viewport 里没有锁缩放，这点是对的）。
+   各处原本是 12~15px，散落在 7 条不同层级的规则里，逐个改容易漏，统一顶到 16。 */
+@media (max-width: 760px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }

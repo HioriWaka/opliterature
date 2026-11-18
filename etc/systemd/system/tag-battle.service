@@ -1,0 +1,29 @@
+[Unit]
+Description=Tag Battle (Flask, port 8087)
+After=network.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/tag-battle
+
+# 关键变量（全在此文件里，不写进仓库）：
+#   SECRET_KEY=<64 位随机 hex>          会话签名密钥
+#   ADMIN_PASSWORD_HASH=<scrypt 哈希>   管理员口令（set ADMIN_PASSWORD 亦可，二选一）
+#   TAGBATTLE_DB=/var/lib/tag-battle/tags.db
+#   COOKIE_SECURE=1
+EnvironmentFile=-/etc/op-secrets/tag-battle.env
+
+ExecStart=/usr/bin/python3 app.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

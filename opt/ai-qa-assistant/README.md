@@ -50,14 +50,15 @@ cp .env.example .env
 
 # 3. 启动
 python app.py
-#   默认监听 http://0.0.0.0:5000
+#   默认监听 http://127.0.0.1:5077（与 nginx 的 /qa/ 反代目标一致）
 ```
 
-浏览器打开 `http://<服务器IP>:5000` 即可使用。
+浏览器打开 `http://<服务器IP>:5077` 即可使用。
 
 > 生产环境建议用 gunicorn 等 WSGI 服务器托管，例如：
-> `gunicorn -w 1 -b 0.0.0.0:5000 app:app`
-> 注意：藏书在进程启动时一次性解析，多 worker 会各自解析一次，属正常开销。
+> `gunicorn -w 4 -b 127.0.0.1:5077 app:app`
+> 对话上下文已改为「文件即真相 + 跨进程文件锁」，多 worker 并发写不会再互相覆盖，
+> 因此 `-w` 可以大于 1。藏书仍在进程启动时一次性解析，多 worker 会各自解析一次，属正常开销。
 
 ## 配置说明（.env）
 
@@ -70,7 +71,10 @@ python app.py
 | `MAX_TOKENS` | 单次回答最大 token | `2048` |
 | `TEMPERATURE` | 采样温度 | `0.7` |
 | `API_TIMEOUT` | 上游请求超时（秒） | `60` |
-| `PORT` | 监听端口 | `5000` |
+| `PORT` | 监听端口 | `5077` |
+| `MAX_MESSAGE_CHARS` | 单条提问最大字数 | `2000` |
+| `RATE_LIMIT_PER_MIN` | 每账号每分钟提问上限 | `6` |
+| `MAX_BODY_BYTES` | 请求体字节上限 | `1048576` |
 | `OPGIRL_LIBRARY_PATH` | 长篇小说合集路径 | 见文件内默认 |
 | `OPGIRL_LIBRARY_EXTRA_PATH` | 随笔/短篇合集路径 | 见文件内默认 |
 
@@ -106,7 +110,7 @@ python app.py
 | `AI_CTX_MAX_CHARS` | 单用户上下文总字数上限 | `6000` |
 | `AI_CTX_MSG_CHARS` | 单条消息入库前截断长度 | `900` |
 | `AI_CTX_MAX_USERS` | 最多保存的用户数（超出按最近活跃淘汰） | `200` |
-| `AI_CTX_TTL_DAYS` | 闲置多少天自动过期 | `30` |
+| `AI_CTX_TTL_DAYS` | 闲置多少天自动过期 | `7` |
 | `AI_CTX_FILE` | 存储文件路径 | `data/contexts.json` |
 | `AI_REC_DEDUPE_TURNS` | 同一本书多少轮内不重复给链接 | `3` |
 

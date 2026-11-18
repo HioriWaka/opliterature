@@ -12,6 +12,8 @@ import secrets
 import html as html_module
 import re
 import json
+import threading
+import time
 from datetime import datetime, timezone
 
 from flask import Flask, request, jsonify, g, send_from_directory, Response, render_template
@@ -19,13 +21,37 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from html.parser import HTMLParser
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "story_relay.db")
+# 允许用环境变量把数据库挪到仓库外（部署时放 /var/lib/story-relay/ 更安全，
+# 也不会让 *.db 落进代码目录被误提交）
+DB_PATH = os.environ.get("STORYRELAY_DB") or os.path.join(BASE_DIR, "story_relay.db")
 COVER_DIR = os.path.join(BASE_DIR, "static", "uploads", "covers")
 IMG_EXT = {"png": "png", "jpg": "jpg", "jpeg": "jpg", "webp": "webp", "gif": "gif"}
 COVER_MAX_BYTES = 6 * 1024 * 1024
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
-app.config["SECRET_KEY"] = os.environ.get("SR_SECRET", secrets.token_hex(24))
+# 原实现 secrets.token_hex(24) 作为默认值意味着每次重启所有登录态失效；
+# 现在要求显式配置，缺失时生成一次并写进文件，重启后继续沿用。
+_SR_SECRET = (os.environ.get("SR_SECRET") or "").strip()
+if not _SR_SECRET:
+    _secret_file = os.path.join(BASE_DIR, ".sr_secret")
+    try:
+        with open(_secret_file, "r", encoding="utf-8") as _fh:
+            _SR_SECRET = _fh.read().strip()
+    except OSError:
+        _SR_SECRET = ""
+    if not _SR_SECRET:
+        _SR_SECRET = secrets.token_hex(32)
+        _tmp = _secret_file + ".tmp"
+        try:
+            with open(_tmp, "w", encoding="utf-8") as _fh:
+                _fh.write(_SR_SECRET)
+            os.replace(_tmp, _secret_file)
+            os.chmod(_secret_file, 0o600)
+        except OSError:
+            pass
+app.config["SECRET_KEY"] = _SR_SECRET
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 # ---------------------------------------------------------------------------
 # 子路径部署（APP_BASE，如 /storyrelay）
@@ -44,17 +70,71 @@ def _inject_app_base():
 # 主站（novel-reader）账号核验端点：同机内网互调，默认 8086
 MAIN_SITE_ME = os.environ.get("MAIN_SITE_ME", "http://127.0.0.1:8086/api/me")
 
+# 主站登录态核验结果缓存（Cookie 头 -> 用户名），避免每个请求都同步打一次主站。
+MAIN_CACHE_TTL = float(os.environ.get("MAIN_SITE_CACHE_TTL") or 60.0)
+_MAIN_CACHE = {}
+_MAIN_CACHE_LOCK = threading.Lock()
+
+# 本地 token 有效期（天）。原来 tokens 表没有过期字段，签发后永久有效，
+# 一旦 token 从 localStorage 泄露就永远可用。
+TOKEN_TTL_DAYS = int(os.environ.get("SR_TOKEN_TTL_DAYS") or 30)
+
+
+def issue_token(db, user_id):
+    token = secrets.token_hex(24)
+    db.execute(
+        "INSERT INTO tokens (token, user_id, created_at, expires_at) VALUES (?,?,?,?)",
+        (token, user_id, now_iso(), time.time() + TOKEN_TTL_DAYS * 86400),
+    )
+    return token
+
+
+# 认证限流：按「动作+账号+IP」滑动窗口，防止撞库与 CPU 打满
+_AUTH_LOCK = threading.Lock()
+_AUTH_HITS = {}
+_AUTH_WINDOW = 300.0
+_AUTH_MAX = 10
+
+
+def _client_ip():
+    fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return fwd or request.remote_addr or "-"
+
+
+def _auth_rate_limited(key):
+    now = time.time()
+    with _AUTH_LOCK:
+        hits = [t for t in _AUTH_HITS.get(key, []) if now - t < _AUTH_WINDOW]
+        if len(_AUTH_HITS) > 2000:
+            for k in [k for k, v in _AUTH_HITS.items() if not v or now - v[-1] > _AUTH_WINDOW]:
+                _AUTH_HITS.pop(k, None)
+        if len(hits) >= _AUTH_MAX:
+            _AUTH_HITS[key] = hits
+            return int(_AUTH_WINDOW - (now - hits[0])) + 1
+        hits.append(now)
+        _AUTH_HITS[key] = hits
+        return 0
+
 # ---------------------------------------------------------------------------
 # 数据库
 # ---------------------------------------------------------------------------
 
+DB_TIMEOUT = float(os.environ.get("DB_TIMEOUT") or 10.0)
+
+
 def get_db():
     db = getattr(g, "_db", None)
     if db is None:
-        db = g._db = sqlite3.connect(DB_PATH)
+        # 原实现只有 foreign_keys：并发写会 "database is locked"（默认 5 秒）后变 500。
+        # WAL 让读不被写阻塞，busy_timeout 让写等而不是直接报错。
+        db = g._db = sqlite3.connect(DB_PATH, timeout=DB_TIMEOUT)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA busy_timeout = %d" % int(DB_TIMEOUT * 1000))
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA synchronous = NORMAL")
     return db
+
 
 @app.teardown_appcontext
 def close_db(exc):
@@ -62,9 +142,17 @@ def close_db(exc):
     if db is not None:
         db.close()
 
+
 def init_db():
-    db = sqlite3.connect(DB_PATH)
+    """幂等初始化。模块导入时就会被调用（见文件末尾），不再依赖 __main__。
+
+    原实现只在 `if __name__ == "__main__":` 里调 init_db()，一旦换成
+    gunicorn/uwsgi 之类的 WSGI 入口，所有查询都会 no such table，
+    且「第一个账号是管理员」的规则也永远不生效。
+    """
+    db = sqlite3.connect(DB_PATH, timeout=DB_TIMEOUT)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode = WAL")
     db.executescript(SCHEMA)
     # 轻量迁移：nodes.updated_at（分支编辑标记，老库补列）
     cols = [r[1] for r in db.execute("PRAGMA table_info(nodes)").fetchall()]
@@ -74,9 +162,18 @@ def init_db():
     ucols = [r[1] for r in db.execute("PRAGMA table_info(users)").fetchall()]
     if "is_admin" not in ucols:
         db.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
-    # 初始管理员：种子建的第一个账号 demo（id=1）。如需换人：UPDATE users SET is_admin=1 WHERE username='xxx'
-    db.execute("UPDATE users SET is_admin=1 WHERE id=1")
+    # 轻量迁移：tokens.expires_at（会话过期，老库补列）
+    tcols = [r[1] for r in db.execute("PRAGMA table_info(tokens)").fetchall()]
+    if "expires_at" not in tcols:
+        db.execute("ALTER TABLE tokens ADD COLUMN expires_at REAL")
     db.commit()
+    # 初始管理员：种子建的第一个账号 demo（id=1）。如需换人：UPDATE users SET is_admin=1 WHERE username='xxx'
+    # 注意：只在「还没有任何管理员」时执行，否则把 id=1 写死会让后来被删号后重注册的
+    # 用户自动获得管理员权限。
+    has_admin = db.execute("SELECT 1 FROM users WHERE is_admin=1 LIMIT 1").fetchone()
+    if not has_admin:
+        db.execute("UPDATE users SET is_admin=1 WHERE id=1")
+        db.commit()
     # 仅在数据库为空时灌入演示数据
     cur = db.execute("SELECT COUNT(*) AS c FROM users")
     if cur.fetchone()["c"] == 0:
@@ -98,6 +195,7 @@ CREATE TABLE IF NOT EXISTS tokens (
     token      TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL,
     created_at TEXT NOT NULL,
+    expires_at REAL,                                 -- Unix 时间戳；NULL = 不过期（老 token）
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS stories (
@@ -334,19 +432,39 @@ def now_iso():
 
 def main_site_username():
     """读取入站 Cookie 头，转发给主站 /api/me 核验登录态（服务端可信，不信任客户端自报）。
-    命中返回主站用户名，否则 None。任何异常（主站未启动/超时）都静默降级。"""
+    命中返回主站用户名，否则 None。任何异常（主站未启动/超时）都静默降级。
+
+    结果按 Cookie 头做 60 秒短缓存：原来每个带主站 Cookie 的请求都要新建一条
+    连接到主站并阻塞最多 3 秒，一次页面加载里几十个 API 就是几十次串行往返，
+    主站一卡整页就跟着卡。缓存的是「Cookie → 用户名」的映射，键是完整的
+    Cookie 头，不跨越用户，所以不会串号；主站登出后最多滞后 TTL。
+    """
     cookie = request.headers.get("Cookie", "")
     if not cookie:
         return None
+    now = time.time()
+    hit = _MAIN_CACHE.get(cookie)
+    if hit is not None:
+        name, exp = hit
+        if exp > now:
+            return name
+        _MAIN_CACHE.pop(cookie, None)
+    name = None
     try:
         import urllib.request
         req = urllib.request.Request(MAIN_SITE_ME, headers={"Cookie": cookie})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=3) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return data.get("username") or None
+        name = data.get("username") or None
     except Exception:
+        # 主站不可用时不要写入缓存，否则故障会被放大成一个 TTL 的窗口
         return None
+    with _MAIN_CACHE_LOCK:
+        if len(_MAIN_CACHE) > 2000:
+            _MAIN_CACHE.clear()
+        _MAIN_CACHE[cookie] = (name, now + MAIN_CACHE_TTL)
+    return name
 
 def ensure_main_user(username):
     """按主站用户名在本库 upsert 用户（首次自动建档）。密码哈希用随机值——
@@ -370,11 +488,22 @@ def current_user():
     token = request.headers.get("X-Auth-Token") or request.cookies.get("sr_token")
     if token:
         row = get_db().execute(
-            "SELECT u.* FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?",
+            "SELECT u.*, t.expires_at AS _exp FROM tokens t JOIN users u ON u.id=t.user_id "
+            "WHERE t.token=?",
             (token,),
         ).fetchone()
         if row:
-            return row
+            # token 过期即当作未登录（老 token 的 expires_at 为 NULL，视为不过期）
+            exp = row["_exp"]
+            if exp is not None and exp < time.time():
+                try:
+                    db = get_db()
+                    db.execute("DELETE FROM tokens WHERE token=?", (token,))
+                    db.commit()
+                except sqlite3.Error:
+                    pass
+            else:
+                return row
     # 每个请求只向主站核验一次
     if not getattr(g, "_main_checked", False):
         g._main_checked = True
@@ -412,6 +541,9 @@ def avatar_color_for(name):
 
 @app.route("/api/auth/register", methods=["POST"])
 def api_register():
+    wait = _auth_rate_limited("reg:" + _client_ip())
+    if wait:
+        return jsonify({"error": "注册太频繁，请 %d 秒后再试" % wait}), 429
     data = request.get_json(force=True, silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
@@ -430,40 +562,45 @@ def api_register():
          "", avatar_color_for(username), now_iso()),
     )
     uid = cur.lastrowid
-    token = secrets.token_hex(24)
-    db.execute("INSERT INTO tokens (token, user_id, created_at) VALUES (?,?,?)",
-               (token, uid, now_iso()))
+    token = issue_token(db, uid)
     db.commit()
     return jsonify({"token": token, "user": user_json(db.execute(
         "SELECT * FROM users WHERE id=?", (uid,)).fetchone())})
+
 
 @app.route("/api/auth/login", methods=["POST"])
 def api_login():
     data = request.get_json(force=True, silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
+    key = "login:%s@%s" % (username, _client_ip())
+    wait = _auth_rate_limited(key)
+    if wait:
+        return jsonify({"error": "尝试太频繁，请 %d 秒后再试" % wait}), 429
     db = get_db()
     u = db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
     if not u or not check_password_hash(u["password_hash"], password):
         return jsonify({"error": "用户名或密码错误"}), 401
-    token = secrets.token_hex(24)
-    db.execute("INSERT INTO tokens (token, user_id, created_at) VALUES (?,?,?)",
-               (token, u["id"], now_iso()))
+    token = issue_token(db, u["id"])
     db.commit()
+    with _AUTH_LOCK:
+        _AUTH_HITS.pop(key, None)
     return jsonify({"token": token, "user": user_json(u)})
+
 
 @app.route("/api/auth/main", methods=["POST"])
 def api_auth_main():
     """主站账号一键同步：服务端核验主站 session Cookie，命中则签发本地 token。
     未命中返回 401，前端据此引导用户先去主站登录。"""
+    wait = _auth_rate_limited("main:" + _client_ip())
+    if wait:
+        return jsonify({"error": "请求太频繁，请 %d 秒后再试" % wait, "main_site": True}), 429
     mu = main_site_username()
     if not mu:
         return jsonify({"error": "未检测到主站登录态，请先在主站登录", "main_site": True}), 401
     u = ensure_main_user(mu)
     db = get_db()
-    token = secrets.token_hex(24)
-    db.execute("INSERT INTO tokens (token, user_id, created_at) VALUES (?,?,?)",
-               (token, u["id"], now_iso()))
+    token = issue_token(db, u["id"])
     db.commit()
     return jsonify({"token": token, "user": user_json(u), "source": "main"})
 
@@ -818,9 +955,13 @@ def api_add_node(sid):
     if err:
         return err, code
     db = get_db()
-    story = db.execute("SELECT id FROM stories WHERE id=?", (sid,)).fetchone()
+    # 原实现只 SELECT id，从不看 status：故事被标记「完结」后仍可无限续写，
+    # 状态字段完全是装饰。这里真正拦下来。
+    story = db.execute("SELECT id, status FROM stories WHERE id=?", (sid,)).fetchone()
     if not story:
         return jsonify({"error": "接龙不存在"}), 404
+    if (story["status"] or "ongoing") == "finished":
+        return jsonify({"error": "该接龙已完结，不能再续写"}), 409
     data = request.get_json(force=True, silent=True) or {}
     parent_id = data.get("parent_id")
     content_html = sanitize_html(data.get("content_html") or "")
@@ -904,20 +1045,32 @@ def api_edit_node(nid):
         return jsonify({"error": "分支不存在"}), 404
     if n["author_id"] != u["id"]:
         return jsonify({"error": "只有分支作者可以编辑"}), 403
-    if foreign_descendant_count(db, nid, u["id"]):
-        return jsonify({"error": "该分支下已有其他人的续写，不能再编辑"}), 403
     data = request.get_json(force=True, silent=True) or {}
     content_html = sanitize_html(data.get("content_html") or "")
     content_text = strip_tags(content_html)
     if not content_text or len(content_text) < 2:
         return jsonify({"error": "内容至少 2 个字"}), 400
-    db.execute("UPDATE nodes SET content_html=?, content_text=?, updated_at=? WHERE id=?",
-               (content_html, content_text, now_iso(), nid))
+    # 原子化：原来先 foreign_descendant_count() 再 UPDATE，两步之间有窗口，
+    # 别人此时插入一条续写，仍能把带他人续写的分支改掉。
+    # 现在把「没有他人续写」作为 UPDATE 的 WHERE 条件，判定与写入同一条语句。
+    cur = db.execute(
+        "UPDATE nodes SET content_html=?, content_text=?, updated_at=? "
+        "WHERE id=? AND author_id=? AND NOT EXISTS ("
+        "  WITH RECURSIVE sub(id, author_id) AS ("
+        "    SELECT id, author_id FROM nodes WHERE parent_id=? "
+        "    UNION ALL "
+        "    SELECT n2.id, n2.author_id FROM nodes n2 JOIN sub s ON n2.parent_id=s.id"
+        "  ) SELECT 1 FROM sub WHERE author_id != ? LIMIT 1)",
+        (content_html, content_text, now_iso(), nid, u["id"], nid, u["id"]),
+    )
     db.commit()
+    if cur.rowcount == 0:
+        return jsonify({"error": "该分支下已有其他人的续写，不能再编辑"}), 403
     return jsonify({"ok": True, "node": {
         "id": nid, "content_html": content_html,
         "preview": plain_preview(content_text), "updated_at": now_iso(), "edited": True,
     }})
+
 
 @app.route("/api/nodes/<int:nid>", methods=["DELETE"])
 def api_delete_node(nid):
@@ -931,11 +1084,20 @@ def api_delete_node(nid):
         return jsonify({"error": "分支不存在"}), 404
     if n["author_id"] != u["id"]:
         return jsonify({"error": "只有分支作者可以删除"}), 403
-    kids = db.execute("SELECT COUNT(*) AS c FROM nodes WHERE parent_id=?", (nid,)).fetchone()["c"]
-    if kids:
-        return jsonify({"error": f"该分支下还有 {kids} 条续写，无法删除；请先让子分支作者处理"}), 409
+    # 原子化：把「没有子节点」写进 DELETE 的 WHERE。原来先 COUNT 再 DELETE，
+    # 竞态下别人的续写刚插入就被 ON DELETE CASCADE 一起删掉。
+    cur = db.execute(
+        "DELETE FROM nodes WHERE id=? AND author_id=? "
+        "AND NOT EXISTS (SELECT 1 FROM nodes WHERE parent_id=?)",
+        (nid, u["id"], nid),
+    )
+    if cur.rowcount == 0:
+        kids = db.execute("SELECT COUNT(*) AS c FROM nodes WHERE parent_id=?", (nid,)).fetchone()["c"]
+        db.rollback()
+        if kids:
+            return jsonify({"error": f"该分支下还有 {kids} 条续写，无法删除；请先让子分支作者处理"}), 409
+        return jsonify({"error": "分支已不存在"}), 404
     db.execute("DELETE FROM likes WHERE target_type='node' AND target_id=?", (nid,))
-    db.execute("DELETE FROM nodes WHERE id=?", (nid,))
     db.commit()
     return jsonify({"ok": True})
 
@@ -1018,7 +1180,13 @@ def api_finish_story(sid):
         return jsonify({"error": "接龙不存在"}), 404
     if story["creator_id"] != u["id"]:
         return jsonify({"error": "只有发起人可以完结接龙"}), 403
-    new_status = "ongoing" if story["status"] == "finished" else "finished"
+    # 原实现是无条件 toggle：连点两次等于没点，且作者续写后故事会一直停在 finished
+    # 却毫无提示。现在支持显式指定目标状态；不传则按「完结 <-> 重新开放」切换。
+    want = (request.get_json(silent=True) or {}).get("status")
+    if want in ("ongoing", "finished"):
+        new_status = want
+    else:
+        new_status = "ongoing" if story["status"] == "finished" else "finished"
     db.execute("UPDATE stories SET status=? WHERE id=?", (new_status, sid))
     db.commit()
     return jsonify({"status": new_status})
@@ -1256,6 +1424,14 @@ def healthz():
 # ---------------------------------------------------------------------------
 
 def seed(db):
+    """空库时灌入演示用户。
+
+    原实现给三个演示账号统一设密码 demo123 且从不提示，等于在公网留了三个
+    已知口令的可用账号（其中 demo 还是 id=1 的默认管理员）。现在默认用随机
+    口令：这些账号仍然作为「演示内容作者」存在，但没人能用已知口令登进来。
+    确实需要能登录时，设 STORYRELAY_SEED_PASSWORD 显式指定。
+    """
+    fixed_pw = (os.environ.get("STORYRELAY_SEED_PASSWORD") or "").strip()
     users = [
         ("demo", "演示员·小欧", "喜欢在午后的暖光里看故事。"),
         ("lin", "林望川", "《少女骑士病》作者，接龙发起人。"),
@@ -1263,16 +1439,36 @@ def seed(db):
     ]
     uid = {}
     for uname, disp, bio in users:
+        pw = fixed_pw or secrets.token_hex(16)
         cur = db.execute(
             "INSERT INTO users (username, display_name, password_hash, bio, avatar_color, created_at) "
             "VALUES (?,?,?,?,?,?)",
-            (uname, disp, generate_password_hash("demo123"),
+            (uname, disp, generate_password_hash(pw),
              bio, avatar_color_for(uname), now_iso()))
         uid[uname] = cur.lastrowid
 
     db.commit()
 
+
+@app.errorhandler(Exception)
+def _handle_unexpected(e):
+    """统一捕获：原来这个服务没有任何 errorhandler，异常会直接以 Werkzeug 的
+    调试页/裸 500 返回，既泄漏调用栈也没有日志。"""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e.get_response()
+    app.logger.exception("unhandled error: %s %s", request.method, request.path)
+    return jsonify({"error": "服务器内部错误，请稍后重试"}), 500
+
+
+# 启动时确保表结构存在。放在模块级而不是 __main__ 里，
+# 这样 gunicorn -w 4 app:app 之类的 WSGI 入口也能正常建表。
+init_db()
+
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT") or 8088)
+
 if __name__ == "__main__":
-    init_db()
-    PORT = int(os.environ.get("PORT", 8083))
-    app.run(host="0.0.0.0", port=PORT, debug=True)
+    # 原来这里写死 debug=True 并绑 0.0.0.0：等于把 Werkzeug 交互式调试器
+    # （可执行任意代码）暴露到公网。生产必须 debug=False，且默认只听本机。
+    app.run(host=HOST, port=PORT, debug=False)

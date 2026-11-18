@@ -1,5 +1,5 @@
 [Unit]
-Description=Novel Reader (static + Flask API, port 8082)
+Description=Novel Reader (static + Flask API, port 8086)
 After=network.target
 
 [Service]
@@ -7,10 +7,26 @@ Type=simple
 User=admin
 WorkingDirectory=/opt/novel-reader
 ExecStart=/usr/bin/python3 app.py
+
+# 密钥不再依赖仓库里那份已泄漏的 .secret_key：优先从这个文件读，
+# 内容形如 NOVEL_SECRET=<64 位随机 hex>。没有该文件时服务会退回
+# 读取 /opt/novel-reader/.secret_key，两者都没有则自动生成一份。
+EnvironmentFile=-/etc/op-secrets/novel-reader.env
+
 Restart=always
 RestartSec=3
-StandardOutput=append:/opt/novel-reader/server.log
-StandardError=append:/opt/novel-reader/server.log
+
+# 日志交给 journald（原来 append: 到同一个文件且无轮转，只能靠手工清）。
+# 查日志：journalctl -u novel-reader -f
+StandardOutput=journal
+StandardError=journal
+
+# 基础加固：进程只需要写自己的目录与 /var/lib/novel-reader。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/novel-reader /var/lib/novel-reader
 
 [Install]
 WantedBy=multi-user.target

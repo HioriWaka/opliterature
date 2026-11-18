@@ -125,12 +125,52 @@
       <div class="cv-title">{{title}}</div>
     </div><div class="cv-en">OP LITERATURE CLUB</div>`;
 
+  /* ---------- 安全渲染小工具 ----------
+     本站的作品标题 / 作者笔名 / 章节名 / 封面配置全部来自「作者自己填的表单」，
+     属于不可信输入。下面三个函数是唯一的出口：
+       html()      纯文本 → HTML 文本节点
+       attr()      纯文本 → 属性值（含引号）
+       safeUrl()   图片地址 → 只允许 data:image / https / 站内 /assets
+       safeBgCss() 自定义封面 CSS → 只允许颜色与渐变，拒绝引号/分号/url()
+     新代码请一律用它们，不要再往模板字符串里直接插 ${}。 */
+  function html(s) { return escapeHtml(s); }
+  function attr(s) { return escapeAttr(s); }
+  // 用作 class 名后缀（.book-cover--<id> 的预设渐变）：只留安全字符，避免
+  // 用 id 拼 class 时把引号/空格/`>` 带进标签里。
+  function cssIdent(s) {
+    return String(s == null ? '' : s).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
+  }
+
+  // 图片地址白名单：拒绝 javascript:、拒绝能闭合 url('...') 的字符
+  function safeUrl(u) {
+    const s = String(u == null ? '' : u).trim();
+    if (!s) return '';
+    if (/["'\\)\s]/.test(s)) return '';                 // 会破坏 url('...') 的字符
+    if (/^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml);/i.test(s)) return s;
+    if (/^https:\/\//i.test(s)) return s;
+    if (/^\/assets\//.test(s)) return s;
+    return '';
+  }
+
+  // 自定义封面底：只放行「颜色 / 渐变」这类不会执行脚本、也不会外连的写法
+  function safeBgCss(css) {
+    const s = String(css == null ? '' : css).trim();
+    if (!s) return '';
+    if (s.length > 400) return '';
+    if (/[;"'<>\\]/.test(s)) return '';                  // 不能闭合属性、不能插注释
+    if (/url\s*\(|expression|javascript:|@import/i.test(s)) return '';
+    if (!/^[a-zA-Z0-9#%.,()\s\/-]+$/.test(s)) return '';
+    return s;
+  }
+
   // 封面色：优先用作品导入图片 cover.image，其次 cover.css，否则回退按 id 的预设渐变
   function coverStyle(w) {
     if (w.cover && w.cover.kind === 'image' && w.cover.image) {
-      return ` style="background:center/cover no-repeat url('${w.cover.image}')"`;
+      const u = safeUrl(w.cover.image);
+      if (u) return ` style="background:center/cover no-repeat url('${u}')"`;
     }
-    if (w.cover && w.cover.css) return ` style="background:${w.cover.css}"`;
+    const css = w.cover && safeBgCss(w.cover.css);
+    if (css) return ` style="background:${css}"`;
     return ''; // 无自定义 → 由 .book-cover--{id} 或默认渐变接管
   }
 
@@ -301,14 +341,14 @@
     }
 
     const cards = works.map(w => `
-      <div class="book-card" onclick="Reader.goDetail('${w.id}')">
-        <div class="book-cover book-cover--${w.id}"${coverStyle(w)}>${coverCrestHTML(w)}</div>
+      <div class="book-card" data-id="${attr(w.id)}" onclick="Reader.goDetail(this.dataset.id)">
+        <div class="book-cover book-cover--${cssIdent(w.id)}"${coverStyle(w)}>${coverCrestHTML(w)}</div>
         <div class="book-info">
           ${ratingHtml(w)}
-          <div class="t">${w.title}</div>
-          <div class="a">${w.author}</div>
-          <span class="m">${w.chapters.length} 章 · ${w.chapters.reduce((s,c)=>s+(c.charCount||0),0)} 字</span>
-          <span class="status-badge ${w.status === 'finished' ? 'done' : 'ongoing'}">${statusLabel(w)}</span>
+          <div class="t">${html(w.title)}</div>
+          <div class="a">${html(w.author)}</div>
+          <span class="m">${Number(w.chapters.length) || 0} 章 · ${w.chapters.reduce((s,c)=>s+(Number(c.charCount)||0),0)} 字</span>
+          <span class="status-badge ${w.status === 'finished' ? 'done' : 'ongoing'}">${html(statusLabel(w))}</span>
         </div>
       </div>`).join('');
     // 「新建作品」卡片仅在管理员模式可见
@@ -369,11 +409,12 @@
 
   function renderDetail(workId) {
     if (workId) selectWork(workId);
-    $('detailCover').className = 'book-cover book-cover--' + D.id;
+    $('detailCover').className = 'book-cover book-cover--' + cssIdent(D.id);
     if (D.cover && D.cover.kind === 'image' && D.cover.image) {
-      $('detailCover').style.background = `center / cover no-repeat url('${D.cover.image}')`;
-    } else if (D.cover && D.cover.css) {
-      $('detailCover').style.background = D.cover.css;
+      const u = safeUrl(D.cover.image);
+      $('detailCover').style.background = u ? `center / cover no-repeat url('${u}')` : '';
+    } else if (D.cover && safeBgCss(D.cover.css)) {
+      $('detailCover').style.background = safeBgCss(D.cover.css);
     } else {
       $('detailCover').style.background = '';
     }
@@ -404,7 +445,10 @@
     }
     // 底部标志语：优先用本作品自定义 slogan，否则回退默认语
     applySlogan($('detailFooter'), D);
-    $('detailTags').innerHTML = D.meta.split(' · ').map(t => `<span class="tag">${t}</span>`).join('');
+    // meta 是「分类 · 标签」这类自由文本（作者可自填），必须逐段转义
+    $('detailTags').innerHTML = String(D.meta || '').split(' · ')
+      .filter(t => t.trim() !== '')
+      .map(t => `<span class="tag">${html(t)}</span>`).join('');
     renderRatingBlock();   // 渲染评分展示 + 管理员/开放模式下的评分控件
     $('tocCount').textContent = '共 ' + D.chapters.length + ' 章';
 
@@ -423,11 +467,11 @@
     // 目录项即章节子页的真实链接（/work/<id>/<n>）：可复制、可新开标签、可被搜索引擎抓取；
     // 普通左键点击仍走站内无刷新切换，修饰键/中键交给浏览器开新标签。
     $('tocList').innerHTML = D.chapters.map(c => `
-      <a class="toc-item ${c.index === saved ? 'reading' : ''}" href="${workPath(D.id, c.index)}" onclick="return Reader.chapterLink(event, ${c.index})">
-        <div class="num">${pad2(c.index)}</div>
+      <a class="toc-item ${c.index === saved ? 'reading' : ''}" href="${attr(workPath(D.id, c.index))}" onclick="return Reader.chapterLink(event, ${Number(c.index) || 0})">
+        <div class="num">${pad2(Number(c.index) || 0)}</div>
         <div class="ti-body">
-          <div class="ti-t">${c.title}${c.subtitle ? ' · ' + c.subtitle : ''}</div>
-          <div class="ti-s">${c.paraCount || 0} 段 · 约 ${estWords(c)} 字</div>
+          <div class="ti-t">${html(c.title)}${c.subtitle ? ' · ' + html(c.subtitle) : ''}</div>
+          <div class="ti-s">${Number(c.paraCount) || 0} 段 · 约 ${estWords(c)} 字</div>
         </div>
         <div class="ti-read">${c.index === saved ? '在读 ›' : '阅读 ›'}</div>
       </a>`).join('');
@@ -726,9 +770,10 @@
     const rc = $('readerCover');
     if (rc) {
       if (D.cover && D.cover.kind === 'image' && D.cover.image) {
-        rc.style.background = `center / cover no-repeat url('${D.cover.image}')`;
-      } else if (D.cover && D.cover.css) {
-        rc.style.background = D.cover.css;
+        const u = safeUrl(D.cover.image);
+        rc.style.background = u ? `center / cover no-repeat url('${u}')` : '';
+      } else if (D.cover && safeBgCss(D.cover.css)) {
+        rc.style.background = safeBgCss(D.cover.css);
       } else {
         rc.style.background = '';
       }
@@ -1054,11 +1099,11 @@
   function buildDrawer(active) {
     $('drawerSub').textContent = D.title + ' · 共 ' + D.chapters.length + ' 章';
     $('drawerList').innerHTML = D.chapters.map(c => `
-      <div class="drawer-item ${c.index === active ? 'active' : ''}" onclick="Reader.openChapter(${c.index}, true)">
-        <div class="di-num">${pad2(c.index)}</div>
+      <div class="drawer-item ${c.index === active ? 'active' : ''}" onclick="Reader.openChapter(${Number(c.index) || 0}, true)">
+        <div class="di-num">${pad2(Number(c.index) || 0)}</div>
         <div>
-          <div class="di-t">${c.title}</div>
-          <div class="di-s">${c.subtitle || ''}</div>
+          <div class="di-t">${html(c.title)}</div>
+          <div class="di-s">${html(c.subtitle)}</div>
         </div>
       </div>`).join('');
   }
@@ -1568,14 +1613,18 @@
   function pfCoverStyle(w) {
     const c = (w && w.cover) || {};
     if (c.kind === 'image' && c.image) {
-      return ' style="background:url(\'' + String(c.image).replace(/"/g, '%22') + '\') center/cover no-repeat, '
-        + PF_COVER_FALLBACK + '"';
+      const u = safeUrl(c.image);
+      if (u) {
+        return ' style="background:url(\'' + u + '\') center/cover no-repeat, '
+          + PF_COVER_FALLBACK + '"';
+      }
     }
-    if (c.css) return ' style="background:' + PF_COVER_FALLBACK + ',' + c.css + '"';
+    const css = safeBgCss(c.css);
+    if (css) return ' style="background:' + PF_COVER_FALLBACK + ',' + css + '"';
     return ' style="background:' + PF_COVER_FALLBACK + '"';
   }
   function pfCoverHtml(w) {
-    return '<div class="book-cover pf-cover book-cover--' + escapeAttr(w.id) + '"' + pfCoverStyle(w) + '>'
+    return '<div class="book-cover pf-cover book-cover--' + cssIdent(w.id) + '"' + pfCoverStyle(w) + '>'
       + '<svg class="pf-cover-crest" viewBox="0 0 100 56" fill="none">'
       + '<path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2.2"/>'
       + '<line x1="50" y1="40" x2="50" y2="52" stroke-width="2.2"/>'

@@ -1072,9 +1072,11 @@
     loadContext();     // 拉回该用户已保存的上下文（刷新/换设备后接着聊）
 
     // 页面加载时：探测服务健康状态
+    // 注意：/health 现在只回 {status, service}，不再公开上游模型名
+    // （避免把服务商与配置暴露给任何未鉴权的访问者），所以这里只显示在线/离线。
     fetch("{{ app_base }}/health")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => setStatus("服务在线 · " + (d.model || ""), true))
+      .then(() => setStatus("服务在线", true))
       .catch(() => setStatus("服务未连接", false));
   </script>
 </body>

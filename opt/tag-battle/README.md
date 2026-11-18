@@ -21,7 +21,7 @@ venv\Scripts\python.exe app.py
 
 macOS / Linux 把 `venv\Scripts\` 换成 `venv/bin/` 即可。
 
-启动后访问 **http://127.0.0.1:5000**，管理后台在 **/admin**（默认密码 `admin`）。
+启动后访问 **http://127.0.0.1:8087**，管理后台在 **/admin**（需先配置 `ADMIN_PASSWORD` 或 `ADMIN_PASSWORD_HASH`，否则后台登录关闭）。
 
 首次启动会自动创建 `tags.db` 并播种 145 条标签；账号表 `users` 同时建好。
 
@@ -146,12 +146,20 @@ tag-battle/
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `ADMIN_PASSWORD` | `admin` | 管理后台密码 |
-| `SECRET_KEY` | `tag-battle-dev-secret` | Flask session 签名密钥，正式使用请自行设置 |
+| `ADMIN_PASSWORD_HASH` | 空 | 管理后台口令的 scrypt 哈希（推荐，用 `werkzeug.security.generate_password_hash` 生成） |
+| `ADMIN_PASSWORD` | 空 | 管理后台口令明文（仅在没配哈希时使用；两者都空 = 后台登录关闭） |
+| `SECRET_KEY` | 空（自动随机生成） | Flask session 签名密钥；不设则每次启动随机，重启后所有人重新登录 |
+| `COOKIE_SECURE` | `1` | 置 `0` 可在本机 http 调试时让 session cookie 生效 |
 | `HOST` | `127.0.0.1` | 监听地址 |
-| `PORT` | `5000` | 监听端口 |
+| `PORT` | `8087` | 监听端口（与 nginx `/tagbattle/` 反代目标一致） |
+| `TAGBATTLE_DB` | `<项目根>/tags.db` | SQLite 路径；生产建议放 `/var/lib/tag-battle/tags.db` |
+| `ROOM_IDLE_TTL` | `21600` | 房间闲置多少秒后回收 |
+| `ROOM_MAX_MEMBERS` | `12` | 单房间人数上限 |
+| `GAME_IDLE_TTL` | `21600` | 单人对局闲置多少秒后回收 |
+| `GAME_MAX` | `500` | 内存中单人对局数量上限 |
+| `TAGBATTLE_CORS_ORIGINS` | 空 | 允许跨站携带 Cookie 的来源，逗号分隔；空 = 不发送 CORS 头 |
 | `LOG_LEVEL` | `INFO` | 日志级别：`DEBUG`/`INFO`/`WARNING`/`ERROR` |
-| `LOG_DIR` | `<项目根>/logs` | 日志目录 |
+| `LOG_DIR` | `<项目根>/logs` | 日志目录（不可写时自动降级为仅控制台） |
 | `LOG_CONSOLE` | `1` | 是否同时输出到控制台（`0` 关闭） |
 | `LOG_KEEP` | `14` | 日志保留天数 |
 

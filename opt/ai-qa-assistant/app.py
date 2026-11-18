@@ -20,17 +20,29 @@ import re
 import json
 import time
 import datetime
+import threading
 
 import requests
 from flask import Flask, request, Response, render_template, jsonify
-from dotenv import load_dotenv
 from opgirl_prompt import build_opgirl_system  # OP娘 提示词库（独立文件）
 from context_store import ContextStore          # 按用户持久化的对话上下文
 from booklinks import BookLinker, norm as norm_book   # 书名 → 主站子页链接
 
+# python-dotenv 只用来读可选的 .env；缺了它不该让整个服务起不来
+# （原来是一行 from dotenv import load_dotenv，环境里没装就 ImportError 直接崩）。
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_a, **_kw):
+        return False
+
 load_dotenv()  # 从 .env 文件加载配置（如存在）
 
 app = Flask(__name__)
+# 请求体硬上限：nginx 侧是 50m（为覆盖主站封面上传而设），但问答接口只需要
+# 一段文本。原来没有任何上限，一个 50MB 的 JSON 会先被完整读进内存才在
+# 业务层被拒绝。这里按业务上限放宽 4 倍留出 JSON 包装开销。
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_BODY_BYTES", str(1024 * 1024)))
 
 # ──────────────────────────────────────────────────────────────
 # 子路径部署支持：由 Nginx 在 /qa/ 前缀下反代时设 APP_BASE=/qa，
@@ -82,7 +94,13 @@ _ID_TTL = 30            # 秒
 
 
 def current_identity():
-    """识别当前访客：转发主站 session cookie 给 /api/me。"""
+    """识别当前访客：转发主站 session cookie 给 /api/me。
+
+    三种结果必须区分开，否则会出现「主站一抖，全站显示未登录」：
+      - 正常：返回身份（可能 username 为 None = 确实没登录）
+      - 主站 5xx / 超时：返回 {"username": None, "role": None, "down": True}
+        调用方据此回 503「登录服务暂时不可用」，而不是骗用户去重新登录。
+    """
     sid = request.cookies.get("session") or ""
     if not sid:
         return {"username": None, "role": None}
@@ -96,16 +114,42 @@ def current_identity():
         if r.status_code == 200:
             d = r.json()
             ident = {"username": d.get("username"), "role": d.get("role")}
+        elif r.status_code >= 500:
+            # 主站自身故障：不要把「查不到」当成「没登录」
+            return {"username": None, "role": None, "down": True}
     except Exception:
-        pass           # 主站不可达时按未登录处理（宁可收紧，不放行）
+        # 连接失败/超时：同样按「主站不可用」处理，且不写缓存，
+        # 避免主站恢复后还要再等一个 TTL 才能用。
+        return {"username": None, "role": None, "down": True}
     if len(_ID_CACHE) > 500:
         _ID_CACHE.clear()
     _ID_CACHE[sid] = (now, dict(ident))
     return ident
 
 
+def _same_origin():
+    """POST 接口的跨站防护：校验 Origin/Referer 是否来自本站。
+
+    本站没有 CSRF token 机制，所以对「有副作用」的 POST 用一个轻量校验：
+    浏览器跨站提交表单/脚本时一定带 Origin（或至少带 Referer），
+    而本站内部 fetch 同源请求两者都指向本站。缺头则放行（兼容 curl / 老客户端）。
+    """
+    src = request.headers.get("Origin") or request.headers.get("Referer") or ""
+    if not src:
+        return True
+    host = request.host
+    try:
+        from urllib.parse import urlparse
+        netloc = urlparse(src).netloc
+    except Exception:
+        return False
+    return netloc == host
+
+
 def access_allowed(ident):
     """返回 (是否允许, 拒绝原因)。初始管理员恒可用。"""
+    if ident.get("down"):
+        return False, "登录服务（主站）暂时不可用，请稍后再试"
     if not ident.get("username"):
         return False, "请先在主站（OP文学社阅读器）登录后再使用 AI 问答"
     if ident.get("role") == "initial":
@@ -132,7 +176,41 @@ LEGACY_SYSTEM_PROMPT = os.environ.get(
 MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "2048"))
 TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.7"))
 API_TIMEOUT = int(os.environ.get("API_TIMEOUT", "60"))
-PORT = int(os.environ.get("PORT", "5000"))
+# 端口默认值与 nginx 反代（/qa/ -> 127.0.0.1:5077）保持一致，
+# 避免 .env 缺失时服务起在 5000 而反向代理指向 5077，直接整站 502。
+PORT = int(os.environ.get("PORT", "5077"))
+
+# 单条提问长度上限（字符）：防止超长输入一次性把上游额度烧光。
+MAX_MESSAGE_CHARS = int(os.environ.get("MAX_MESSAGE_CHARS", "2000"))
+# 每用户每 60 秒最多提问次数（0 = 不限制）。用于给单一账号的上游花费封顶。
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "6"))
+
+# ──────────────────────────────────────────────────────────────
+# 提问频率限制：滑动窗口，按账号计数。
+# 之所以按账号而不是 IP：站点同域挂了多个子应用，IP 维度容易被 NAT 误伤，
+# 而这里要保护的是「单个账号能烧多少上游额度」，账号维度更贴近真实成本。
+# ──────────────────────────────────────────────────────────────
+_RATE_LOCK = threading.Lock()
+_RATE_HITS = {}          # username -> [最近若干次提问的时间戳]
+_RATE_WINDOW = 60.0
+
+
+def _rate_limited(username):
+    """超频时返回建议等待秒数（>0），未超频返回 0。"""
+    if RATE_LIMIT_PER_MIN <= 0 or not username:
+        return 0
+    now = time.time()
+    with _RATE_LOCK:
+        hits = [t for t in _RATE_HITS.get(username, []) if now - t < _RATE_WINDOW]
+        if len(hits) >= RATE_LIMIT_PER_MIN:
+            _RATE_HITS[username] = hits
+            return max(1, int(_RATE_WINDOW - (now - hits[0])) + 1)
+        hits.append(now)
+        _RATE_HITS[username] = hits
+        if len(_RATE_HITS) > 1000:      # 防止用户名无限膨胀
+            for u in [k for k, v in _RATE_HITS.items() if not v or now - v[-1] > 600]:
+                _RATE_HITS.pop(u, None)
+    return 0
 
 # ──────────────────────────────────────────────────────────────
 # OP娘模式：书店少女角色扮演 + 藏书内容检索（轻量关键词 RAG）
@@ -689,6 +767,8 @@ def context_get():
 @app.route("/api/context/clear", methods=["POST"])
 def context_clear():
     """清空本人上下文（仅能清自己的）。"""
+    if not _same_origin():
+        return jsonify({"ok": False, "error": "跨站请求被拒绝"}), 403
     me = current_identity()
     username = me.get("username")
     if not username:
@@ -701,21 +781,13 @@ def context_clear():
 
 @app.route("/health")
 def health():
-    """健康检查接口，返回 JSON"""
+    """健康检查接口：只回答「活着吗」，不泄漏上游配置。
+
+    旧版会返回 model / base_url / 活跃用户数 / contexts.json 字节数，
+    这些对运维排障没有必要性，却把上游服务商、内网规模暴露给任何扫描器。
+    """
     return Response(
-        json.dumps(
-            {
-                "status": "ok",
-                "service": "ai-qa-assistant",
-                "model": OPENAI_MODEL,
-                "base_url": OPENAI_BASE_URL,
-                "opgirl_books": len(LIBRARY["books"]),
-                "reader_books": len(READER_BOOKS),
-                "linked_books": len(BOOKLINK.entries),
-                "context": CTX.stats(),
-            },
-            ensure_ascii=False,
-        ),
+        json.dumps({"status": "ok", "service": "ai-qa-assistant"}, ensure_ascii=False),
         mimetype="application/json",
     )
 
@@ -742,16 +814,39 @@ def chat():
     data = request.get_json(silent=True) or {}
     user_message = (data.get("message") or "").strip()
 
-    # 允许前端「设置」面板临时覆盖配置（缺省则回退环境变量 / 默认值）
-    api_key = (data.get("api_key") or "").strip() or OPENAI_API_KEY
-    base_url = (data.get("base_url") or "").strip() or OPENAI_BASE_URL
-    model = (data.get("model") or "").strip() or OPENAI_MODEL
+    # 安全：密钥 / 上游地址 / 模型一律以服务端配置为准，绝不接受请求体覆盖。
+    # 旧版这里读 data["api_key"] / data["base_url"]，等于允许任意调用方把服务端
+    # 密钥当作 Bearer 头发往自己指定的域名（密钥外泄），同时也是一次 SSRF。
+    # 前端从来没有过这个「设置面板」，所以删掉不影响任何真实功能。
+    api_key = OPENAI_API_KEY
+    base_url = OPENAI_BASE_URL
+    model = OPENAI_MODEL
 
     if not user_message:
         return Response(
             json.dumps({"error": "message is required"}, ensure_ascii=False),
             status=400,
             mimetype="application/json",
+        )
+
+    # 单条提问长度上限：超长输入会让上下文/上游 token 一次性爆掉，
+    # 直接拒绝比静默截断更透明（用户自己能改短）。
+    if len(user_message) > MAX_MESSAGE_CHARS:
+        return Response(
+            json.dumps({"error": "提问过长（最多 %d 字，当前 %d 字），请精简后再发。"
+                                  % (MAX_MESSAGE_CHARS, len(user_message)),
+                        "code": "too_long"}, ensure_ascii=False),
+            status=413, mimetype="application/json",
+        )
+
+    # 频率限制：按账号（而非 IP）计数，避免同一人换 IP 绕过、也避免误伤 NAT 后的多用户。
+    _wait = _rate_limited(username)
+    if _wait > 0:
+        return Response(
+            json.dumps({"error": "提问太快了，请等 %d 秒后再试。" % _wait,
+                        "code": "rate_limited", "retryAfter": _wait},
+                       ensure_ascii=False),
+            status=429, mimetype="application/json",
         )
 
     # 满额熔断：上下文条数或字数任一到上限，就拒绝新提问（code=context_full）。
@@ -773,15 +868,18 @@ def chat():
             mimetype="application/json",
         )
 
-    # 先把本轮提问写进该用户的上下文，再连同历史一起送给模型
-    CTX.append(username, "user", user_message)
+    # 历史里不含本轮提问：失败上游时不能留下「一条没有回答的用户消息」，
+    # 否则重试几次就会把上下文塞满、被 context_full 永久锁住。
+    # 因此本轮提问只在拿到上游 200 之后才入库（见 generate() 内）。
     history = [{"role": m.get("role"), "content": m.get("content") or ""}
                for m in CTX.get(username)
                if m.get("role") in ("user", "assistant")]
 
     # 组装消息：只有 OP娘 一种人格（书店少女 + 藏书检索），不再区分普通模式
     system_prompt = build_opgirl_system_local(user_message)
-    messages = [{"role": "system", "content": system_prompt}] + history
+    messages = ([{"role": "system", "content": system_prompt}]
+                + history
+                + [{"role": "user", "content": user_message}])
 
     payload = {
         "model": model,
@@ -806,11 +904,18 @@ def chat():
                 timeout=API_TIMEOUT,
             ) as r:
                 if r.status_code != 200:
+                    # 只回状态码与简短原因，不回上游原始 body：
+                    # 那段文本可能包含上游内部错误详情甚至配置信息。
                     yield "data: " + json.dumps(
-                        {"error": f"上游服务错误 {r.status_code}: {r.text[:500]}"},
+                        {"error": "上游模型服务暂时不可用（HTTP %d），请稍后重试。"
+                                  % r.status_code},
                         ensure_ascii=False,
                     ) + "\n\n"
                     return
+
+                # 上游已正常接受请求：这时才把本轮提问写进上下文，
+                # 避免失败请求污染历史、进而把上下文顶到上限锁死用户。
+                CTX.append(username, "user", user_message)
 
                 for line in r.iter_lines():
                     if not line:
@@ -854,9 +959,12 @@ def chat():
             yield "data: " + json.dumps(
                 {"error": "请求上游服务超时，请稍后重试"}, ensure_ascii=False
             ) + "\n\n"
-        except Exception as e:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
+            # 不把异常原文回给前端（可能含路径、上游响应片段、库内部信息），
+            # 只给一句可理解的提示；详细堆栈留在服务端日志里。
+            app.logger.exception("chat stream failed")
             yield "data: " + json.dumps(
-                {"error": f"服务内部错误: {e}"}, ensure_ascii=False
+                {"error": "服务内部错误，请稍后重试。"}, ensure_ascii=False
             ) + "\n\n"
 
     return Response(

@@ -36,8 +36,36 @@ MAX_COMMENT_LEN = 500                                    # 单条评论字数上
 MAX_COMMENTS_PER_WORK = 500                              # 单部作品评论条数上限
 LOCK = threading.Lock()
 
-# 写入接口需携带的管理员 token（与前端管理员密码一致，可用环境变量覆盖）
-ADMIN_TOKEN = os.environ.get("NOVEL_ADMIN_TOKEN", "000000")
+# ---------- 登录 / 注册 限流 ----------
+# 单进程滑动窗口：按「账号名 + 客户端 IP」计数。没有限流时，
+# 登录接口是可无限试错的密码爆破入口，而 scrypt 校验本身很贵，
+# 攻击者不用猜对密码就能把 CPU 打满。这里只保护认证类接口。
+_AUTH_LOCK = threading.Lock()
+_AUTH_HITS = {}            # key -> [时间戳]
+_AUTH_WINDOW = 300.0       # 5 分钟
+_AUTH_MAX = 10             # 5 分钟内最多 10 次失败尝试
+
+
+def _auth_rate_limited(key):
+    """返回 0 表示放行；>0 表示还需等待的秒数。"""
+    now = time.time()
+    with _AUTH_LOCK:
+        if len(_AUTH_HITS) > 2000:      # 防止被随机账号名撑爆内存
+            for k in [k for k, v in _AUTH_HITS.items() if not v or now - v[-1] > _AUTH_WINDOW]:
+                _AUTH_HITS.pop(k, None)
+        hits = [t for t in _AUTH_HITS.get(key, []) if now - t < _AUTH_WINDOW]
+        if len(hits) >= _AUTH_MAX:
+            _AUTH_HITS[key] = hits
+            return int(_AUTH_WINDOW - (now - hits[0])) + 1
+        hits.append(now)
+        _AUTH_HITS[key] = hits
+        return 0
+
+
+def _client_ip():
+    # nginx 已配置 X-Forwarded-For，取第一段
+    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return xff or (request.remote_addr or "")
 
 # 评分开放开关（预留端口：默认仅管理员可评分；置为 1 则所有人可评分）。
 # 前端会读取 /api/rating-config 据此显示/隐藏评分控件。
@@ -52,8 +80,39 @@ ALLOWED = {
 }
 
 
+_WIN_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+
 def _safe_id(wid):
-    return bool(wid) and "/" not in wid and ".." not in wid
+    """作品 id 会直接拼成 assets/content/<id>.json 的文件名，必须严格校验。
+
+    旧实现只挡了 "/" 与 ".."：Windows 上的反斜杠、NUL 字节、控制字符、
+    以及 CON/NUL 这类设备名都能穿过去，进而影响 CONTENT_DIR 下的路径。
+
+    注意不能收成纯 ASCII 白名单 —— 线上已有 `imp-夏之妖-改` 这类
+    含中文的作品 id（见 assets/novel-data.js），收紧会直接读不到正文。
+    所以这里改为「黑名单字符 + 结构约束」：
+      * 禁止任何路径分隔符、控制字符、Windows 保留字符 < > : " | ? *
+      * 禁止以 . 开头（避免 . / .. / 隐藏文件）
+      * 禁止 Windows 设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）
+      * 长度上限 96，防止超出常见文件系统限制
+    """
+    if not isinstance(wid, str):
+        return False
+    wid = wid.strip()
+    if not wid or len(wid) > 96:
+        return False
+    if wid.startswith("."):
+        return False
+    if re.search(r'[\\/:*?"<>|\x00-\x1f\x7f]', wid):
+        return False
+    if wid.upper().split(".")[0] in _WIN_RESERVED:
+        return False
+    return True
 
 
 def read_novel_data():
@@ -361,10 +420,25 @@ ACCOUNTS_FILE = "/var/lib/novel-reader/accounts.json"
 SECRET_FILE = os.path.join(BASE, ".secret_key")
 
 def _load_secret():
+    """会话密钥：优先取环境变量 NOVEL_SECRET，其次读/生成 .secret_key。
+
+    旧实现只读 .secret_key，而这个文件曾被提交进 git 仓库（内容已公开），
+    任何拿到仓库的人都能用它离线伪造会话 Cookie。现在优先用环境变量，
+    便于运维一键轮换；文件仅作兼容回退。文件写入同样改成 tmp + replace，
+    避免并发首启时两个进程各写半截。
+    """
+    env = (os.environ.get("NOVEL_SECRET") or "").strip()
+    if env:
+        return env
     if not os.path.exists(SECRET_FILE):
-        with open(SECRET_FILE, "w") as f:
+        tmp = SECRET_FILE + ".tmp"
+        with open(tmp, "w") as f:
             f.write(secrets.token_hex(32))
-        os.chmod(SECRET_FILE, 0o600)
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(tmp, SECRET_FILE)
     with open(SECRET_FILE) as f:
         return f.read().strip()
 
@@ -407,10 +481,24 @@ def load_accounts():
         return {}
 
 def save_accounts(acc):
+    """原子写账号表（tmp + os.replace + fsync），权限 600。
+
+    旧实现直接 open(ACCOUNTS_FILE, "w") 覆盖写：一次崩溃、磁盘满或
+    进程被杀，就能把生产账号表截成半截 JSON，之后 load_accounts()
+    抛异常 → 全站登录不可用。改成先写同目录临时文件再原子替换，
+    最坏情况只是这次写入丢失，旧文件完好。
+    """
     os.makedirs(os.path.dirname(ACCOUNTS_FILE), exist_ok=True)
-    with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+    tmp = ACCOUNTS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(acc, f, ensure_ascii=False, indent=2)
-    os.chmod(ACCOUNTS_FILE, 0o600)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, ACCOUNTS_FILE)
+    try:
+        os.chmod(ACCOUNTS_FILE, 0o600)
+    except Exception:
+        pass
 
 def current_user():
     return session.get("user")
@@ -633,6 +721,9 @@ def api_register():
         return jsonify({"ok": False, "error": "用户名需为3-32位（字母/数字/下划线/中文）"}), 400
     if not isinstance(password, str) or len(password) < 6:
         return jsonify({"ok": False, "error": "密码至少6位"}), 400
+    wait = _auth_rate_limited("reg:" + _client_ip())
+    if wait:
+        return jsonify({"ok": False, "error": "操作过于频繁，请 %d 秒后再试" % wait}), 429
     with LOCK:
         acc = load_accounts()
         if username in acc:
@@ -654,10 +745,16 @@ def api_login():
         body = {}
     username = (body.get("username") or "").strip()
     password = body.get("password") or ""
+    key = "login:" + username + "@" + _client_ip()
+    wait = _auth_rate_limited(key)
+    if wait:
+        return jsonify({"ok": False, "error": "尝试过多，请 %d 秒后再试" % wait}), 429
     acc = load_accounts()
     u = acc.get(username)
     if not u or not check_password_hash(u.get("pw", ""), password):
         return jsonify({"ok": False, "error": "用户名或密码错误"}), 403
+    with _AUTH_LOCK:            # 登录成功清空该 key 的失败计数
+        _AUTH_HITS.pop(key, None)
     session["user"] = username
     session.permanent = True
     return jsonify({"ok": True, "username": username, "role": u.get("role", "regular")})
@@ -834,7 +931,16 @@ def api_author_approve():
         if not req:
             return jsonify({"ok": False, "error": "no pending request"}), 400
         if action == "approve":
-            acc[target]["author"] = req["penName"]
+            pen = (req.get("penName") or "").strip()
+            if not pen:
+                return jsonify({"ok": False, "error": "申请里的笔名为空"}), 400
+            # 笔名是作品归属的唯一凭据（can_edit_work 按 author 字符串比对），
+            # 必须全局唯一：否则两个账号可申请同一个笔名，随后能互相编辑作品。
+            for other, oa in acc.items():
+                if other != target and (oa.get("author") or "").strip() == pen:
+                    return jsonify({"ok": False,
+                                    "error": "笔名「%s」已被账号 %s 占用" % (pen, other)}), 409
+            acc[target]["author"] = pen
         acc[target].pop("author_request", None)
         save_accounts(acc)
     return jsonify({"ok": True, "accounts": [

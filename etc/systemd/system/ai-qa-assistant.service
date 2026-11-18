@@ -1,0 +1,31 @@
+[Unit]
+Description=AI QA Assistant (OP娘, Flask + SSE, port 5077)
+After=network.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/ai-qa-assistant
+
+# 关键变量（全在此文件里，不写进仓库）：
+#   PORT=5077                   必须与 nginx 的 /qa/ 反代目标一致
+#   OPENAI_API_KEY=sk-...       上游模型密钥
+#   OPENAI_BASE_URL=...         上游端点
+#   OPENAI_MODEL=deepseek-chat
+#   MAIN_SITE=http://127.0.0.1:8086
+#   AI_CTX_FILE=/var/lib/ai-qa/contexts.json
+EnvironmentFile=-/etc/op-secrets/ai-qa-assistant.env
+
+ExecStart=/usr/bin/python3 app.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

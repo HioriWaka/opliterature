@@ -6,8 +6,37 @@ __pycache__/
 opt/novel-reader/.secret_key
 opt/novel-reader/.enroll
 opt/*/.secret_key
+opt/*/.sr_secret
+.env
+.env.*
+!.env.example
+
+# 运行时数据：生产账号表、访问开关、数据库、日志、上传
+var/lib/novel-reader/accounts.json
+var/lib/novel-reader/comments.json
+var/lib/novel-reader/*.json
+opt/novel-reader/shared_data.json
+opt/ai-qa-assistant/access.json
+opt/ai-qa-assistant/contexts.json
+opt/ai-qa-assistant/contexts.json.corrupt
+opt/ai-qa-assistant/contexts.json.lock
+opt/*/*.db
+opt/*/*.db-wal
+opt/*/*.db-shm
+opt/*/*.sqlite3
+data/
+logs/
+opt/*/logs/
+opt/*/server.log
+opt/*/static/uploads/
 
 # 依赖与构建产物
 node_modules/
 *.zip
 *.log
+
+# 本地临时/调试
+_*.py
+_*test*.*
+_tmp_test/
+.workbuddy/

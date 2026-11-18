@@ -1,0 +1,27 @@
+[Unit]
+Description=Story Relay (Flask, port 8088)
+After=network.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/story-relay
+
+# 密钥从外部文件注入：没有它，代码会自动生成一份并写到
+# /opt/story-relay/.sr_secret（不是仓库里那份，重启不会失效）。
+EnvironmentFile=-/etc/op-secrets/story-relay.env
+
+ExecStart=/usr/bin/python3 app.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/story-relay
+
+[Install]
+WantedBy=multi-user.target

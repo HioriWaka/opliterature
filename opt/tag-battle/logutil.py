@@ -47,23 +47,31 @@ def setup_logging():
     if _setup_done:
         return logging.getLogger(ROOT_NAME)
 
-    os.makedirs(_log_dir, exist_ok=True)
+    fmt = logging.Formatter(FMT, datefmt=DATEFMT)
 
     root = logging.getLogger(ROOT_NAME)
     root.setLevel(level)
     root.propagate = False
 
-    fmt = logging.Formatter(FMT, datefmt=DATEFMT)
-
-    # 按天轮转的文件日志
-    file_path = os.path.join(_log_dir, "app.log")
-    fh = logging.handlers.TimedRotatingFileHandler(
-        file_path, when="midnight", interval=1, backupCount=keep, encoding="utf-8"
-    )
-    fh.suffix = "%Y-%m-%d"
-    fh.setFormatter(fmt)
-    fh.setLevel(level)
-    root.addHandler(fh)
+    # 按天轮转的文件日志。目录不可写时（只读挂载、容器、权限问题）降级为
+    # 只输出控制台，而不是让整个进程在 import 阶段就崩掉 —— 日志写不进去
+    # 不应该导致服务起不来。
+    try:
+        os.makedirs(_log_dir, exist_ok=True)
+        file_path = os.path.join(_log_dir, "app.log")
+        fh = logging.handlers.TimedRotatingFileHandler(
+            file_path, when="midnight", interval=1, backupCount=keep, encoding="utf-8"
+        )
+        fh.suffix = "%Y-%m-%d"
+        fh.setFormatter(fmt)
+        fh.setLevel(level)
+        root.addHandler(fh)
+    except OSError:
+        _log_dir = ""
+        root.propagate = True
+        print("[logutil] 日志目录不可写，降级为仅控制台输出：%r" % (_log_dir or DEFAULT_LOG_DIR),
+              file=sys.stderr)
+        root.propagate = False
 
     # 控制台
     if console:

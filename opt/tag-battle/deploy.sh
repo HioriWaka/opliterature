@@ -23,10 +23,13 @@ FULL=0
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARBALL="/tmp/tag-battle-$(date +%Y%m%d-%H%M%S).tar.gz"
 
-echo "==> 1/5 打包项目（排除 venv / logs / .git / tags.db / __pycache__）"
+echo "==> 1/5 打包项目（排除 venv / logs / .git / tags.db / 测试脚本 / __pycache__）"
+# 必须排除 _*test*：_roomtest.py 之类会改写模块全局 DB 并重建库，
+# 一旦被发到生产目录并被人手滑执行，会直接覆盖线上的 tags.db。
 tar -czf "$TARBALL" \
   --exclude='venv' --exclude='logs' --exclude='.git' \
   --exclude='__pycache__' --exclude='tags.db' --exclude='*.log' \
+  --exclude='_*test*' --exclude='_domtest.js' \
   -C "$SRC" .
 echo "    $(du -h "$TARBALL" | cut -f1)  $TARBALL"
 

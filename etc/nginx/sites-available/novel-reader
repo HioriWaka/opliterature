@@ -45,6 +45,17 @@ server {
     proxy_read_timeout 120s;
     proxy_send_timeout 120s;
 
+    # 基础安全响应头（原来是零）。
+    # 注意：add_header 在子 location 里一旦出现，就不再继承 server 级的值，
+    # 所以这里只在 server 级设置一次，各 location 不要再写 add_header。
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options        "SAMEORIGIN" always;
+    add_header Referrer-Policy        "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=15552000" always;
+    # CSP 只限制「能加载什么」，不限制内联脚本，避免直接打断现有页面；
+    # 站内大量内联事件与内联样式，收紧到 nonce 需要改前端，先做低风险版本。
+    add_header Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'self'" always;
+
     # 访问日志单独一份，便于排查
     access_log /var/log/nginx/novel-reader.access.log;
     error_log  /var/log/nginx/novel-reader.error.log;
@@ -129,6 +140,28 @@ server {
         proxy_set_header X-Forwarded-Host  $host;
         proxy_set_header X-Forwarded-Port  443;
         proxy_redirect off;
+    }
+
+    # 登录/注册单独限流（zone 定义见 conf.d/op-limit.conf）。
+    # 这两个接口背后是 scrypt 哈希，成本高；不设限就是一台现成的 CPU 打点器。
+    location = /api/login {
+        limit_req zone=op_auth burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8086;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = /api/register {
+        limit_req zone=op_auth burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8086;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     location / {

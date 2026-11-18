@@ -15,24 +15,31 @@ opliterature-deploy/
 └── requirements.txt
 ```
 
-## 四个应用
+## 五个应用
 
 | 应用 | systemd 服务 | 监听端口 | 对外访问 |
 |---|---|---|---|
 | novel-reader | `novel-reader.service` | `0.0.0.0:8086` | `https://www.opliterature.com/` |
-| tag-battle | `tag-battle.service` | `0.0.0.0:8087` | `https://www.opliterature.com/tagbattle/` |
-| story-relay | `story-relay.service` | `0.0.0.0:8088` | `https://www.opliterature.com/storyrelay/` |
+| tag-battle | `tag-battle.service` | `127.0.0.1:8087` | `https://www.opliterature.com/tagbattle/` |
+| story-relay | `story-relay.service` | `127.0.0.1:8088` | `https://www.opliterature.com/storyrelay/` |
+| ai-qa-assistant | `ai-qa-assistant.service` | `127.0.0.1:5077` | `https://www.opliterature.com/qa/` |
 | novel-reader-api | `novel-reader-api.service` | `127.0.0.1:8085` | 仅本机调用，不对外 |
 
-> 注意：`novel-reader.service` 的 unit 描述里写的是 "port 8082"，那是**过时描述**，实际监听 8086。以 `ss -ltnp` 为准。
+> 五个 unit 文件现在都在 `etc/systemd/system/` 里，可直接从仓库重建部署。
+> 需要注入的密钥统一走 `EnvironmentFile=-/etc/op-secrets/<service>.env`，
+> 不再依赖被 git 跟踪的 `.secret_key` / `access.json` / `accounts.json`。
 
 nginx 关键路由（`/etc/nginx/sites-available/novel-reader`）：
 
 ```nginx
 location /              { proxy_pass http://127.0.0.1:8086; }   # 主站
+location /qa/           { proxy_pass http://127.0.0.1:5077/; }  # AI 问答（带尾斜杠，剥前缀）
 location /tagbattle/    { proxy_pass http://127.0.0.1:8087/; }  # 小游戏（带尾斜杠，剥前缀）
 location /storyrelay/   { proxy_pass http://127.0.0.1:8088/; }  # 写作接龙（带尾斜杠，剥前缀）
 ```
+
+限流 zone 定义在 `etc/nginx/conf.d/op-limit.conf`（`limit_req_zone` 必须写在 `http{}` 里，
+不能放进 `server{}` 的站点配置）。
 
 各应用自己的详细说明见：`opt/tag-battle/README.md`、`opt/novel-reader/DEPLOY-README.md`。
 

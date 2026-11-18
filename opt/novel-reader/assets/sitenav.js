@@ -39,6 +39,13 @@
       label: "AI 问答",
       desc: "OP娘 · 书店少女",
       icon: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>'
+    },
+    {
+      key: "stylecheck",
+      href: "/stylecheck/",
+      label: "文风鉴定",
+      desc: "哪三部作品最像你",
+      icon: '<path d="M4 19V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M14 3v6h6"/><path d="M8 14l2.5 2.5L16 11"/>'
     }
   ];
 
@@ -47,6 +54,7 @@
     var p = (location.pathname || "/").toLowerCase();
     if (p.indexOf("/tagbattle") === 0) return "tagbattle";
     if (p.indexOf("/storyrelay") === 0) return "storyrelay";
+    if (p.indexOf("/stylecheck") === 0) return "stylecheck";
     if (p.indexOf("/qa") === 0) return "qa";
     return "main";
   }

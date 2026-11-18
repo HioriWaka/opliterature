@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文风鉴定 · OP文学社</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css?v=20261029b">
+<link rel="stylesheet" href="/assets/sitenav.css?v=1">
+<link rel="stylesheet" href="/assets/stylecheck.css?v=1">
+</head>
+<body class="sc-body">
+
+<!-- 顶栏：与主站一致，汉堡键接全站侧边栏 -->
+<header class="topbar" id="mainTopbar">
+  <div class="brand">
+    <button class="icon-btn" type="button" data-opnav-open aria-label="站点菜单" aria-haspopup="dialog" aria-expanded="false" title="站点菜单" onclick="event.stopPropagation()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+    </button>
+    <svg class="crest" viewBox="0 0 100 56" fill="none">
+      <path d="M50 4L60 14V30L50 40L40 30V14L50 4Z" stroke-width="2"/>
+      <line x1="50" y1="40" x2="50" y2="52" stroke-width="2"/>
+      <circle cx="50" cy="52" r="2.5"/>
+    </svg>
+    <div class="name">OP<em>文学社</em></div>
+    <span class="brand-port">文风鉴定</span>
+  </div>
+  <div class="top-actions">
+    <a class="admin-btn sc-back" href="/" title="回到书架">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4H5v16h4"/><path d="M15 8l4 4-4 4"/><path d="M19 12H9"/></svg>
+      <span>回书架</span>
+    </a>
+    <button class="icon-btn" id="themeBtn" title="切换昼夜主题">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="sc-main">
+
+  <section class="sc-hero">
+    <h1>文风鉴定</h1>
+  </section>
+
+  <section class="sc-panel">
+    <div class="sc-input-head">
+      <label for="scText">你的文字</label>
+      <span class="sc-count"><b id="scChars">0</b> 字</span>
+    </div>
+    <textarea id="scText" class="sc-textarea" spellcheck="false"
+      placeholder="把想鉴定的文字粘到这里，建议 600 字以上。"></textarea>
+
+    <div class="sc-toolbar">
+      <button class="btn primary" id="scRun" type="button">开始鉴定</button>
+      <button class="btn ghost" id="scClear" type="button">清空</button>
+      <span class="sc-hint" id="scHint"></span>
+    </div>
+
+  </section>
+
+  <section class="sc-result" id="scResult" hidden>
+    <div class="sc-verdict" id="scVerdict"></div>
+    <ol class="sc-list" id="scList"></ol>
+    <ul class="sc-notes" id="scNotes"></ul>
+  </section>
+
+  <div class="sc-error" id="scError" hidden></div>
+
+</main>
+
+<footer class="sc-foot">
+  <span>OP文学社 · 文风鉴定</span>
+  <span class="sc-stat" id="scStat"></span>
+</footer>
+
+<script src="/assets/sitenav.js?v=1"></script>
+<script src="/assets/stylecheck.js?v=1"></script>
+</body>
+</html>

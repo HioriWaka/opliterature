@@ -15,6 +15,7 @@ import threading
 import hashlib
 import datetime
 import time
+import sys
 import html as _html
 from html.parser import HTMLParser
 from urllib.parse import quote
@@ -25,6 +26,11 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import secrets
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+# stylematch 与本文件同目录。`python3 app.py` 时脚本目录天然在 sys.path 里，
+# 但换成 gunicorn/wsgi 入口就未必——显式插一次，别赌启动方式。
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+import stylematch  # noqa: E402  （文风鉴定检索引擎，见 stylematch.py 顶部说明）
 DATA_JS = os.path.join(BASE, "assets", "novel-data.js")   # 轻量目录（无正文）
 CONTENT_DIR = os.path.join(BASE, "assets", "content")        # 每本正文
 CONTENT_BACKUP_DIR = "/var/lib/novel-reader/content-backups"  # 正文覆盖前自动留档
@@ -72,12 +78,15 @@ def _client_ip():
 ALLOWED = {
     "index.html",
     "edit.html",
+    "stylecheck.html",
 }
 # assets/ 根目录下允许直出的前端资源（逐个列出，不放行整个前缀）
 ASSET_FILES = {
     "api.js", "app.js", "edit.js", "sitenav.js",
     "style.css", "edit.css", "sitenav.css",
     "novel-data.js",
+    # 文风鉴定子站：它自己是一个页面（stylecheck.html），但样式与脚本按 assets/ 的规矩放
+    "stylecheck.js", "stylecheck.css",
 }
 # assets/ 下允许直出的子目录及其扩展名：封面图、公告图、作品正文
 ASSET_DIRS = {
@@ -1594,21 +1603,33 @@ def api_announcement_post():
 # （title / description / canonical / og:*）换成当前子页的，让分享卡片与
 # 搜索结果能直接显示书名、作者、简介与封面，而不是笼统的站名。
 SITE_ORIGIN = "https://www.opliterature.com"
-_INDEX_CACHE = {"html": None, "mtime": 0.0}
+_PAGE_CACHE = {}     # filename -> {"html": str, "mtime": float}
+
+
+def read_page_html(name="index.html"):
+    """读取 BASE 下的页面模板（按 mtime 缓存，改文件后自动失效）。失败返回 None。
+
+    以前只读 index.html，缓存也只有一个槽位；文风鉴定子站是独立页面
+    （stylecheck.html），所以改成按文件名分槽。
+    """
+    if name not in ALLOWED:
+        return None
+    p = os.path.join(BASE, name)
+    try:
+        m = os.path.getmtime(p)
+        slot = _PAGE_CACHE.get(name)
+        if slot is None or slot["mtime"] != m:
+            with open(p, "r", encoding="utf-8") as f:
+                slot = {"html": f.read(), "mtime": m}
+            _PAGE_CACHE[name] = slot
+        return slot["html"]
+    except Exception:
+        return None
 
 
 def read_index_html():
-    """读取 index.html（按 mtime 缓存，改文件后自动失效）。失败返回 None。"""
-    p = os.path.join(BASE, "index.html")
-    try:
-        m = os.path.getmtime(p)
-        if _INDEX_CACHE["html"] is None or _INDEX_CACHE["mtime"] != m:
-            with open(p, "r", encoding="utf-8") as f:
-                _INDEX_CACHE["html"] = f.read()
-            _INDEX_CACHE["mtime"] = m
-        return _INDEX_CACHE["html"]
-    except Exception:
-        return None
+    """读 index.html（保留原有名字，很多地方还在用）。"""
+    return read_page_html("index.html")
 
 
 def _cover_url(cover):
@@ -1632,9 +1653,10 @@ def find_work(wid):
     return None
 
 
-def render_page(title=None, desc=None, path=None, cover=None, og_type="website", body_html=None):
-    """返回注入了本页专属 meta 的 index.html；title 为空时原样返回。"""
-    html = read_index_html()
+def render_page(title=None, desc=None, path=None, cover=None, og_type="website", body_html=None,
+                template="index.html"):
+    """返回注入了本页专属 meta 的页面模板；title 为空时原样返回。"""
+    html = read_page_html(template)
     if html is None:
         abort(500)
     if not title:
@@ -1812,6 +1834,88 @@ def sitemap_xml():
                    % (esc(loc), ("<lastmod>%s</lastmod>" % lm) if lm else ""))
     out.append("</urlset>")
     return app.response_class("\n".join(out), mimetype="application/xml")
+
+
+# ── 文风鉴定子站 ────────────────────────────────────────────────────────
+# 为什么不新增 nginx location / systemd 服务：它只是 8086 这个进程里的三个路由，
+# 主站 `/` → 127.0.0.1:8086 已经覆盖，多一套进程/前缀只会多一处会配错的地方。
+_STYLE_ENGINE = stylematch.Engine(BASE)
+_STYLE_RATE_LOCK = threading.Lock()
+_STYLE_RATE_HITS = {}
+_STYLE_WINDOW = 60.0
+_STYLE_MAX = 12           # 每分钟 12 次。单次分析约 5 ms，瓶颈不在 CPU，
+                          # 而在于这是个"谁都能一直按"的按钮，给个上限免得被刷。
+_STYLE_MAX_BYTES = 256 * 1024
+
+
+def _style_rate_limited(key):
+    """返回 0 放行，>0 表示还需等待的秒数。与主站登录限流同一套写法。"""
+    now = time.time()
+    with _STYLE_RATE_LOCK:
+        if len(_STYLE_RATE_HITS) > 2000:
+            for k in [k for k, v in _STYLE_RATE_HITS.items()
+                      if not v or now - v[-1] > _STYLE_WINDOW]:
+                _STYLE_RATE_HITS.pop(k, None)
+        hits = [t for t in _STYLE_RATE_HITS.get(key, []) if now - t < _STYLE_WINDOW]
+        if len(hits) >= _STYLE_MAX:
+            _STYLE_RATE_HITS[key] = hits
+            return int(_STYLE_WINDOW - (now - hits[0])) + 1
+        hits.append(now)
+        _STYLE_RATE_HITS[key] = hits
+        return 0
+
+
+@app.route("/stylecheck/", strict_slashes=False)
+@app.route("/stylecheck", strict_slashes=False)
+def page_stylecheck():
+    """文风鉴定页面本身。带 meta 走 render_page，分享时卡片能显示正确标题。"""
+    return render_page(
+        "文风鉴定 · OP文学社",
+        "看看站内哪三部作品的文风和你最接近。",
+        "/stylecheck/",
+        template="stylecheck.html")
+
+
+@app.route("/stylecheck/api/match", methods=["POST"])
+def api_stylecheck_match():
+    """比对入口。请求体 {"text": "..."}；返回三本书 + 判定。"""
+    wait = _style_rate_limited("style:" + _client_ip())
+    if wait:
+        return jsonify({"ok": False, "code": "rate_limited",
+                        "error": "比对太频繁了，请等 %d 秒后再试。" % wait}), 429
+
+    if request.content_length and request.content_length > _STYLE_MAX_BYTES:
+        return jsonify({"ok": False, "code": "too_large",
+                        "error": "文本太大了（上限 %d KB）。" % (_STYLE_MAX_BYTES // 1024)}), 413
+
+    data = request.get_json(silent=True) or {}
+    text = data.get("text")
+    if not isinstance(text, str):
+        return jsonify({"ok": False, "code": "bad_request", "error": "缺少 text 字段"}), 400
+
+    try:
+        res = _STYLE_ENGINE.match(text)
+    except Exception:
+        # 引擎挂了不该把堆栈甩给用户，但必须留下痕迹
+        app.logger.exception("stylecheck match failed")
+        return jsonify({"ok": False, "code": "internal",
+                        "error": "比对服务出错了，请稍后再试。"}), 500
+
+    if not res.get("ok"):
+        code = res.get("code") or "bad_request"
+        status = 400
+        return jsonify(res), status
+    return jsonify(res)
+
+
+@app.route("/stylecheck/api/status")
+def api_stylecheck_status():
+    """索引状态：单元数、总字数、索引体积、构建时间、语料指纹。"""
+    try:
+        return jsonify(_STYLE_ENGINE.status())
+    except Exception:
+        app.logger.exception("stylecheck status failed")
+        return jsonify({"ok": False, "error": "索引尚未就绪"}), 500
 
 
 @app.route("/", defaults={"p": "index.html"})

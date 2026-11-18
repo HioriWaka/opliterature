@@ -7,7 +7,10 @@
 <title>故事接龙 · Story Relay</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{{ app_base }}/static/style.css?v=17">
+<link rel="stylesheet" href="/assets/palette.css?v=1">
+<link rel="stylesheet" href="{{ app_base }}/static/style.css?v=18">
+<!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
+<script src="/assets/theme.js?v=1"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
 </head>
 <body>
@@ -109,6 +112,6 @@
 
 <!-- 全站共用侧边栏导航（由主站托管） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
-<script src="{{ app_base }}/static/app.js?v=17"></script>
+<script src="{{ app_base }}/static/app.js?v=18"></script>
 </body>
 </html>

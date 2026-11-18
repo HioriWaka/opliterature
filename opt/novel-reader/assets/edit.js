@@ -668,10 +668,12 @@
   }
 
   function applyTheme(t) {
-    document.documentElement.setAttribute('data-theme', t);
-    localStorage.setItem(LS_THEME, t);
+    if (window.OPTheme) { window.OPTheme.set(t); return; }
+    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+    try { localStorage.setItem(LS_THEME, t); } catch (e) {}
   }
   function toggleTheme() {
+    if (window.OPTheme) { window.OPTheme.toggle(); return; }
     const cur = document.documentElement.getAttribute('data-theme');
     applyTheme(cur === 'dark' ? 'light' : 'dark');
   }
@@ -688,7 +690,10 @@
   };
 
   async function init() {
-    document.documentElement.setAttribute('data-theme', localStorage.getItem(LS_THEME) || 'light');
+    // 主题已由 <head> 里的 assets/theme.js 同步定好，这里不再重复读写
+    if (!window.OPTheme) {
+      document.documentElement.setAttribute('data-theme', localStorage.getItem(LS_THEME) || 'light');
+    }
     // 编辑页依据服务端会话中的账号角色判定是否可写（防止绕过主页直接编辑）
     await SKD.me();
     if (!isWriter()) { showEditLock(AUTH.username ? 'no-identity' : 'login'); return; }

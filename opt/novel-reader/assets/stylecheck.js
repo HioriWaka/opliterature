@@ -26,16 +26,21 @@
   var MAX_CHARS = 20000;
   var running = false;
 
-  // ── 主题：跟主站共用 localStorage 键，进来时对齐 ────────────────────
-  function applyTheme(t) {
-    document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+  // ── 主题：由 assets/theme.js 统一管理（localStorage['skd_theme']）──────
+  // 早先这里自己读写 localStorage['theme']，键名和主站的 skd_theme 不是同一个，
+  // 结果从主站切到本页主题会跳回浅色。现在只保留一个转发，由 theme.js 负责持久化。
+  var btnTheme = $("themeBtn");
+  if (btnTheme) {
+    btnTheme.addEventListener("click", function () {
+      if (window.OPTheme) {
+        window.OPTheme.toggle();
+      } else {
+        var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", now);
+        try { localStorage.setItem("skd_theme", now); } catch (e) {}
+      }
+    });
   }
-  try { applyTheme(localStorage.getItem("theme")); } catch (e) {}
-  $("themeBtn").addEventListener("click", function () {
-    var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    applyTheme(now);
-    try { localStorage.setItem("theme", now); } catch (e) {}
-  });
 
   // ── 字数统计 ────────────────────────────────────────────────────────
   function skinLen(s) {

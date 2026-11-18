@@ -1,32 +1,14 @@
 /* ===== 故事接龙 · Story Relay —— 沿用 OP文学社 主站视觉语言 ===== */
+/* 颜色变量不在这里定义。四站配色基线统一在 /assets/palette.css（由模板引入）。
+   story-relay 独有的 --wire / --radius 就地定义在本文件下方 :root 里，
+   不要往 palette.css 里加站点专属变量。 */
+
 :root {
-  --bg: #F4F2EC;
-  --bg-soft: #FCFBF7;
-  --surface: #FFFFFF;
-  --surface-2: #F7F5EF;
-  --ink: #23292E;
-  --ink-2: #4A5158;
-  --ink-3: #8A9099;
-  --line: #E3DFD4;
-  --line-strong: #CFC9BA;
-  --accent: #5B7A99;      /* 雪原冷蓝 */
-  --accent-soft: #A9BFD3;
-  --gold: #B08A4A;
-  --danger: #C0392B;
-  --shadow: 0 8px 40px rgba(91,122,153,0.10);
-  --shadow-lg: 0 20px 60px rgba(35,41,46,0.14);
   --wire: #B9C6D2;
-  --serif: "Noto Serif SC","Songti SC",STSong,"Source Han Serif SC",serif;
-  --sans: "Inter","PingFang SC","Microsoft YaHei",sans-serif;
   --radius: 16px;
 }
 :root[data-theme="dark"] {
-  --bg: #0E141B; --bg-soft: #131A22; --surface: #18212B; --surface-2: #1E2833;
-  --ink: #E6EAF0; --ink-2: #B4BDC8; --ink-3: #6E7A88;
-  --line: #26313D; --line-strong: #33404E;
-  --accent: #7FA6CC; --accent-soft: #3C556E; --gold: #C9A45E; --danger: #E0574B;
   --wire: #3A4B5C;
-  --shadow: 0 8px 40px rgba(0,0,0,0.35); --shadow-lg: 0 24px 70px rgba(0,0,0,0.55);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -71,7 +53,7 @@ button { font-family: var(--sans); }
   align-items: center; gap: 8px;
 }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-:root[data-theme="dark"] .btn.primary { color: #0E141B; }
+:root[data-theme="dark"] .btn.primary { color: var(--bg); }
 .btn.ghost { background: transparent; }
 .btn.danger { border-color: var(--danger); color: var(--danger); }
 .btn:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
@@ -104,7 +86,7 @@ button { font-family: var(--sans); }
   border-radius: 20px; cursor: pointer; color: var(--ink-2); font-size: 13px; transition: all .2s ease;
 }
 .seg button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-:root[data-theme="dark"] .seg button.active { color: #0E141B; }
+:root[data-theme="dark"] .seg button.active { color: var(--bg); }
 .search-input {
   flex: 1; min-width: 180px; padding: 10px 16px; border-radius: 20px;
   border: 1px solid var(--line-strong); background: var(--bg-soft); color: var(--ink);
@@ -122,9 +104,8 @@ button { font-family: var(--sans); }
 }
 .story-card:hover { transform: translateY(-6px); box-shadow: var(--shadow-lg); border-color: var(--accent); }
 .story-card .sc-top { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
-.sc-crest { width: 40px; height: 40px; border-radius: 11px; background: linear-gradient(155deg,#DCE4EC,#AAB9C8);
+.sc-crest { width: 40px; height: 40px; border-radius: 11px; background: linear-gradient(155deg, var(--cover-a), var(--cover-c));
   display: grid; place-items: center; flex: 0 0 auto; }
-:root[data-theme="dark"] .sc-crest { background: linear-gradient(155deg,#26333F,#12191F); }
 .sc-crest svg { width: 22px; height: 22px; }
 .sc-crest svg path, .sc-crest svg circle, .sc-crest svg line { stroke: var(--accent); }
 .story-card .sc-meta { min-width: 0; }
@@ -154,8 +135,7 @@ button { font-family: var(--sans); }
 /* ---------- 详情 / 阅读页 ---------- */
 .detail-hero { display: grid; grid-template-columns: 320px 1fr; gap: 48px; padding: 48px 0 36px; align-items: start; }
 .cover-art { aspect-ratio: 3/4; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow);
-  background: linear-gradient(155deg,#DCE4EC 0%,#C4D0DC 45%,#AAB9C8 100%); position: relative; }
-:root[data-theme="dark"] .cover-art { background: linear-gradient(155deg,#26333F,#12191F); }
+  background: linear-gradient(155deg, var(--cover-a) 0%, var(--cover-b) 45%, var(--cover-c) 100%); position: relative; }
 .cover-art .cv-inner { position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; padding: 24px; text-align: center; }
 .cover-art .cv-crest { width: 46px; height: 26px; margin-bottom: 18px; opacity: .8; }

@@ -1,0 +1,116 @@
+/* ============================================================
+   OP文学社 · 全站配色基线（palette.css）
+   ------------------------------------------------------------
+   这是四站唯一的颜色真相来源：
+
+     主站阅读器   /assets/style.css
+     文风鉴定     /assets/stylecheck.css
+     写作接龙     /opt/story-relay/static/style.css
+     AI 问答      ai-qa-assistant/templates/index.html 的内联样式
+
+   为什么要单独抽出来：这四个站此前各写了一份几乎一样的 :root，
+   抄的时候已经抄歪了——
+     · AI 问答在浅色主题里用暗色专用的 #E0574B 当 --danger；
+     · AI 问答引用了根本没定义的 var(--muted)；
+     · 编辑页引用了 var(--ink-1)，实际叫 --ink；
+     · 侧边栏引用了 var(--opnav-ink2)，实际叫 --opnav-ink3。
+   分散四份的常量必然分叉，所以改成一份。
+
+   小游戏（tag-battle）刻意不接入：它用 --text/--border/--pink
+   这套完全不同的命名和玫瑰粉配色，见其 static/style.css 顶部。
+
+   站点独有的变量请写在各站自己的样式里，不要往这里加：
+     story-relay  --wire / --radius
+     novel-reader --fs / --lh / --fs-m（运行时由 JS 设置）
+   ============================================================ */
+
+/* ---------- 浅色（默认）—— 清冷文学 ---------- */
+:root {
+  --bg:            #F4F2EC;
+  --bg-soft:       #FCFBF7;
+  --surface:       #FFFFFF;
+  --surface-2:     #F7F5EF;
+
+  --ink:           #23292E;
+  --ink-2:         #4A5158;
+  --ink-3:         #8A9099;
+
+  --line:          #E3DFD4;
+  --line-strong:   #CFC9BA;
+
+  --accent:        #5B7A99;   /* 雪原冷蓝 */
+  --accent-soft:   #A9BFD3;
+  --gold:          #B08A4A;
+  --danger:        #C0392B;
+  /* 语义色：成功 / 在线。AI 问答的服务状态指示灯用它，
+     此前那里直接写死 #4ade80（偏荧光绿），与全站冷调不搭。 */
+  --ok:            #2E8B57;
+
+  --shadow:        0 8px 40px rgba(91,122,153,0.10);
+  --shadow-lg:     0 20px 60px rgba(35,41,46,0.14);
+
+  /* 没有封面图时用的占位渐变。此前主站与写作接龙各自硬编码了同一组三个色
+     （#DCE4EC / #C4D0DC / #AAB9C8），是同一套设计被复制出去的两份。 */
+  --cover-a:       #DCE4EC;
+  --cover-b:       #C4D0DC;
+  --cover-c:       #AAB9C8;
+
+  /* 角色色：后台「初始管理员」「认证管理员」两种身份徽标与按钮。
+     暖橙 = 站长本人，青绿 = 认证作者，与冷蓝主色区分开但同属低饱和。 */
+  --role-initial:    #E07B39;
+  --role-initial-2:  #F0A830;
+  --role-certified:  #1F7FA6;
+
+  /* 阅读区专用底色：正文区域比页面底色再深一档，减少长文眩光 */
+  --reader-bg:     #F6F3EB;
+  --reader-ink:    #2B3138;
+
+  --serif:         "Noto Serif SC","Songti SC",STSong,"Source Han Serif SC",serif;
+  --sans:          "Inter","PingFang SC","Microsoft YaHei",sans-serif;
+}
+
+/* ---------- 深色 —— 暗夜沉浸 ---------- */
+:root[data-theme="dark"] {
+  --bg:            #0E141B;
+  --bg-soft:       #131A22;
+  --surface:       #18212B;
+  --surface-2:     #1E2833;
+
+  --ink:           #E6EAF0;
+  --ink-2:         #B4BDC8;
+  --ink-3:         #6E7A88;
+
+  --line:          #26313D;
+  --line-strong:   #33404E;
+
+  --accent:        #7FA6CC;
+  --accent-soft:   #3C556E;
+  --gold:          #C9A45E;
+  --danger:        #E0574B;
+  --ok:            #55B37F;
+
+  --shadow:        0 8px 40px rgba(0,0,0,0.35);
+  --shadow-lg:     0 24px 70px rgba(0,0,0,0.55);
+
+  /* 深色下占位封面反过来用更深的三个色，原来是 #26333F / #1B2731 / #12191F */
+  --cover-a:       #26333F;
+  --cover-b:       #1B2731;
+  --cover-c:       #12191F;
+
+  /* 角色色在深色下提亮，避免橙/青在暗底上发闷 */
+  --role-initial:    #E89454;
+  --role-initial-2:  #F2B45E;
+  --role-certified:  #4FA3C7;
+
+  --reader-bg:     #10171F;
+  --reader-ink:    #D3DAE3;
+}
+
+/* 主题切换时，页面底色与文字色做一次过渡，避免生硬闪切。
+   只在同时声明了 background/color 的宿主上生效（body 由各站样式设置）。 */
+:root {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

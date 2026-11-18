@@ -1264,17 +1264,24 @@ const App = (() => {
   }
 
   // ---------- 主题 ----------
+  // 全站共用 assets/theme.js 与 localStorage['skd_theme']。
+  // 此前这里自己存 sr_theme，从主站切过来主题会退回浅色（旧值由 theme.js 自动迁移）。
   function toggleTheme() {
-    state.theme = state.theme === 'light' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', state.theme);
-    localStorage.setItem('sr_theme', state.theme);
+    if (window.OPTheme) {
+      state.theme = window.OPTheme.toggle();
+    } else {
+      state.theme = state.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', state.theme);
+      try { localStorage.setItem('skd_theme', state.theme); } catch (e) {}
+    }
   }
 
   // ---------- 初始化 ----------
   async function init() {
     state.token = localStorage.getItem('sr_token') || null;
-    state.theme = localStorage.getItem('sr_theme') || 'light';
-    document.documentElement.setAttribute('data-theme', state.theme);
+    // 主题已在 <head> 里由 assets/theme.js 同步定好（含 sr_theme 旧键迁移）
+    state.theme = window.OPTheme ? window.OPTheme.get() : (localStorage.getItem('skd_theme') || 'light');
+    if (!window.OPTheme) document.documentElement.setAttribute('data-theme', state.theme);
     if (state.token) {
       try { const d = await API('GET', '/api/me'); if (d.user) { state.user = d.user; } else { state.token = null; localStorage.removeItem('sr_token'); } }
       catch (e) { state.token = null; localStorage.removeItem('sr_token'); }

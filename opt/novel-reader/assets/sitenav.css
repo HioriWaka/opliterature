@@ -130,7 +130,7 @@
 .opnav-trigger {
   width: 42px; height: 42px; border-radius: 50%; padding: 0;
   border: 1px solid var(--opnav-line); background: var(--opnav-bg);
-  color: var(--opnav-ink2); cursor: pointer;
+  color: var(--opnav-ink3); cursor: pointer;
   display: grid; place-items: center;
   transition: all .25s ease;
 }

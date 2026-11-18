@@ -7,49 +7,16 @@
   <!-- 字体与主站一致：Noto Serif SC（标题/正文衬线）+ Inter（UI） -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/palette.css?v=1">
   <link rel="stylesheet" href="/assets/sitenav.css?v=1">
+  <!-- 全站主题：必须同步执行（不加 defer），在解析 body 前就把 data-theme 定好，
+       否则会先按浅色绘制一帧再跳成深色。四站共用 localStorage['skd_theme']。 -->
+  <script src="/assets/theme.js?v=1"></script>
   <style>
     /* ===== 视觉语言取自 OP 文学社阅读器（清冷文学） ===== */
-    :root {
-      --bg: #F4F2EC;
-      --bg-soft: #FCFBF7;
-      --surface: #FFFFFF;
-      --surface-2: #F7F5EF;
-      --ink: #23292E;
-      --ink-2: #4A5158;
-      --ink-3: #8A9099;
-      --line: #E3DFD4;
-      --line-strong: #CFC9BA;
-      --accent: #5B7A99;        /* 雪原冷蓝 */
-      --accent-soft: #A9BFD3;
-      --gold: #B08A4A;
-      --danger: #C0392B;
-      --shadow: 0 8px 40px rgba(91,122,153,0.10);
-      --shadow-lg: 0 20px 60px rgba(35,41,46,0.14);
-      --reader-bg: #F6F3EB;
-      --reader-ink: #2B3138;
-      --serif: "Noto Serif SC","Songti SC",STSong,"Source Han Serif SC",serif;
-      --sans: "Inter","PingFang SC","Microsoft YaHei",sans-serif;
-    }
-    :root[data-theme="dark"] {
-      --bg: #0E141B;
-      --bg-soft: #131A22;
-      --surface: #18212B;
-      --surface-2: #1E2833;
-      --ink: #E6EAF0;
-      --ink-2: #B4BDC8;
-      --ink-3: #6E7A88;
-      --line: #26313D;
-      --line-strong: #33404E;
-      --accent: #7FA6CC;
-      --accent-soft: #3C556E;
-      --gold: #C9A45E;
-      --danger: #E0574B;
-      --shadow: 0 8px 40px rgba(0,0,0,0.35);
-      --shadow-lg: 0 24px 70px rgba(0,0,0,0.55);
-      --reader-bg: #10171F;
-      --reader-ink: #D3DAE3;
-    }
+    /* 颜色变量不在这里定义。四站配色基线统一在 /assets/palette.css，
+       本页此前自己抄了一份 :root，抄的过程中把 --danger 等值弄歪了、
+       还引用了并不存在的 --muted。现在只保留本页独有的版式规则。 */
 
     * { box-sizing: border-box; }
     html { height: 100%; }
@@ -99,9 +66,9 @@
     .status { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; white-space: nowrap; }
     .status .dot {
       width: 8px; height: 8px; border-radius: 50%;
-      background: #4ade80; box-shadow: 0 0 8px #4ade80; transition: all .3s ease;
+      background: var(--ok); box-shadow: 0 0 8px var(--ok); transition: all .3s ease;
     }
-    .status .dot.off { background: #E0574B; box-shadow: 0 0 8px #E0574B; }
+    .status .dot.off { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
 
     .icon-btn {
       width: 42px; height: 42px; border-radius: 50%; padding: 0;
@@ -197,7 +164,7 @@
       line-height: 1.85; font-size: 15px; white-space: pre-wrap; word-break: break-word;
     }
     .msg.user .bubble {
-      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 74%, #33506B));
+      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 74%, var(--reader-ink)));
       color: #fff; border-bottom-right-radius: 6px;
       box-shadow: 0 6px 18px rgba(91,122,153,.28);
     }
@@ -212,7 +179,7 @@
     }
     /* OP娘的回答气泡带一点书店暖纸底色与冷蓝书脊线 */
     body.opgirl .msg.assistant .bubble {
-      background: color-mix(in srgb, var(--surface) 86%, #F6F3EB);
+      background: color-mix(in srgb, var(--surface) 86%, var(--reader-bg));
       border-left: 2px solid var(--accent-soft);
     }
     :root[data-theme="dark"] body.opgirl .msg.assistant .bubble {
@@ -223,7 +190,7 @@
     .trunc-note {
       max-width: 76%; margin: 6px 0 0 2px;
       font-size: 12.5px; line-height: 1.5;
-      color: var(--muted, #6B7681);
+      color: var(--ink-3);
     }
 
     /* “思考中”的呼吸圆点 */
@@ -392,7 +359,7 @@
       text-decoration: underline; text-underline-offset: 3px;
     }
     .ctx-quota .q-clear:disabled { opacity: .45; cursor: default; text-decoration: none; }
-    .ctx-quota.is-full { color: #B4552D; font-weight: 600; }
+    .ctx-quota.is-full { color: var(--danger); font-weight: 600; }
     :root[data-theme="dark"] .ctx-quota.is-full { color: #E8A87C; }
     .ctx-quota.is-full .q-clear { color: inherit; }
     /* 输入框下方的保留期提示：告诉用户上下文几小时后/几天后自动清空 */
@@ -458,8 +425,8 @@
     #accessSetBtn svg { width: 19px; height: 19px; }
     .deny-bar {
       margin: 0 24px 10px; padding: 12px 16px; border-radius: 12px;
-      background: color-mix(in srgb, #E0574B 12%, transparent);
-      border: 1px solid color-mix(in srgb, #E0574B 40%, transparent);
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
       color: var(--ink-2); font-size: 13px; line-height: 1.7; text-align: center;
     }
     .deny-bar a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
@@ -614,22 +581,23 @@
     // 上下文由服务端按用户保存（data/contexts.json），这里只保留一份用量用于提示
     let ctxInfo = { count: 0, chars: 0, limits: null };
 
-    // ── 明暗主题（与 OP 文学社阅读器一致，记忆到 localStorage）──
-    // ── 昼夜主题：与主站共用同一套 CSS 变量与同一个 localStorage 键（skd_theme），
-    //    两站切换主题后互相同步；按钮形态也统一为主站的月亮图标 icon-btn ──
+    // ── 昼夜主题：全站共用 assets/theme.js 与 localStorage['skd_theme'] ──
+    // 早先本页自己写 skd_theme 并兼容遗留的 aiqa-theme；现在统一交给 theme.js，
+    // 遗留键迁移也在那边做，本页只负责转发按钮点击。
     function applyTheme(t) {
+      if (window.OPTheme) { window.OPTheme.set(t); return; }
       const theme = t === "dark" ? "dark" : "light";
       document.documentElement.setAttribute("data-theme", theme);
       try { localStorage.setItem("skd_theme", theme); } catch (e) {}
     }
-    let savedTheme = "light";
-    try {
-      savedTheme = localStorage.getItem("skd_theme") || localStorage.getItem("aiqa-theme") || "light";
-    } catch (e) {}
-    applyTheme(savedTheme);
+    function currentTheme() {
+      return window.OPTheme
+        ? window.OPTheme.get()
+        : (document.documentElement.getAttribute("data-theme") || "light");
+    }
+    // 主题已由 <head> 里同步执行的 theme.js 定好，这里不再重复 apply
     themeToggle.addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-      applyTheme(cur === "dark" ? "light" : "dark");
+      applyTheme(currentTheme() === "dark" ? "light" : "dark");
     });
 
     // 自动调整输入框高度

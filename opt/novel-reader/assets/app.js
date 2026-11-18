@@ -197,13 +197,21 @@
   }
 
   /* ---------- 主题 ---------- */
+  // 真正的读写与 <head> 里的初始绘制都在 assets/theme.js（window.OPTheme），
+  // 这里只做转发：全站四个站（主站 / 文风鉴定 / 写作接龙 / AI 问答）共用
+  // localStorage['skd_theme']，并自动迁移旧的 sr_theme / theme / aiqa-theme。
   function applyTheme(t) {
-    document.documentElement.setAttribute('data-theme', t);
-    localStorage.setItem(LS.theme, t);
+    if (window.OPTheme) {
+      window.OPTheme.set(t);
+    } else {
+      document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+      try { localStorage.setItem(LS.theme, t); } catch (e) {}
+    }
     document.querySelectorAll('.theme-chip').forEach(c =>
-      c.classList.toggle('active', c.dataset.theme === t));
+      c.classList.toggle('active', c.dataset.theme === (t === 'dark' ? 'dark' : 'light')));
   }
   function toggleTheme() {
+    if (window.OPTheme) { window.OPTheme.toggle(); applyTheme(window.OPTheme.get()); return; }
     const cur = document.documentElement.getAttribute('data-theme');
     applyTheme(cur === 'dark' ? 'light' : 'dark');
   }
@@ -2541,7 +2549,9 @@
       RAW = d0;
       AUTH_IDENTITIES = d0.authorIdentities || [];
     }
-    applyTheme(localStorage.getItem(LS.theme) || 'light');
+    // 主题已在 <head> 里由 assets/theme.js 同步定好（避免先浅后深的闪烁），
+    // 这里只把 .theme-chip 的高亮与当前值对齐。
+    applyTheme(window.OPTheme ? window.OPTheme.get() : (localStorage.getItem(LS.theme) || 'light'));
     applyReadingPrefs();
     migrateProgress();                        // 旧进度数据迁移（必须在读取进度前）
     // 读取服务端会话中的登录态（账号角色），并据此派生本地写权限标志

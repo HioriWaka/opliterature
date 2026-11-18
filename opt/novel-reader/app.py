@@ -87,6 +87,8 @@ ASSET_FILES = {
     "novel-data.js",
     # 文风鉴定子站：它自己是一个页面（stylecheck.html），但样式与脚本按 assets/ 的规矩放
     "stylecheck.js", "stylecheck.css",
+    # 四站公用的配色基线与主题脚本（主站 / 文风鉴定 / 写作接龙 / AI 问答 都引用）
+    "palette.css", "theme.js",
 }
 # assets/ 下允许直出的子目录及其扩展名：封面图、公告图、作品正文
 ASSET_DIRS = {

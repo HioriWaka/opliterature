@@ -6,6 +6,8 @@
    和完全不同的变量名（--text/--border/--pink），见其 style.css 顶部。
 
    唯一真相：localStorage['skd_theme'] = 'light' | 'dark'。
+   没存过值时跟随系统 prefers-color-scheme；用户一旦自己切过，就以他的选择为准，
+   此后系统再变也不跟（否则用户手动选了深色、系统恰好是浅色，会显得"没记住"）。
 
    为什么需要这个文件：此前四个站各存各的键——
      主站 skd_theme、写作接龙 sr_theme、文风鉴定 theme（键名还写错了）、
@@ -54,12 +56,32 @@
     return t;
   }
 
-  // 首次进入默认浅色（与四个站改组前的现状一致，不改变用户已经看到的样子）
-  var current = apply(read() || "light");
+  // 系统偏好。系统里把「外观」设成深色的用户，第一次进站就该看到深色——
+  // 此前一律先给浅色，等于替用户做了个他没做的选择。
+  var mq = null;
+  try { mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null; } catch (e) {}
+  function sysTheme() { return mq && mq.matches ? "dark" : "light"; }
+
+  var saved = read();
+  // explicit = 用户自己选过。选过就一律听他的，系统再变也不跟。
+  var explicit = !!saved;
+  var current = apply(saved || sysTheme());
+
+  // 没选过的人，系统在浏览期间切换深/浅色时实时跟随
+  if (mq) {
+    var onSysChange = function (e) {
+      if (explicit) return;
+      current = apply(e.matches ? "dark" : "light");
+      paint();
+    };
+    if (mq.addEventListener) mq.addEventListener("change", onSysChange);
+    else if (mq.addListener) mq.addListener(onSysChange);
+  }
 
   function set(t) {
     current = apply(t);
     writeKey(KEY, current);
+    explicit = true;
     return current;
   }
 
@@ -71,6 +93,7 @@
   window.addEventListener("storage", function (e) {
     if (e && e.key === KEY && e.newValue && VALID[e.newValue]) {
       current = apply(e.newValue);
+      explicit = true;
       paint();
     }
   });

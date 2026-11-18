@@ -15,6 +15,12 @@
   --pink:      #f09199;   /* Bangumi accent */
   --pink-deep: #e07282;
   --yellow:    #c8900a;
+
+  /* 页面骨架尺寸：与 palette.css 里的同名变量取一致的值（本站不引 palette.css，
+     它整套变量名与玫瑰粉配色都独立，这里只借这三个尺寸）。此前各块写死 840。 */
+  --page-max:    1180px;
+  --page-pad:    40px;
+  --page-pad-sm: 16px;
 }
 
 body {
@@ -25,7 +31,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 12px 48px;
+  padding: 0 var(--page-pad) 48px;
 }
 
 /* ── 流光 accent bar ── */
@@ -42,7 +48,7 @@ body {
 /* ── Header ── */
 header {
   width: 100%;
-  max-width: 840px;
+  max-width: var(--page-max);
   padding: 22px 0 6px;
   text-align: center;
   position: relative;
@@ -156,7 +162,7 @@ h1 {
 .prompt.wrong   { color: var(--red); }
 
 /* ── 对决场 ── */
-.arena { display: flex; align-items: stretch; gap: 10px; width: 100%; max-width: 840px; }
+.arena { display: flex; align-items: stretch; gap: 10px; width: 100%; max-width: var(--page-max); }
 .vs-col { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; }
 .vs-badge {
   background: var(--surface);
@@ -356,7 +362,7 @@ h1 {
 
 /* ── 设置 ── */
 .settings {
-  width: 100%; max-width: 840px; margin-top: 18px;
+  width: 100%; max-width: var(--page-max); margin-top: 18px;
   border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
   background: var(--surface); box-shadow: 0 1px 6px rgba(0,0,0,0.06);
 }
@@ -474,6 +480,7 @@ input[type=range] { width: 100%; accent-color: var(--pink); cursor: pointer; }
 
 /* ── 响应式 ── */
 @media (max-width: 520px) {
+  body { padding: 0 var(--page-pad-sm) 48px; }
   .arena { gap: 6px; }
   .vs-col { width: 28px; }
   .vs-badge { width: 26px; height: 26px; font-size: 0.6rem; }
@@ -554,7 +561,7 @@ a.mode-card { text-decoration: none; }
 .btn-link-main:hover { background: var(--pink); color: #fff; }
 
 /* ── 大厅（多人） ── */
-.lobby { width: 100%; max-width: 840px; margin-top: 18px; animation: popIn 0.25s ease; }
+.lobby { width: 100%; max-width: var(--page-max); margin-top: 18px; animation: popIn 0.25s ease; }
 .lobby-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
   padding: 26px 30px; max-width: 420px; margin: 0 auto; text-align: center;
@@ -611,7 +618,7 @@ a.mode-card { text-decoration: none; }
 
 /* ── 账号条 ── */
 .user-bar {
-  width: 100%; max-width: 840px; margin: 14px auto 0;
+  width: 100%; max-width: var(--page-max); margin: 14px auto 0;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   padding: 9px 16px; font-size: .84rem; color: var(--text);
@@ -635,7 +642,7 @@ a.mode-card { text-decoration: none; }
 
 /* ── 房主成员管理 ── */
 .mp-manage {
-  width: 100%; max-width: 840px; margin: 16px auto 0;
+  width: 100%; max-width: var(--page-max); margin: 16px auto 0;
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
   padding: 14px 18px; box-shadow: 0 2px 14px rgba(0,0,0,.06);
 }
@@ -650,7 +657,7 @@ a.mode-card { text-decoration: none; }
 .mini-btn.del:hover { background: var(--red); border-color: var(--red); color: #fff; }
 
 /* ── 多人：倒计时 + 进度 ── */
-#mp-bar { width: 100%; max-width: 840px; margin: 6px auto 0; }
+#mp-bar { width: 100%; max-width: var(--page-max); margin: 6px auto 0; }
 .mp-timer {
   position: relative; width: 100%; height: 26px; border-radius: 99px;
   background: var(--surface2); border: 1px solid var(--border); overflow: hidden;
@@ -667,7 +674,7 @@ a.mode-card { text-decoration: none; }
 }
 .mp-picked { text-align: center; font-size: .76rem; color: var(--muted); margin-top: 6px; }
 
-.mp-strip { width: 100%; max-width: 840px; margin: 10px auto 0; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.mp-strip { width: 100%; max-width: var(--page-max); margin: 10px auto 0; justify-content: center; flex-wrap: wrap; gap: 6px; }
 .ps {
   font-size: .72rem; padding: 3px 10px; border-radius: 99px;
   background: var(--surface); border: 1px solid var(--border); color: var(--muted);

@@ -75,6 +75,16 @@
 
   --serif:         "Noto Serif SC","Songti SC",STSong,"Source Han Serif SC",serif;
   --sans:          "Inter","PingFang SC","Microsoft YaHei",sans-serif;
+
+  /* ---------- 页面骨架尺寸 ----------
+     此前五个站各写一个数字：主站与写作接龙 1180、AI 问答 820、小游戏 840、
+     文风鉴定 760，来回切页面时内容框的右边缘会跳一下。这里统一外层宽度，
+     内层的长文、对话气泡、表单再各自收到 --prose-max。
+     tag-battle 不引本文件，它自己 :root 里抄了一份同样的三个值。 */
+  --page-max:      1180px;   /* 全站页面外壳宽度 */
+  --page-pad:      40px;     /* 桌面左右留白 */
+  --page-pad-sm:   16px;     /* 手机左右留白 */
+  --prose-max:     760px;    /* 长文、对话、表单的内层宽度上限 */
 }
 
 /* ---------- 深色 —— 暗夜沉浸 ---------- */
@@ -125,6 +135,12 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* 手机上左右留白收到 16px：1180 的外壳在窄屏本来就撑满，
+   真正要收的只有留白，否则内容只剩 300px 出头。 */
+@media (max-width: 760px) {
+  :root { --page-pad: var(--page-pad-sm); }
 }
 
 /* ============================================================

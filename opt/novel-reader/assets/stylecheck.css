@@ -4,9 +4,10 @@
 .sc-body { padding-bottom: 60px; }
 
 .sc-main {
-  max-width: 760px;
+  /* 原来是写死的 760。全站外壳统一到 --page-max 后，这一页不再自带一套宽度。 */
+  max-width: var(--page-max);
   margin: 0 auto;
-  padding: 32px 20px 0;
+  padding: 32px var(--page-pad) 0;
 }
 
 /* ── 头部 ── */
@@ -271,9 +272,9 @@ a.sc-item-title:hover {
 
 /* ── 页脚 ── */
 .sc-foot {
-  max-width: 760px;
+  max-width: var(--page-max);
   margin: 36px auto 0;
-  padding: 16px 20px 0;
+  padding: 16px var(--page-pad) 0;
   border-top: 1px solid var(--line);
   display: flex;
   justify-content: space-between;
@@ -288,9 +289,9 @@ a.sc-item-title:hover {
 
 /* ── 窄屏 ── */
 @media (max-width: 620px) {
-  .sc-main { padding: 22px 14px 0; }
+  .sc-main { padding: 22px var(--page-pad-sm) 0; }
   .sc-hero h1 { font-size: 25px; }
-  .sc-textarea { min-height: 200px; font-size: 14.5px; }
+  .sc-textarea { min-height: 200px; font-size: 16px; }
   .sc-item { padding: 13px; gap: 11px; }
-  .sc-foot { padding: 14px 14px 0; }
+  .sc-foot { padding: 14px var(--page-pad-sm) 0; }
 }

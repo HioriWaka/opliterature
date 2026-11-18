@@ -146,7 +146,9 @@ img { display: block; max-width: 100%; }
 #adminHint.show { opacity: 1; }
 
 /* ---------- 通用容器 ---------- */
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 40px; }
+/* 宽度走 palette.css 的 --page-max（全站统一 1180），左右留白走 --page-pad，
+   手机上自动收到 --page-pad-sm。此前这里是写死的 1180px/40px。 */
+.wrap { max-width: var(--page-max); margin: 0 auto; padding: 0 var(--page-pad); }
 .view { display: none; animation: fadeUp .6s ease; }
 .view.active { display: block; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(16px);} to { opacity:1; transform: none; } }
@@ -559,7 +561,7 @@ img { display: block; max-width: 100%; }
     flex-wrap: wrap;
     gap: 6px;
   }
-  .wrap { padding-left: 14px; padding-right: 14px; }
+  .wrap { padding-left: var(--page-pad-sm); padding-right: var(--page-pad-sm); }
 
   /* 品牌：缩小 logo + 字号 */
   .brand { gap: 8px; }
@@ -1068,7 +1070,8 @@ img { display: block; max-width: 100%; }
 }
 
 /* ===== 评论区 ===== */
-.comment-section { margin: 40px auto 0; max-width: 760px; padding: 0 4px; }
+/* 评论区跟正文同宽：写死 760 与 --prose-max 是同一个数，改用变量保证以后同步 */
+.comment-section { margin: 40px auto 0; max-width: var(--prose-max); padding: 0 4px; }
 .cmt-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .cmt-head > span { font-family: var(--serif); font-size: 18px; color: var(--ink); letter-spacing: .04em; }
 .cmt-head .rule { flex: 1; height: 1px; background: var(--line); }

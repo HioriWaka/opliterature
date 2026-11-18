@@ -1,1 +1,9 @@
-flask>=3.0
+# novel-reader 主站（Flask + 静态页）
+# 全部依赖都加上限：原来只有 `flask>=3.0`，一次 `pip install -U` 就可能跨大版本
+# 把线上打挂（Flask 3 -> 4 的破坏性改动、Werkzeug 的 session/cookie 行为变化都很常
+# 见）。上限按「当前已验证的大版本」写，升级时改这里并重跑冒烟测试。
+flask>=3.0,<4
+werkzeug>=3.0,<4
+# 响应压缩。线上一直是靠 /home/admin/.local 里手装的 flask_compress 才跑起来的，
+# requirements 里从来没写过——换台机器按 requirements 装完直接 ImportError。
+flask-compress>=1.14,<2

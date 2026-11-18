@@ -155,13 +155,25 @@ window.SKD = (function () {
     } catch (e) { return null; }
   }
 
-  // 拉取数据版本号（目录 + 全部正文哈希），供轮询比对
+  // 拉取数据版本号：{ version: 目录+正文指纹, commentsVersion: 评论指纹 }
+  // 拆成两个是为了让「只多了几条评论」不必重拉整份目录。
   async function getDataVersion() {
     try {
       const r = await fetch(API + '/data-version', { cache: 'no-store' });
       if (!r.ok) return null;
       const d = await r.json();
-      return (d && d.version) ? d.version : null;
+      if (!d || !d.version) return null;
+      return { version: d.version, commentsVersion: d.commentsVersion || '' };
+    } catch (e) { return null; }
+  }
+
+  // 只拉评论表（轮询发现「仅评论变化」时用，比整份目录小得多）
+  async function getComments() {
+    try {
+      const r = await fetch(API + '/comments', { cache: 'no-store' });
+      if (!r.ok) return null;
+      const d = await r.json();
+      return (d && typeof d.comments === 'object') ? d : null;
     } catch (e) { return null; }
   }
 
@@ -201,18 +213,7 @@ window.SKD = (function () {
     } catch (e) { return false; }
   }
 
-  // 读取评分开放配置：{ open: bool }
-  async function getRatingConfig() {
-    try {
-      const r = await fetch(API + '/rating-config', { cache: 'no-store' });
-      if (!r.ok) return { open: false };
-      const d = await r.json();
-      return (d && typeof d.open === 'boolean') ? { open: d.open } : { open: false };
-    } catch (e) { return { open: false }; }
-  }
-
-  // 提交/修改评分：score 1-10；所有访客可调用（含未登录），按 deviceId 区分终端。
-  // 提交评分：score 1-10；仅已登录账号可评（依赖 session cookie），每个账号限评一次。
+  // 提交/修改评分：score 1-10；仅已登录账号可评（依赖 session cookie），每个账号限评一次。
   // 创作后台数据：作品评分明细 + 修改记录（服务端按身份过滤，initial 全站 / 作者仅本部）
   async function dashboard() {
     try {
@@ -286,8 +287,8 @@ window.SKD = (function () {
   return {
     me, register, login, logout, adminAccounts, setAccountRole, agreement, acceptAgreement,
     authorRequest, authorRequests, authorApprove, profileFeatured, authorProfile,
-    getData, getDataVersion, getContent, saveWork, deleteWork, saveData,
-    getRatingConfig, rateWork, clearRating, dashboard,
+    getData, getDataVersion, getComments, getContent, saveWork, deleteWork, saveData,
+    rateWork, clearRating, dashboard,
     addComment, delComment
   };
 })();

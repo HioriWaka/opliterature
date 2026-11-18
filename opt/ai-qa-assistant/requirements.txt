@@ -1,3 +1,7 @@
-Flask>=3.0
-requests>=2.31
-python-dotenv>=1.0
+# ai-qa-assistant（OP娘 问答，Flask + 上游 LLM 流式转发）
+# 全部依赖都加上限，避免一次 `pip install -U` 跨大版本把线上打挂。
+flask>=3.0,<4
+werkzeug>=3.0,<4
+requests>=2.31,<3
+# 可选：缺了也能跑（代码里 import 失败会降级为只读环境变量），但推荐安装
+python-dotenv>=1.0,<2

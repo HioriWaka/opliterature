@@ -1,4 +1,4 @@
-// 多人模式 · 游戏进行页
+﻿// 多人模式 · 游戏进行页
 (function () {
   "use strict";
   const T = window.TAG;
@@ -124,6 +124,9 @@
           ? "已预选，别忘了点「确认选择」"
           : "点击你支持的那个 tag";
       $("prompt").className = "prompt";
+      // 记下「这次状态是什么时候拿到的」，倒计时交给本地 tickCountdown 推算
+      lastStateAt = Date.now();
+      localLeft = st.time_left;
       const ratio = Math.max(0, Math.min(1, st.time_left / VOTE_SECONDS));
       $("mp-timer-fill").style.width = (ratio * 100).toFixed(1) + "%";
       $("mp-timer-text").textContent = "⏱ " + Math.ceil(st.time_left) + "s";
@@ -197,7 +200,31 @@
       });
   }
 
-  function start() { if (!timer) timer = setInterval(fetchState, 1000); }
+  // 轮询间隔：原来固定 1000ms，一局满员房间（12 人）就是每分钟 720 次 /state 请求，
+  // 而服务端每次都要推一遍回合状态机。放到 2500ms 后请求量降 60%，倒计时改用本地
+  // 插值（见 tickCountdown），界面仍然是每秒跳一次，观感不变。
+  const POLL_MS = 2500;
+  let lastStateAt = 0;      // 上次收到服务端状态的时刻
+  let localLeft = 0;       // 上次服务端给出的剩余秒数
+  const tickTimer = setInterval(tickCountdown, 1000);
+
+  /** 用「上次状态 + 已经过去的时间」本地推算剩余秒数，避免为倒计时而高频轮询。 */
+  function tickCountdown() {
+    if (document.hidden || !lastStateAt || phase !== "voting") return;
+    const left = Math.max(0, localLeft - (Date.now() - lastStateAt) / 1000);
+    const total = VOTE_SECONDS;
+    const ratio = Math.max(0, Math.min(1, left / total));
+    const fill = $("mp-timer-fill"), txt = $("mp-timer-text");
+    if (fill) {
+      fill.style.width = (ratio * 100).toFixed(1) + "%";
+      fill.className = "mp-timer-fill" + (ratio < 0.25 ? " danger" : "");
+    }
+    if (txt) txt.textContent = "⏱ " + Math.ceil(left) + "s";
+  }
+
+  function start() {
+    if (!timer) timer = setInterval(function () { if (!document.hidden) fetchState(); }, POLL_MS);
+  }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
   // ── 结算弹窗 ──

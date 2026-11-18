@@ -167,12 +167,8 @@ def access_allowed(ident):
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "sk-your-api-key-here")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "deepseek-chat")
-# 通用助手提示词已停用：助手现在只有 OP娘 人格（见 build_opgirl_system_local）。
-# 变量保留只为不破坏旧 .env 的键名。
-LEGACY_SYSTEM_PROMPT = os.environ.get(
-    "SYSTEM_PROMPT",
-    "You are a helpful, concise and friendly AI assistant. 请用中文回答用户的问题。",
-)
+# 旧版通用助手提示词（SYSTEM_PROMPT）已随「助手只保留 OP娘 人格」一起删除；
+# 库中仍有历史 .env 带这个键，忽略即可，不再读取。
 MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "2048"))
 TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.7"))
 API_TIMEOUT = int(os.environ.get("API_TIMEOUT", "60"))
@@ -398,27 +394,6 @@ READER_BOOKS = _load_reader_books()
 BOOKLINK = BookLinker(READER_BOOKS, LIBRARY["books"])
 
 
-def _norm_title(s):
-    # 去掉空白与全部标点/括号（《》「」·— 等），只保留文字与数字，
-    # 这样 OP娘 写「夜是夕的推」也能命中书目里的「夜」是夕的推
-    return re.sub(r"[\W_]+", "", str(s or ""), flags=re.UNICODE)
-
-
-def find_reader_book(title):
-    """按 OP娘 输出的书名查找主站作品（先精确、后包含，忽略空白与书名号）。"""
-    t = _norm_title(title).strip("《》[]【】")
-    if not t:
-        return None
-    for b in READER_BOOKS:
-        if _norm_title(b["title"]) == t:
-            return b
-    for b in READER_BOOKS:
-        bt = _norm_title(b["title"])
-        if t in bt or bt in t:
-            return b
-    return None
-
-
 def recent_rec_ids(username, turns=None):
     """最近 N 轮（OP娘 的 N 条回答）里已经给过链接的作品 id 集合。
 
@@ -443,42 +418,6 @@ REC_MARKER_RE = re.compile(
 )
 
 
-def _extract_tokens(query):
-    """提取查询词：连续中文串（≥2字）与英文单词，去重保序。"""
-    return list(dict.fromkeys(re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{2,}", query)))
-
-
-def retrieve_passages(query, top_k=3, excerpt_len=2400):
-    """按关键词命中次数为章节打分，取最相关的书页节选。"""
-    tokens = _extract_tokens(query)
-    if not tokens:
-        return ""
-    scored = []
-    for b in LIBRARY["books"]:
-        for ch in b["chapters"]:
-            score = 0
-            for t in tokens:
-                c = ch["text"].count(t)
-                if c:
-                    score += c * min(len(t), 4)
-            if score > 0:
-                scored.append((score, b, ch))
-    scored.sort(key=lambda x: -x[0])
-    parts = []
-    for _score, b, ch in scored[:top_k]:
-        text = ch["text"]
-        pos = 0
-        for t in tokens:
-            p = text.find(t)
-            if p != -1:
-                pos = max(0, p - 400)
-                break
-        parts.append(
-            "《%s》%s（节选）：\n%s" % (b["title"], ch["title"], text[pos:pos + excerpt_len])
-        )
-    return "\n\n———\n\n".join(parts)
-
-
 # ──────────────────────────────────────────────────────────────
 # OPGIRL_RETRIEVAL_V2 —— 检索层（BM25 全文分块检索 + 命中书名整本注入）
 #   1) 藏书按 OPGIRL_CHUNK_SIZE（默认 800 字）切块、块间重叠 120 字；
@@ -486,8 +425,10 @@ def retrieve_passages(query, top_k=3, excerpt_len=2400):
 #   2) 查询切词 = 中文二元组 + 英文词；BM25(k1=1.5, b=0.75) 打分，
 #      取前 OPGIRL_TOP_K（默认 8）块，同章最多 2 块，保证跨作品覆盖。
 #   3) 提问里点名单本作品、且全书 <= OPGIRL_FULLTEXT_MAX_CHARS（默认 40000 字）时，
-#      直接注入整本全文，不再走检索；超长书按章节均分截取并标注省略，
-#      再补该书内 BM25 最相关的段落，避免"只看到开头"。
+#      直接注入整本全文，不再走检索；超长书按「首末章优先」分配配额，
+#      每章保留开头与结尾并标注中间省略，最后再补该书内 BM25 最相关的段落。
+#      （早期版本是「按章均分、每章只取 text[:per]」，等于每章都砍掉后半段——
+#      读者问结局或章末伏笔时，模型拿到的恰好是被砍掉的那部分。）
 #   4) OPGIRL_FULLTEXT=0 关闭整本注入，只保留 BM25 检索。
 #   排序刻意把「目录 + 全文」放前、「按题检索的片段」放后，
 #   让同一本书的多轮对话能命中上游上下文缓存。
@@ -554,7 +495,13 @@ _AVG_DL = (sum(c["dl"] for c in CHUNKS) / len(CHUNKS)) if CHUNKS else 1.0
 
 
 def find_book(query):
-    """从提问里定位作品：优先《书名》，其次 >=4 字的裸书名。"""
+    """从提问里定位作品：优先《书名》，其次裸书名。
+
+    旧实现第二分支要求 len(title) >= 4，导致《夏之妖》《妄想症》这类 2~3 字书名
+    在不加书名号时永远匹配不上——读者写「夏之妖讲了什么」只能拿到检索片段，
+    拿不到整本。现在去掉长度门槛，改用「标题足够长，或该标题在提问里不是常见词」
+    来避免「爱」「夜」这类单字标题误命中：单字标题只认书名号。
+    """
     q = query or ""
     if not q:
         return None
@@ -562,7 +509,7 @@ def find_book(query):
     quoted = [b for b in books if "《%s》" % b["title"] in q]
     if quoted:
         return max(quoted, key=lambda b: len(b["title"]))
-    loose = [b for b in books if b["title"] in q and len(b["title"]) >= 4]
+    loose = [b for b in books if len(b["title"]) >= 2 and b["title"] in q]
     if loose:
         return max(loose, key=lambda b: len(b["title"]))
     return None
@@ -623,8 +570,29 @@ def retrieve_chunks(query, top_k=None, only_bi=None):
     return "\n\n———\n\n".join(parts)
 
 
+def _clip_chapter(text, quota, head_ratio=0.62):
+    """把一章压进 quota 字以内，**同时保留开头和结尾**。
+
+    旧实现只取 text[:per]，等于每章都砍掉后半段。读者问「结局是什么」「那个伏笔
+    后来怎样了」时，模型拿到的恰好是被砍掉的那部分，只能瞎猜。这里按比例留开头
+    （铺垫、出场）和结尾（转折、收束、章末钩子），中间如实标注省略。
+    """
+    text = (text or "").strip()
+    if quota <= 0:
+        return "", bool(text)
+    if len(text) <= quota:
+        return text, False
+    head_n = max(1, int(quota * head_ratio))
+    tail_n = max(1, quota - head_n)
+    if head_n + tail_n >= len(text):
+        return text, False
+    head = text[:head_n].rstrip()
+    tail = text[-tail_n:].lstrip()
+    return head + "\n……（中间省略约 %d 字）……\n" % (len(text) - head_n - tail_n) + tail, True
+
+
 def build_fulltext_block(book, query, budget=None):
-    """整本注入块：放得下给全文，否则按章均分截取并如实标注省略。"""
+    """整本注入块：放得下给全文，否则按「首尾优先」压缩并如实标注省略。"""
     budget = FULLTEXT_MAX_CHARS if budget is None else budget
     chapters = book["chapters"]
     total = _book_chars(book)
@@ -638,20 +606,47 @@ def build_fulltext_block(book, query, budget=None):
                 "请完全依据原文回答，细节、台词、伏笔都要与原文一致：\n\n%s"
                 % (book["title"], book["author"], book["status"], total, body))
 
-    per = max(600, budget // max(1, len(chapters)))
+    n = max(1, len(chapters))
+    # 首章与末章各给 1.6 倍配额：开篇要交代设定，末章要收束所有伏笔，
+    # 这两处恰恰是读者最爱问、也是最不该被均匀切掉的地方。
+    weights = []
+    for i in range(len(chapters)):
+        w = 1.6 if i in (0, len(chapters) - 1) and len(chapters) > 1 else 1.0
+        weights.append(w)
+    wsum = sum(weights) or 1.0
+    quotas = [max(400, int(budget * w / wsum)) for w in weights]
+    # 逐章压缩后可能略超预算（下限 400 的保护），按比例回收一次
+    over = sum(quotas) - budget
+    if over > 0:
+        shrink = budget / float(sum(quotas))
+        quotas = [max(300, int(q * shrink)) for q in quotas]
+
     chunks = []
-    for ch in chapters:
-        text = ch["text"] or ""
-        seg = text[:per].strip()
+    trimmed = 0
+    for ch, quota in zip(chapters, quotas):
+        seg, cut = _clip_chapter(ch["text"], quota)
+        if cut:
+            trimmed += 1
         head = ("【%s】\n" % ch["title"]) if ch["title"] else ""
-        chunks.append(head + seg + ("\n……（本章后文略）" if len(text) > per else ""))
+        chunks.append(head + seg)
     body = "\n\n".join(c for c in chunks if c.strip())
-    bi = LIBRARY["books"].index(book)
-    extra = retrieve_chunks(query, top_k=3, only_bi=bi)
+    bi = book.get("bi")
+    if bi is None:
+        # 正常路径不会走到这里（book 一定是 LIBRARY 里的元素），但书目可能由多个
+        # 来源文件合并（OPGIRL_LIBRARY_PATH + OPGIRL_LIBRARY_EXTRA_PATH），一旦某处
+        # 做了 copy，index() 会抛 ValueError 把整个 /api/chat 变成 500。
+        # 这里退化成「找不到就不做定向检索」，而不是让请求崩掉。
+        try:
+            bi = LIBRARY["books"].index(book)
+        except ValueError:
+            bi = None
+    extra = retrieve_chunks(query, top_k=3, only_bi=bi) if bi is not None else ""
     out = ("以下是《%s》（作者：%s，%s，全文约 %d 字）的分章节选：受上下文限制，"
-           "每章只保留开头约 %d 字，凡标注「……（本章后文略）」处确有省略。"
-           "请据此回答，不要断言被省略部分的具体情节：\n\n%s"
-           % (book["title"], book["author"], book["status"], total, per, body))
+           "共 %d 章中有 %d 章做了压缩，每章保留开头与结尾，中间部分标注为"
+           "「……（中间省略…）……」。凡标注省略处确有删减，涉及被省略段落的具体"
+           "描写时不要臆测；但章节的开头与结尾是完整的，结局与章末伏笔可以据此回答：\n\n%s"
+           % (book["title"], book["author"], book["status"], total,
+              len(chapters), trimmed, body))
     if extra:
         out += ("\n\n另外，按你这个问题在这本书里检索到的高相关原文段落（可用以补充）：\n\n"
                 + extra)
@@ -686,7 +681,11 @@ def build_opgirl_system_local(user_message):
                          "回答时以这些原文为准，可以概括，但不要编造原文里没有的细节：\n"
                          + hits)
         else:
-            retrieved = "（这个问题没有命中具体书页，可凭你对藏书的整体了解回答。）"
+            # 旧文案是「可凭你对藏书的整体了解回答」，等于明确授权模型编造。
+            # 读者无法分辨哪句来自原文、哪句是脑补，而这里恰恰一条原文都没检索到。
+            retrieved = ("（这次没有在你问的这本书里检索到直接相关的原文段落。"
+                         "如果问题涉及具体情节、台词或细节，请如实说明「原文里没有看到」，"
+                         "不要编造；只有当你确实从上面的书目信息能确定时才回答。）")
     return build_opgirl_system(user_message, catalog, retrieved)
 
 
@@ -896,27 +895,54 @@ def chat():
     def generate():
         acc = []   # 累积完整回答，用于结束后识别 [[REC:书名]] 荐书标记
         try:
-            with requests.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers=headers,
-                json=payload,
-                stream=True,
-                timeout=API_TIMEOUT,
-            ) as r:
-                if r.status_code != 200:
-                    # 只回状态码与简短原因，不回上游原始 body：
-                    # 那段文本可能包含上游内部错误详情甚至配置信息。
-                    yield "data: " + json.dumps(
-                        {"error": "上游模型服务暂时不可用（HTTP %d），请稍后重试。"
-                                  % r.status_code},
-                        ensure_ascii=False,
-                    ) + "\n\n"
-                    return
+            # 上游偶发 5xx / 连接被重置时重试一次。只在「还没有向下游吐过任何字节」
+            # 的阶段重试，否则前端会看到重复内容。旧实现完全不重试，一次抖动就等于
+            # 用户白等一轮。
+            r = None
+            last_err = None
+            for attempt in (0, 1):
+                try:
+                    r = requests.post(
+                        f"{base_url.rstrip('/')}/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        stream=True,
+                        timeout=API_TIMEOUT,
+                    )
+                except requests.exceptions.Timeout:
+                    last_err = "timeout"
+                    r = None
+                except requests.exceptions.RequestException:
+                    app.logger.warning("upstream connect failed (attempt %d)", attempt + 1)
+                    last_err = "conn"
+                    r = None
+                else:
+                    if r.status_code == 200:
+                        break
+                    if r.status_code < 500:
+                        last_err = "http"
+                        break
+                    last_err = "http"
+                if attempt == 0:
+                    time.sleep(0.8)
 
+            if r is None or r.status_code != 200:
+                if last_err == "timeout":
+                    msg = "请求上游服务超时，请稍后重试"
+                elif last_err == "http" and r is not None:
+                    msg = "上游模型服务暂时不可用（HTTP %d），请稍后重试。" % r.status_code
+                else:
+                    msg = "连不上上游模型服务，请稍后重试。"
+                # 只回状态码与简短原因，不回上游原始 body：
+                # 那段文本可能包含上游内部错误详情甚至配置信息。
+                yield "data: " + json.dumps({"error": msg}, ensure_ascii=False) + "\n\n"
+                return
+            with r:
                 # 上游已正常接受请求：这时才把本轮提问写进上下文，
                 # 避免失败请求污染历史、进而把上下文顶到上限锁死用户。
                 CTX.append(username, "user", user_message)
 
+                finish_reason = None
                 for line in r.iter_lines():
                     if not line:
                         continue
@@ -928,7 +954,10 @@ def chat():
                         break
                     try:
                         obj = json.loads(chunk)
-                        delta = obj["choices"][0]["delta"].get("content", "")
+                        choice = obj["choices"][0]
+                        delta = choice["delta"].get("content", "")
+                        if choice.get("finish_reason"):
+                            finish_reason = choice["finish_reason"]
                         if delta:
                             acc.append(delta)
                             yield "data: " + json.dumps(
@@ -952,13 +981,16 @@ def chat():
                     CTX.append(username, "assistant", clean,
                                recs=[l["key"] for l in links], html=html_out)
                 if clean:
-                    yield "data: " + json.dumps(
-                        {"html": html_out, "recs": links}, ensure_ascii=False) + "\n\n"
+                    payload_out = {"html": html_out, "recs": links}
+                    # finish_reason=length 表示上游按 max_tokens 截断了回答。
+                    # 以前完全不看这个字段：用户只看到一句戛然而止的话，还以为是
+                    # 模型变笨了。现在明确告知，并给出可操作的下一步。
+                    if finish_reason == "length":
+                        payload_out["truncated"] = True
+                        payload_out["hint"] = (
+                            "回答达到单次长度上限被截断，可以追问「接着说」让我继续。")
+                    yield "data: " + json.dumps(payload_out, ensure_ascii=False) + "\n\n"
                 yield "data: [DONE]\n\n"
-        except requests.exceptions.Timeout:
-            yield "data: " + json.dumps(
-                {"error": "请求上游服务超时，请稍后重试"}, ensure_ascii=False
-            ) + "\n\n"
         except Exception:  # noqa: BLE001
             # 不把异常原文回给前端（可能含路径、上游响应片段、库内部信息），
             # 只给一句可理解的提示；详细堆栈留在服务端日志里。

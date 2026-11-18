@@ -219,6 +219,13 @@
       background: color-mix(in srgb, var(--surface) 88%, #1A2430);
     }
 
+    /* 回答被上游长度上限截断时的提示（不占气泡位置，附在气泡下方） */
+    .trunc-note {
+      max-width: 76%; margin: 6px 0 0 2px;
+      font-size: 12.5px; line-height: 1.5;
+      color: var(--muted, #6B7681);
+    }
+
     /* “思考中”的呼吸圆点 */
     .typing { display: inline-flex; gap: 5px; align-items: center; padding: 5px 2px; }
     .typing span {
@@ -919,6 +926,7 @@
       let firstChunk = true;
       let finalHtml = null;
       let recList = [];
+      let truncHint = "";
 
       try {
         // 上下文由服务端按用户保存，这里只发本轮提问
@@ -961,6 +969,9 @@
               } else if (obj.html !== undefined) {
                 finalHtml = obj.html;          // 服务端已消毒并插入书名链接
                 recList = obj.recs || [];
+                // 上游因 max_tokens 被截断时，服务端会给一句提示。
+                // 以前这个字段根本没人看，用户只看到一句戛然而止的回答。
+                if (obj.truncated && obj.hint) truncHint = obj.hint;
               } else if (obj.content) {
                 if (firstChunk) { bubble.textContent = ""; bubble.classList.remove("cursor"); firstChunk = false; }
                 full += obj.content;
@@ -982,6 +993,12 @@
           bubble.textContent = full || "（无内容）";
         }
         if (recList.length) appendRecDock(bubble, recList);
+        if (truncHint) {
+          const note = document.createElement("div");
+          note.className = "trunc-note";
+          note.textContent = "✂️ " + truncHint;
+          bubble.parentNode.insertBefore(note, bubble.nextSibling);
+        }
         refreshCtxInfo();   // 从服务端拉真实用量（条数+字数），额度条与禁言状态随之更新
       } catch (e) {
         bubble.classList.remove("cursor");

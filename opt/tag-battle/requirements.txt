@@ -1,1 +1,4 @@
-Flask>=3.0
+# tag-battle（tag 对战，Flask + SQLite）
+# 全部依赖都加上限，避免一次 `pip install -U` 跨大版本把线上打挂。
+flask>=3.0,<4
+werkzeug>=3.0,<4

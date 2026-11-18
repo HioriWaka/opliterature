@@ -1022,7 +1022,8 @@
   ttsWarmVoices();
 
   /* ---------- 评分 ---------- */
-  let RATING_OPEN = false;   // 服务端评分开放开关（init 时拉取）
+  // 注：曾有 RATING_OPEN「评分开放开关」，但服务端 /api/rate 早已强制登录，
+  // 这个开关打开也不会放开任何权限，前端读完也没人用。已随 /api/rating-config 一并移除。
   // 评分聚合：ratingSum/ratingCount 累加，最终得分为平均值
   function ratingAvg(w) {
     const sum = Number(w.ratingSum) || 0;
@@ -1366,6 +1367,8 @@
         if (role !== 'initial') {
           if (role === 'certified') {
             actionBtn += '<button class="dev-act revoke" onclick="Reader.openRoleConfirm(\'' + escapeHtml(r.username) + '\',\'revoke\')">撤销</button>';
+            // 「全部作品编辑权」：此前后端只存不判，这个按钮实际是假的；现已真正生效
+            actionBtn += '<button class="dev-act ' + (r.allWorks ? 'revoke' : 'grant') + '" onclick="Reader.openRoleConfirm(\'' + escapeHtml(r.username) + '\',\'' + (r.allWorks ? 'revoke_all' : 'grant_all') + '\')">' + (r.allWorks ? '收回全部作品权' : '授权全部作品') + '</button>';
           } else {
             actionBtn += '<button class="dev-act grant" onclick="Reader.openRoleConfirm(\'' + escapeHtml(r.username) + '\',\'grant\')">授权</button>';
           }
@@ -1404,6 +1407,7 @@
     try {
       const res = await SKD.setAccountRole(target, action);
       if (res && res.ok === true) {
+        await SKD.me();          // 权限可能改到自己身上，先刷新会话快照
         syncAdminUI();           // 若操作的是本账号，按钮文案即时更新
         renderAccountList();     // 刷新列表
       } else {
@@ -1444,15 +1448,22 @@
   function openRoleConfirm(target, action) {
     pendingRoleOp = { target, action, kind: 'role' };
     const grant = action === 'grant';
-    $('roleConfirmTitle').textContent = grant ? '授予认证管理员' : '撤销认证管理员';
+    const grantAll = action === 'grant_all';
+    const revokeAll = action === 'revoke_all';
+    const isAllWorks = grantAll || revokeAll;
+    $('roleConfirmTitle').textContent = grant ? '授予认证管理员'
+      : revokeAll ? '收回全部作品编辑权'
+      : grantAll ? '授予全部作品编辑权' : '撤销认证管理员';
     $('roleConfirmMsg').innerHTML = '确认将用户「<b>' + escapeHtml(target) + '</b>」'
       + (grant ? '授予「认证管理员」权限吗？' : '的「认证管理员」权限撤销吗？')
       + '<br><span style="font-size:12px;color:var(--ink-3)">'
-      + (grant ? '授权后该用户可编辑站点内全部作品，并可提交笔名申请。'
+      + (grant ? '授权后该用户可提交笔名申请，并编辑本人笔名下的作品。'
+               : revokeAll ? '收回后该用户只能编辑本人创建或本人笔名下的作品。'
+               : grantAll ? '授权后该用户可编辑、删除站点内任意作者的作品，请谨慎操作。'
                : '撤销后该用户降为普通用户，仅能在本机编辑。')
       + '</span>';
     const ok = $('roleConfirmOk');
-    if (ok) ok.textContent = grant ? '确认授权' : '确认撤销';
+    if (ok) ok.textContent = grant ? '确认授权' : isAllWorks ? (grantAll ? '确认授权' : '确认收回') : '确认撤销';
     $('roleConfirmMask').style.display = 'flex';
   }
   function openAuthorConfirm(target, action) {
@@ -2442,15 +2453,43 @@
 
   /* ---------- 初始化 ---------- */
   // 记录上次服务端状态指纹，仅在状态变化时重建渲染（避免无谓刷新）
+  // 拆成两个：目录指纹（作品增删改）+ 评论指纹。只有评论变了就不必重拉整份目录。
   let _lastVersion = '';
+  let _lastCommentsVersion = '';
+  // 最近一次真正发请求的时间：切标签页/点窗口都会触发轮询，这里做最小间隔节流
+  let _lastPollAt = 0;
+  const POLL_MIN_GAP = 15000;
 
   // 近实时同步：轮询 / 切回标签页时调用。
   // 比对数据文件版本号，变化才拉取完整数据并重绘（不打断阅读）。
   // 因数据文件 = 唯一真源，人人下载同一份 → 天然一套数据。
   async function pollData(force) {
-    const v = await SKD.getDataVersion();
-    if (!v) return;
-    if (!force && v === _lastVersion) return;   // 无变化，跳过
+    const now = Date.now();
+    if (!force && now - _lastPollAt < POLL_MIN_GAP) return;   // 节流：15 秒内不重复问
+    _lastPollAt = now;
+    const vv = await SKD.getDataVersion();
+    if (!vv) return;
+    const v = vv.version;
+    const cv = vv.commentsVersion || '';
+    if (!force && v === _lastVersion) {
+      // 目录没变，但评论变了 → 只取评论表就地刷新，不重拉整份目录
+      if (cv && cv !== _lastCommentsVersion) {
+        const cRes = await SKD.getComments();
+        if (cRes && cRes.comments) {
+          _lastCommentsVersion = cv;
+          if (window.NOVEL_DATA) window.NOVEL_DATA.comments = cRes.comments;
+          if (RAW) RAW.comments = cRes.comments;
+          for (const w of WORKS) {
+            const cs = cRes.comments[w.id] || [];
+            w.comments = cs;
+          }
+          if (D && D.id) D.comments = cRes.comments[D.id] || [];
+          if (D && D.id && $('view-detail').classList.contains('active')) renderComments();
+          renderRatingBlock();
+        }
+      }
+      return;
+    }
     const first = !_lastVersion;                // 首轮不弹提示（那只是初始化）
     const d = await SKD.getData();
     if (!d) return;
@@ -2459,6 +2498,7 @@
     RAW = d;
     AUTH_IDENTITIES = d.authorIdentities || [];
     _lastVersion = v;
+    _lastCommentsVersion = d.commentsVersion || cv;
     renderAnnouncement();   // 公告可能随目录一起更新，重绘小窗与浮窗
     window.NOVEL_CONTENT = {};   // 清空正文缓存，下次阅读按需拉取最新
     const locksChanged = syncRatedLocks();   // 比对服务端 epoch，释放已被清空作品的本地锁
@@ -2491,7 +2531,9 @@
     // 不必等 /api/data 往返，深链打开就是内容而不是空书架。
     const deepWork = /^\/work\//.test(currentPath());
     if (deepWork) { try { pfRoute(); } catch (e) {} }
-    _lastVersion = await SKD.getDataVersion() || '';   // 记初始版本，避免首轮误拉
+    const v0 = await SKD.getDataVersion();   // 记初始版本，避免首轮误拉
+    _lastVersion = (v0 && v0.version) || '';
+    _lastCommentsVersion = (v0 && v0.commentsVersion) || '';
     // 启动即拉取服务端数据（含 authorIdentities 等运行时注入字段），覆盖静态快照
     const d0 = await SKD.getData();
     if (d0) {
@@ -2512,8 +2554,6 @@
     if (deepWork && D) {
       try { renderComments(); renderRatingBlock(); } catch (e) {}
     }
-    // 读取评分开放配置（决定是否向非管理员展示评分控件）
-    RATING_OPEN = (await SKD.getRatingConfig()).open || false;
     syncRatedLocks();   // 初始化即比对服务端 epoch，释放已被清空作品的本地锁
     renderShelf();
     // 深链已在开头渲染过对应视图，这里不要抢回书架（否则会闪一下再跳回去）
@@ -2579,11 +2619,13 @@
       if (e.key === 'Escape') { closeDrawer(); $('settingsPop').classList.remove('open'); }
     });
 
-    // 近实时同步：每 10s 轮询一次；切回标签页立即拉取，使其他终端的修改即时可见
-    setInterval(() => pollData(), 10000);
+    // 近实时同步：每 20s 轮询一次；切回标签页立即拉取，使其他终端的修改即时可见。
+    // 页面在后台时不轮询（浏览器本来就会节流，但这里显式跳过以免回到前台时堆积一批请求）；
+    // 真正的节流在 pollData 内部（POLL_MIN_GAP），三个触发源加起来也不会打爆版本号接口。
+    setInterval(() => { if (!document.hidden) pollData(); }, 20000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollData(); });
     // 阅读/浏览时滚动到底也不触发，靠上面的定时轮询即可；此处再加窗口 focus 兜底
-    window.addEventListener('focus', () => pollData());
+    window.addEventListener('focus', () => { if (!document.hidden) pollData(); });
 
     // 地址栏 ↔ 视图：前进/后退（popstate）与老 hash 链接（hashchange）都重新定位
     window.addEventListener('popstate', () => { pfRoute(); });

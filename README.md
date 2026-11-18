@@ -7,9 +7,10 @@
 opliterature-deploy/
 ├── opt/
 │   ├── novel-reader/       主站 OP文学社阅读器（静态页 + Flask API）
-│   ├── novel-reader-api/   主站配套 API 服务
+│   ├── novel-reader-api/   【已废弃】主站早期独立 API 服务，见 DEPRECATED.md
 │   ├── tag-battle/         ACGN Tag 大师（标签对决小游戏）
-│   └── story-relay/        故事接龙 Story Relay（多人协作续写）
+│   ├── story-relay/        故事接龙 Story Relay（多人协作续写）
+│   └── ai-qa-assistant/    OP娘 AI 问答（/qa/）
 ├── etc/                    systemd unit / nginx 配置备份
 ├── var/                    运行数据
 └── requirements.txt
@@ -19,15 +20,18 @@ opliterature-deploy/
 
 | 应用 | systemd 服务 | 监听端口 | 对外访问 |
 |---|---|---|---|
-| novel-reader | `novel-reader.service` | `0.0.0.0:8086` | `https://www.opliterature.com/` |
+| novel-reader | `novel-reader.service` | `0.0.0.0:8086`（`PORT` 可覆盖） | `https://www.opliterature.com/` |
 | tag-battle | `tag-battle.service` | `127.0.0.1:8087` | `https://www.opliterature.com/tagbattle/` |
 | story-relay | `story-relay.service` | `127.0.0.1:8088` | `https://www.opliterature.com/storyrelay/` |
 | ai-qa-assistant | `ai-qa-assistant.service` | `127.0.0.1:5077` | `https://www.opliterature.com/qa/` |
-| novel-reader-api | `novel-reader-api.service` | `127.0.0.1:8085` | 仅本机调用，不对外 |
+| novel-reader-api | `novel-reader-api.service` | `127.0.0.1:8085` | **已废弃**，仅本机；unit 已 disabled |
 
 > 五个 unit 文件现在都在 `etc/systemd/system/` 里，可直接从仓库重建部署。
 > 需要注入的密钥统一走 `EnvironmentFile=-/etc/op-secrets/<service>.env`，
 > 不再依赖被 git 跟踪的 `.secret_key` / `access.json` / `accounts.json`。
+>
+> 探活端点已统一：主站 `/health`、tag-battle `/api/health`、story-relay `/healthz`、
+> ai-qa `/health`，全部返回 `{status, service, ...}`（tag-battle / story-relay 额外保留 `ok`）。
 
 nginx 关键路由（`/etc/nginx/sites-available/novel-reader`）：
 
@@ -37,6 +41,10 @@ location /qa/           { proxy_pass http://127.0.0.1:5077/; }  # AI 问答（�
 location /tagbattle/    { proxy_pass http://127.0.0.1:8087/; }  # 小游戏（带尾斜杠，剥前缀）
 location /storyrelay/   { proxy_pass http://127.0.0.1:8088/; }  # 写作接龙（带尾斜杠，剥前缀）
 ```
+
+六个 location 的公共请求头已抽到 `etc/nginx/snippets/op-proxy.conf`，新增子应用只需
+`include` 一行 + 自己补一条 `X-Forwarded-Prefix`。
+（`/dtc/` → 8090 那段已注释：线上从来没有这个服务，访问只会 502。）
 
 限流 zone 定义在 `etc/nginx/conf.d/op-limit.conf`（`limit_req_zone` 必须写在 `http{}` 里，
 不能放进 `server{}` 的站点配置）。

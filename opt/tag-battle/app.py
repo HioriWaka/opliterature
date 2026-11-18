@@ -1392,7 +1392,11 @@ def room_kick_route(code):
 
 @app.route("/api/health")
 def health():
-    return jsonify(ok=True, games=len(games), rooms=len(rooms))
+    """探活端点。统一返回 {status, service}，与其它四个应用一致，
+    这样 watchdog / 部署脚本可以用同一套判定；`ok` 保留给旧调用方。
+    内存里的房间与对局数量也一并给出，便于排查「房间是不是被清空了」。"""
+    return jsonify({"status": "ok", "service": "tag-battle",
+                    "ok": True, "games": len(games), "rooms": len(rooms)})
 
 
 # 启动时确保表结构存在（幂等，兼容 `flask run` / `python app.py` 两种启动方式）

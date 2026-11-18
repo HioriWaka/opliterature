@@ -17,9 +17,17 @@
     T.show("lobby-room", v === "room" ? "block" : "none");
   }
 
+  // 大厅/房间页的轮询间隔。原来是 1000ms，一间房里每个人每秒一次 /state，
+  // 12 人房就是每分钟 720 次请求，而服务端每次都要过一遍回合状态机。
+  // 这里只在大厅等待，2.5 秒足够感知「有人进来/开始游戏」，切到后台时直接停。
+  const LOBBY_POLL_MS = 2500;
+
   function startTimer() {
     if (timer) clearInterval(timer);
-    timer = setInterval(fetchState, 1000);
+    timer = setInterval(function () {
+      if (document.hidden) return;   // 后台标签页不再空转
+      fetchState();
+    }, LOBBY_POLL_MS);
   }
   function stopTimer() {
     if (timer) { clearInterval(timer); timer = null; }

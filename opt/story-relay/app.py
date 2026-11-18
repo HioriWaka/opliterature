@@ -623,40 +623,74 @@ def api_me():
 # 故事（接龙）
 # ---------------------------------------------------------------------------
 
-def _story_meta(row, db, me_id=None):
-    sid = row["id"]
-    node_count = db.execute(
-        "SELECT COUNT(*) AS c FROM nodes WHERE story_id=?", (sid,)).fetchone()["c"]
-    participants = db.execute(
-        "SELECT COUNT(DISTINCT author_id) AS c FROM nodes WHERE story_id=?", (sid,)
-    ).fetchone()["c"]
-    if not db.execute("SELECT 1 FROM nodes WHERE story_id=? AND author_id=? LIMIT 1",
-                      (sid, row["creator_id"])).fetchone():
-        participants += 1  # 发起人未参与续写时补上
-    like_count = db.execute(
-        "SELECT COUNT(*) AS c FROM likes WHERE target_type='story' AND target_id=?", (sid,)
-    ).fetchone()["c"]
-    liked = False
+def _story_metas(rows, db, me_id=None):
+    """批量算出若干条接龙的派生字段（节点数/参与人数/点赞数/我是否赞过）。
+
+    旧实现 `_story_meta` 每算一条故事就跑 4~5 条聚合 SQL，而列表页是对每条结果
+    循环调用它：16 部接龙就是 80+ 次查询，且全部集中在一次请求里。现在改成
+    5 条 `IN (...)` 批量查询，查询次数与接龙数量无关。
+
+    返回与 rows 等长的 list，顺序一致。
+    """
+    if not rows:
+        return []
+    sids = [r["id"] for r in rows]
+    ph = ",".join("?" * len(sids))
+
+    node_count = {}
+    author_by_story = {}
+    for r in db.execute(
+        "SELECT story_id, author_id, COUNT(*) AS c FROM nodes "
+        "WHERE story_id IN (%s) GROUP BY story_id, author_id" % ph, sids
+    ):
+        node_count[r["story_id"]] = node_count.get(r["story_id"], 0) + r["c"]
+        author_by_story.setdefault(r["story_id"], set()).add(r["author_id"])
+
+    like_count = {}
+    for r in db.execute(
+        "SELECT target_id, COUNT(*) AS c FROM likes "
+        "WHERE target_type='story' AND target_id IN (%s) GROUP BY target_id" % ph, sids
+    ):
+        like_count[r["target_id"]] = r["c"]
+
+    liked = set()
     if me_id:
-        liked = db.execute(
-            "SELECT 1 FROM likes WHERE target_type='story' AND target_id=? AND user_id=?",
-            (sid, me_id)).fetchone() is not None
-    return {
-        "id": sid,
-        "title": row["title"],
-        "intro": row["intro"],
-        "intro_html": row["intro_html"],
-        "creator_id": row["creator_id"],
-        "creator_name": row["creator_name"],
-        "status": row["status"],
-        "tags": [t for t in (row["tags"] or "").split(",") if t],
-        "cover": row["cover"],
-        "created_at": row["created_at"],
-        "node_count": node_count,
-        "participants": participants,
-        "like_count": like_count,
-        "liked": liked,
-    }
+        for r in db.execute(
+            "SELECT target_id FROM likes "
+            "WHERE target_type='story' AND user_id=? AND target_id IN (%s)" % ph,
+            [me_id] + sids,
+        ):
+            liked.add(r["target_id"])
+
+    out = []
+    for row in rows:
+        sid = row["id"]
+        authors = author_by_story.get(sid, set())
+        participants = len(authors)
+        if row["creator_id"] not in authors:
+            participants += 1  # 发起人未参与续写时补上
+        out.append({
+            "id": sid,
+            "title": row["title"],
+            "intro": row["intro"],
+            "intro_html": row["intro_html"],
+            "creator_id": row["creator_id"],
+            "creator_name": row["creator_name"],
+            "status": row["status"],
+            "tags": [t for t in (row["tags"] or "").split(",") if t],
+            "cover": row["cover"],
+            "created_at": row["created_at"],
+            "node_count": node_count.get(sid, 0),
+            "participants": participants,
+            "like_count": like_count.get(sid, 0),
+            "liked": sid in liked,
+        })
+    return out
+
+
+def _story_meta(row, db, me_id=None):
+    """单条版本（详情页/创建后回显用），内部复用批量实现以保持字段一致。"""
+    return _story_metas([row], db, me_id)[0]
 
 @app.route("/api/stories")
 def api_stories():
@@ -682,7 +716,7 @@ def api_stories():
     }.get(sort, "s.created_at DESC")
     rows = db.execute(sql, args).fetchall()
     me_id = me["id"] if me else None
-    return jsonify({"stories": [_story_meta(r, db, me_id) for r in rows]})
+    return jsonify({"stories": _story_metas(rows, db, me_id)})
 
 @app.route("/api/stories", methods=["POST"])
 def api_create_story():
@@ -1205,43 +1239,60 @@ def api_assemble(sid):
     if node_id is not None:
         if node_id not in nodes:
             return jsonify({"error": "节点不存在"}), 404
-        # 沿父链向上取路径
+        # 沿父链向上取路径。原实现用 path.insert(0, cur)，每插一次整体后移一位，
+        # 父链长度 n 时是 O(n²)；改成尾部 append 再 reverse，O(n)。
         path = []
         cur = nodes[node_id]
         guard = 0
         while cur and guard < 1000:
-            path.insert(0, cur)
+            path.append(cur)
             cur = nodes.get(cur["parent_id"]) if cur["parent_id"] else None
             guard += 1
+        path.reverse()
     else:
-        # 取最长分支：从每个根节点 DFS 找到最深叶子
+        # 取最长分支：从每个根节点 DFS 找到最深叶子。
+        # 原实现 `acc = acc + [nodes[nid]]` 每层都复制整个列表，深树是 O(n²) 内存；
+        # 这里改成单条路径 append/pop 回溯，只在更新最优解时才复制一次。
         children = {}
         for n in nodes.values():
             children.setdefault(n["parent_id"], []).append(n["id"])
         best = []
-        def dfs(nid, acc):
+        trail = []
+
+        def dfs(nid):
             nonlocal best
-            acc = acc + [nodes[nid]]
-            if len(acc) > len(best):
-                best = list(acc)
+            trail.append(nodes[nid])
+            if len(trail) > len(best):
+                best = list(trail)
             for c in children.get(nid, []):
-                dfs(c, acc)
+                dfs(c)
+            trail.pop()
+
         for root in children.get(None, []):
-            dfs(root, [])
+            dfs(root)
         path = best
+
+    # 作者名一次性批量取，避免每个节点单独查一次 users
+    author_ids = {story["creator_id"]} | {n["author_id"] for n in path}
+    names = {}
+    if author_ids:
+        id_list = list(author_ids)
+        ph = ",".join("?" * len(id_list))
+        for r in db.execute(
+            "SELECT id, display_name FROM users WHERE id IN (%s)" % ph, id_list
+        ):
+            names[r["id"]] = r["display_name"]
 
     segments = [{
         "type": "intro", "author_id": story["creator_id"],
-        "author_name": db.execute("SELECT display_name FROM users WHERE id=?",
-                                  (story["creator_id"],)).fetchone()["display_name"],
+        "author_name": names.get(story["creator_id"], ""),
         "content_html": story["intro_html"] or html_module.escape(story["intro"]).replace("\n", "<br>"),
         "content_text": story["intro"], "created_at": story["created_at"],
     }]
     for n in path:
         segments.append({
             "type": "node", "id": n["id"], "author_id": n["author_id"],
-            "author_name": db.execute("SELECT display_name FROM users WHERE id=?",
-                                     (n["author_id"],)).fetchone()["display_name"],
+            "author_name": names.get(n["author_id"], ""),
             "content_html": n["content_html"], "content_text": n["content_text"],
             "created_at": n["created_at"],
         })
@@ -1284,7 +1335,7 @@ def api_user_profile(uid):
         "JOIN users u ON u.id=s.creator_id WHERE s.creator_id=? ORDER BY s.created_at DESC", (uid,)
     ).fetchall()
     me_id = me["id"] if me else None
-    stories = [_story_meta(r, db, me_id) for r in rows]
+    stories = _story_metas(rows, db, me_id)
     return jsonify({
         "user": user_json(u), "story_count": story_count, "segment_count": seg_count,
         "followers": followers, "following": following, "is_following": is_following,
@@ -1417,7 +1468,10 @@ def subpage(**kwargs):
 
 @app.route("/healthz")
 def healthz():
-    return jsonify({"ok": True})
+    """探活端点。以前只有 `{"ok": true}`，其它四个应用各写各的（/health、
+    /api/health…），运维脚本得按服务分别判断。这里统一补上 status/service，
+    同时保留 ok 供旧脚本使用。"""
+    return jsonify({"status": "ok", "service": "story-relay", "ok": True})
 
 # ---------------------------------------------------------------------------
 # 演示数据

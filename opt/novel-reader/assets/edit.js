@@ -45,10 +45,12 @@
     return isWriter();
   }
   // 作者归属编辑权限（与后端 can_edit_work 对齐）
-  // - initial：全部作品；- 认证作者：仅本人笔名作品；- 其余：无编辑权
+  // - initial：全部作品；- 被授予 allWorks 的认证管理员：全部作品；
+  // - 认证作者：仅本人创建或本人笔名的作品；- 其余：无编辑权
   function canEditWork(D) {
     if (AUTH.role === 'initial') return true;
     if (!AUTH.username || !D) return false;
+    if (AUTH.role === 'certified' && AUTH.allWorks === true) return true;
     // 双通道归属：本部作品的创建者本人，或作品作者笔名 == 本人已认证笔名
     if (D.creator === AUTH.username) return true;
     return !!(AUTH.author && D.author === AUTH.author);
@@ -57,16 +59,25 @@
 
   /* ---------- 其他终端改动检测 ----------
      编辑页原本完全不轮询：另一终端改了同一部作品时，本页会一直显示旧内容，
-     再一保存就把对方的改动覆盖掉。这里轮询站点版本号，变化即提示并可一键载入最新。 */
+     再一保存就把对方的改动覆盖掉。这里轮询站点版本号，变化即提示并可一键载入最新。
+
+     曾经这里是两条各自独立的定时器：版本号 10s 一次、整份目录 20s 一次，加起来
+     每分钟要对同一台服务器打 9 次请求，而后者每次都把整本目录（含 16 部作品的
+     章节元数据）拉一遍只为刷新「选择作品」列表。现在合并成一条：先比版本号，
+     只有真的变了才拉目录。 */
   let _watchVer = '';
   let _watchTimer = null;
   async function watchRemote() {
-    let v = '';
-    try { v = await SKD.getDataVersion(); } catch (e) { return; }
-    if (!v) return;
+    if (document.hidden) return;                 // 后台标签页不轮询
+    let vv = null;
+    try { vv = await SKD.getDataVersion(); } catch (e) { return; }
+    if (!vv || !vv.version) return;
+    const v = vv.version;
     if (!_watchVer) { _watchVer = v; return; }   // 首次记基线
     if (v === _watchVer) return;                 // 无变化
     _watchVer = v;
+    // 目录变了：顺手刷新「选择作品」列表与内存中的只读快照（不动正在编辑的 data）
+    try { await syncFromServer(); } catch (e) {}
     showRemoteBar();
   }
   function showRemoteBar() {
@@ -151,7 +162,9 @@
   }
 
   function blankWork() {
-    const id = 'user-' + Date.now().toString(36);
+    // 作品 id 只由「毫秒时间戳」构成时，两台终端在同一毫秒新建会生成同一个 id，
+    // 后保存的那次会把先建的整本作品当成「已有作品」覆盖掉。加随机后缀消除这个窗口。
+    const id = 'user-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     return {
       id,
       title: '未命名作品',
@@ -783,10 +796,12 @@
       if (data.chapters.find(x => x.index === n)) start = n;
     }
     loadChapter(start);
-    // 其他终端改动检测：记基线并每 10s 轮询一次
-    _watchVer = await SKD.getDataVersion() || '';
+    // 其他终端改动检测：记基线并每 20s 轮询一次（后台标签页自动跳过）。
+    // 「选择作品」列表的刷新已并入 watchRemote，不必再单独定时拉整份目录。
+    const v0 = await SKD.getDataVersion();
+    _watchVer = (v0 && v0.version) || '';
     if (_watchTimer) clearInterval(_watchTimer);
-    _watchTimer = setInterval(watchRemote, 10000);
+    _watchTimer = setInterval(watchRemote, 20000);
     $('editArea').addEventListener('input', () => { updateStat(); scheduleAutoSave(); });
     // 封面文字输入时实时预览
     const mc = $('mCover');
@@ -799,9 +814,8 @@
       e.target.value = '';   // 允许重复选同一文件
     });
     bindMetaModal();          // 绑定作品信息弹窗（遮罩/ESC 关闭）
-    // 轻量轮询：让"选择作品"列表能反映其他终端新建/修改的作品（不触碰内存 data，避免丢失未保存改动）
-    setInterval(pollServer, 20000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollServer(); });
+    // 「选择作品」列表的刷新随 watchRemote 一起走（版本号变化时才拉目录）
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) watchRemote(); });
   }
 
   // 编辑端近实时：从服务端拉最新数据（检测其他终端改动，不覆盖正在编辑的 data）

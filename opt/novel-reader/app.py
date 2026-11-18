@@ -30,7 +30,6 @@ CONTENT_DIR = os.path.join(BASE, "assets", "content")        # 每本正文
 CONTENT_BACKUP_DIR = "/var/lib/novel-reader/content-backups"  # 正文覆盖前自动留档
 COVERS_DIR = os.path.join(BASE, "assets", "covers")       # 封面图（从目录内嵌抽离到此，避免目录被大图撑爆）
 ANN_DIR = os.path.join(BASE, "assets", "ann")            # 公告内嵌图（data URI 解码到此，按内容 hash 复用）
-ENROLL_FILE = os.path.join(BASE, ".enroll")             # 初始终端登记窗口标记（存在=开启，内容 {"start": epoch}）
 COMMENT_FILE = "/var/lib/novel-reader/comments.json"     # 评论（web 根外，独立于 novel-data.js）
 MAX_COMMENT_LEN = 500                                    # 单条评论字数上限
 MAX_COMMENTS_PER_WORK = 500                              # 单部作品评论条数上限
@@ -67,17 +66,53 @@ def _client_ip():
     xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
     return xff or (request.remote_addr or "")
 
-# 评分开放开关（预留端口：默认仅管理员可评分；置为 1 则所有人可评分）。
-# 前端会读取 /api/rating-config 据此显示/隐藏评分控件。
-RATING_OPEN = os.environ.get("NOVEL_RATING_OPEN", "0") == "1"
-
 # 允许对外访问的静态文件白名单（防止泄露 app.py / 日志等）
+# 注：只列真正需要给浏览器的入口页。assets/ 下的资源另按「显式清单 + 子目录白名单」放行，
+# 运维脚本（_zipdir.js、DEPLOY-README.md 之类）不属于对外内容，不再列出。
 ALLOWED = {
     "index.html",
     "edit.html",
-    "_zipdir.js",
-    "DEPLOY-README.md",
 }
+# assets/ 根目录下允许直出的前端资源（逐个列出，不放行整个前缀）
+ASSET_FILES = {
+    "api.js", "app.js", "edit.js", "sitenav.js",
+    "style.css", "edit.css", "sitenav.css",
+    "novel-data.js",
+}
+# assets/ 下允许直出的子目录及其扩展名：封面图、公告图、作品正文
+ASSET_DIRS = {
+    "covers": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"),
+    "ann": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"),
+    "content": (".json",),
+}
+
+
+def _static_allowed(p):
+    """判断静态路径 p 是否允许对外。p 是相对 BASE 的 posix 路径。
+
+    以前这里写的是 `p.startswith("assets/")`，等于把整个 assets/ 目录连同
+    任何被误放进去的东西（备份、草稿、导出的 json）全部公开。改成显式清单后，
+    新增前端资源需要在这里登记一行——多一点维护成本，换掉「误放即公开」。
+    """
+    if p in ALLOWED:
+        return True
+    if not p.startswith("assets/"):
+        return False
+    rest = p[len("assets/"):]
+    if not rest or rest.startswith("/"):
+        return False
+    parts = rest.split("/")
+    if len(parts) == 1:
+        return parts[0] in ASSET_FILES
+    if len(parts) == 2:
+        sub, fn = parts
+        exts = ASSET_DIRS.get(sub)
+        if not exts:
+            return False
+        if fn.startswith(".") or "/" in fn:
+            return False
+        return os.path.splitext(fn)[1].lower() in exts
+    return False
 
 
 _WIN_RESERVED = {
@@ -130,10 +165,9 @@ def read_novel_data():
             d.setdefault("siteName", "OP文学社阅读器")
             d.setdefault("works", [])
             d.setdefault("announcement", {})   # 站点公告（管理员可编辑，所有访客可读）
-            d.setdefault("initialAdmins", [])  # 初始管理员终端 deviceId 列表（登记窗口内通过密码验证者）
-            d.setdefault("certifiedAdmins", [])  # 认证管理员终端 deviceId 列表（初始管理员可授权/撤销）
-            d.setdefault("adminLogins", {})     # 以管理员身份登录过的终端登记表 {deviceId:{firstSeen,lastLogin,ua}}
-            d.setdefault("deviceNotes", {})      # 各终端备注 {deviceId: "备注文本"}（仅初始管理员可写）
+            # 注：initialAdmins / certifiedAdmins / adminLogins / deviceNotes 四个字段
+            # 属于「按终端 deviceId 授权」的旧模型，早已被账号体系取代，代码里没有任何
+            # 读写逻辑。历史数据里若还留着这四段，会在下次保存时自然消失，这里不再兜底。
             # 评分字段兜底：没有则视为未评分（0 分 / 0 人）
             for w in d["works"]:
                 if isinstance(w, dict):
@@ -160,18 +194,6 @@ def read_novel_data():
     except Exception:
         pass
     return {"siteName": "OP文学社阅读器", "works": []}
-
-
-def enroll_active():
-    """初始终端登记窗口是否开启：.enroll 文件存在且距写入时刻 ≤ 120 秒。"""
-    try:
-        with open(ENROLL_FILE, "r", encoding="utf-8") as f:
-            meta = json.loads(f.read() or "{}")
-        start = float(meta.get("start", 0))
-        remain = int(120 - (time.time() - start))
-        return remain > 0, max(remain, 0)
-    except Exception:
-        return False, 0
 
 
 def read_content(work_id):
@@ -209,28 +231,44 @@ def save_comments(d):
         pass
 
 
-def data_version():
-    """版本号 = 目录文件 + 全部 content 文件内容的拼接哈希，供前端轮询。"""
-    h = hashlib.md5()
+def _stat_sig(path):
+    """把「文件名 + 字节数 + 纳秒 mtime」压成一段签名。
+
+    轮询接口只需要知道「有没有变」，不需要知道内容是什么。用 stat 代替读文件，
+    一次版本号从「读 1.5MB 正文 + 全量评论」降为「几十次 stat 系统调用」。
+    """
     try:
-        with open(DATA_JS, "rb") as f:
-            h.update(f.read())
-    except Exception:
-        pass
+        st = os.stat(path)
+        return "%s:%d:%d" % (os.path.basename(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return ""
+
+
+def catalog_version():
+    """目录版本号：只反映「作品目录 + 各本正文」的变化（不含评论）。
+
+    评论变化非常频繁（每一条新评论都会改），若计入同一个版本号，任何一个访客
+    发评论都会让所有在线终端判定「整站数据变了」并整份重拉目录，代价与收益完全
+    不成比例。评论改为单独计数，见 comments_version()。
+    """
+    parts = [_stat_sig(DATA_JS)]
     try:
         for fn in sorted(os.listdir(CONTENT_DIR)):
             if fn.endswith(".json"):
-                with open(os.path.join(CONTENT_DIR, fn), "rb") as f:
-                    h.update(f.read())
-    except Exception:
+                parts.append(_stat_sig(os.path.join(CONTENT_DIR, fn)))
+    except OSError:
         pass
-    # 评论也计入版本号：评论变化后各终端轮询即可感知并刷新
-    try:
-        with open(COMMENT_FILE, "rb") as f:
-            h.update(f.read())
-    except Exception:
-        pass
-    return h.hexdigest()
+    return hashlib.md5("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def comments_version():
+    """评论版本号：只看评论文件的大小与 mtime，不读内容。"""
+    return hashlib.md5(_stat_sig(COMMENT_FILE).encode("utf-8")).hexdigest()
+
+
+def data_version():
+    """兼容旧调用点的别名：等同目录版本号。"""
+    return catalog_version()
 
 
 def write_content(work_id, contents):
@@ -291,13 +329,13 @@ def repair_counts(toc_work, work_id):
 def write_novel_data(obj):
     """原子重写 assets/novel-data.js（轻量目录）。
 
-    顶层字段守护：除作品目录外，announcement（站点公告）等不随作品改动而
-    丢失的字段，若调用方未显式传入则自动沿用磁盘当前值，避免「保存作品后
-    公告被清空」这类回归（#见对话：保存作品状态后公告被清空）。
+    顶层字段守护：除作品目录外，announcement（站点公告）不随作品改动而丢失，
+    若调用方未显式传入则自动沿用磁盘当前值，避免「保存作品后公告被清空」这类
+    回归（#见对话：保存作品状态后公告被清空）。
     """
-    # 顶层管理/配置字段守护：若调用方未显式传入，则沿用磁盘当前值，
-    # 避免「整份保存/还原」时把认证、登录登记表、公告等一并清空。
-    _guarded = ("announcement", "initialAdmins", "certifiedAdmins", "adminLogins", "deviceNotes")
+    # 顶层配置字段守护：若调用方未显式传入，则沿用磁盘当前值，
+    # 避免「整份保存/还原」时把公告一并清空。
+    _guarded = ("announcement",)
     if any(f not in obj for f in _guarded):
         try:
             cur = read_novel_data()
@@ -661,7 +699,9 @@ def diff_fields(old, new):
 def can_edit_work(w):
     """每部作品独立的编辑权限（与前端 canEditWork 严格对齐）：
        - initial 初始管理员：全部作品
+       - certified 且被授予 allWorks（全部作品编辑权）：全部作品
        - 该作品 creator（最初创建者）对应的账号：仅本部作品
+       - 该作品作者笔名 == 本人已认证笔名：仅本部作品
        - 新建作品（w is None）：认证作者允许，服务端记 creator=本人
        - 未关联作者身份的认证管理员 / regular / 匿名：一律不可编辑
     """
@@ -673,6 +713,10 @@ def can_edit_work(w):
         acct = load_accounts().get(current_user()) or {}
         if not agreement_accepted(acct):
             return False            # 未签署当期创作者协议：无编辑权
+        # 初始管理员显式授予的「全部作品编辑权」优先于作者归属判定。
+        # 这个字段此前只被读取与回收、从未参与判定，等于后台那个开关是假的。
+        if acct.get("allWorks") is True:
+            return True
         my_author = acct.get("author")
         if not my_author:
             return False            # 未关联作者身份的认证管理员无编辑权
@@ -701,11 +745,20 @@ def api_data_get():
     with LOCK:
         d = read_novel_data()
         d["authorIdentities"] = author_identities()   # 关联作者笔名集合（供前端判定作品归属）
-        # 评论随目录下发（独立存盘，不进 novel-data.js）
+        # 评论随目录下发（独立存盘，不进 novel-data.js）。评论变化另有 commentsVersion，
+        # 前端在「只有评论变了」时改走 /api/comments 增量取，不必整份重拉目录。
         cs = load_comments()
         for w in d.get("works", []):
             w["comments"] = cs.get(w.get("id")) or []
+        d["commentsVersion"] = comments_version()
         return jsonify(d)
+
+
+@app.route("/api/comments", methods=["GET"])
+def api_comments_get():
+    """只返回评论表 + 评论版本号：轮询发现「仅评论变化」时用它增量刷新。"""
+    with LOCK:
+        return jsonify({"comments": load_comments(), "version": comments_version()})
 
 
 @app.route("/api/register", methods=["POST"])
@@ -838,7 +891,7 @@ def api_admin_accounts():
 
 @app.route("/api/admin-account-role", methods=["POST"])
 def api_admin_account_role():
-    # 初始管理员专用：将某账号 设为/取消 认证管理员（不可改初始管理员）。
+    # 初始管理员专用：把某账号设为/取消认证管理员，或授予/收回「全部作品编辑权」。
     if current_role() != "initial":
         return jsonify({"ok": False, "error": "forbidden"}), 403
     try:
@@ -850,7 +903,7 @@ def api_admin_account_role():
     action = body.get("action", "")
     if not target or target == operator:
         return jsonify({"ok": False, "error": "bad target"}), 400
-    if action not in ("grant", "revoke"):
+    if action not in ("grant", "revoke", "grant_all", "revoke_all"):
         return jsonify({"ok": False, "error": "bad action"}), 400
     with LOCK:
         acc = load_accounts()
@@ -858,13 +911,23 @@ def api_admin_account_role():
             return jsonify({"ok": False, "error": "no such account"}), 404
         if acc[target].get("role") == "initial":
             return jsonify({"ok": False, "error": "initial immutable"}), 400
-        acc[target]["role"] = "certified" if action == "grant" else "regular"
-        if action == "revoke":
-            # 一并收回「全部作品编辑权」，避免日后重新授权时该权限静默复现
-            acc[target].pop("allWorks", None)
+        if action in ("grant_all", "revoke_all"):
+            # 「全部作品编辑权」：仅对认证管理员有意义，只有它才谈得上跨作品编辑。
+            if acc[target].get("role") != "certified":
+                return jsonify({"ok": False, "error": "该账号不是认证管理员"}), 400
+            if action == "grant_all":
+                acc[target]["allWorks"] = True
+            else:
+                acc[target].pop("allWorks", None)
+        else:
+            acc[target]["role"] = "certified" if action == "grant" else "regular"
+            if action == "revoke":
+                # 一并收回「全部作品编辑权」，避免日后重新授权时该权限静默复现
+                acc[target].pop("allWorks", None)
         save_accounts(acc)
     return jsonify({"ok": True, "accounts": [
-        {"username": un, "role": a.get("role", "regular")} for un, a in acc.items()]})
+        {"username": un, "role": a.get("role", "regular"),
+         "allWorks": bool(a.get("allWorks"))} for un, a in acc.items()]})
 
 
 
@@ -994,7 +1057,7 @@ def api_author_profile(pen):
 @app.route("/api/data-version", methods=["GET"])
 def api_data_version():
     with LOCK:
-        return jsonify({"version": data_version()})
+        return jsonify({"version": catalog_version(), "commentsVersion": comments_version()})
 
 
 @app.route("/api/content/<work_id>", methods=["GET"])
@@ -1201,7 +1264,10 @@ def api_dashboard():
                 if isinstance(k, str) and k.startswith("u:"):
                     lst.append({"label": k[2:], "kind": "user", "score": v})
                 else:
-                    lst.append({"label": "游客终端 " + str(k)[:8], "kind": "guest", "score": v})
+                    # 历史遗留：评分早期按终端 deviceId 记录，键是裸 deviceId。
+                    # 现在只写 "u:<账号>"，这里保留旧键的展示（不丢弃历史评分），
+                    # 但明确标注成「历史终端记录」，避免被误认为当前仍有人以游客身份评分。
+                    lst.append({"label": "历史终端记录 " + str(k)[:8], "kind": "guest", "score": v})
             try:
                 lst.sort(key=lambda x: (-int(x["score"]), x["label"]))
             except Exception:
@@ -1233,12 +1299,6 @@ def api_dashboard():
                     "username": u, "role": role,
                     "works": items, "changes": changes,
                     "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
-
-
-@app.route("/api/rating-config", methods=["GET"])
-def api_rating_config():
-    # 前端据此决定是否向非管理员展示评分控件（开放权限开关）
-    return jsonify({"open": RATING_OPEN})
 
 
 @app.route("/api/rate/<work_id>/clear", methods=["POST"])
@@ -1399,6 +1459,13 @@ def api_comment_delete(work_id, cid):
 def sanitize_ann_html(raw):
     """公告正文净化：放行富文本白名单标签、<span class="f-*/c-*">、<br> 与 <img src=白名单>，
     其余标签去标签留文本。
+
+    ⚠️ 本函数与前端 assets/app.js 里的 sanitizeAnnHtml 是一对**必须同步**的规则：
+    客户端那一份负责「编辑时把粘贴进来的脏 HTML 洗干净」，服务端这一份负责
+    「落库前再洗一遍」。任何一边改了白名单（标签、span 类名、图片 src 前缀），
+    另一边不改就会出现「保存时被静默吞掉」或「编辑器里看着正常、发布后变形」。
+    两份规则的一致性由 _tmp_test/smoke_cde.py 里的 D31 用例把关：
+    它会解析两个源文件、比对 _TAG_MAP / ANN_TAG_MAP 与图片前缀，任一侧漂移即失败。
 
     白名单标签：strong/b、em/i、u、s/strike/del、ul/ol/li、blockquote、div/p。
     语义归一化：b→strong、i→em、strike/del→s、p→div，避免同一含义多种写法。
@@ -1750,9 +1817,12 @@ def sitemap_xml():
 @app.route("/", defaults={"p": "index.html"})
 @app.route("/<path:p>")
 def static_route(p):
-    if p not in ALLOWED and not p.startswith("assets/"):
+    if not _static_allowed(p):
         abort(404)
     full = os.path.join(BASE, p)
+    # 目录穿越二次确认：白名单已经不允许 ".."，这里再校验一次解析后的真实路径
+    if not os.path.abspath(full).startswith(os.path.abspath(BASE) + os.sep):
+        abort(404)
     if not os.path.isfile(full):
         abort(404)
     if p == "index.html":
@@ -1764,5 +1834,18 @@ def static_route(p):
     return send_from_directory(BASE, p)
 
 
+@app.route("/health")
+def health():
+    """健康检查：只回答「活着吗」，不泄漏任何内部配置。
+
+    其余四个子应用各有各的写法（/healthz、/api/health…），novel-reader 此前干脆没有，
+    导致 watchdog 与部署脚本只能靠「请求首页看是不是 200」来判断存活——首页会读目录、
+    做模板渲染，代价远高于一次探活，而且首页出 bug 时会和「进程挂了」混为一谈。
+    """
+    return jsonify({"status": "ok", "service": "novel-reader"})
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8086, threaded=True)
+    # 端口可用环境变量覆盖（systemd 里写的是 8086，与 nginx 反代保持一致）。
+    PORT = int(os.environ.get("PORT") or 8086)
+    app.run(host=os.environ.get("HOST") or "0.0.0.0", port=PORT, threaded=True)

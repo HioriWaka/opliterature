@@ -1,1 +1,7 @@
-flask>=3.0
+# 仓库级依赖清单（各应用还有自己的 requirements.txt，部署时以各自的为准）
+# 这里只给「在本机起任一应用做本地验证」用的最小集合。
+flask>=3.0,<4
+werkzeug>=3.0,<4
+requests>=2.31,<3
+python-dotenv>=1.0,<2
+flask-compress>=1.14,<2

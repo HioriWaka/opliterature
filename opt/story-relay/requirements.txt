@@ -1,2 +1,4 @@
-Flask>=3.0
-Werkzeug>=3.0
+# story-relay（接龙站，Flask + SQLite）
+# 全部依赖都加上限，避免一次 `pip install -U` 跨大版本把线上打挂。
+flask>=3.0,<4
+werkzeug>=3.0,<4

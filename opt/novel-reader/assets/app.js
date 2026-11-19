@@ -723,31 +723,38 @@
     }
     html += '</div>';
 
-    // ---- 修改记录 ----
-    html += '<div class="dash-sec"><div class="dash-sec-h">修改记录' +
-      (changes.length ? '（近 ' + changes.length + ' 条）' : '') + '</div>';
-    if (!changes.length) {
-      html += '<div class="dash-empty">暂无修改记录（此后每次保存 / 评分都会记录）</div>';
-    } else {
-      html += '<div class="dash-log">';
-      for (const c of changes) {
-        const act = DASH_ACTION[c.action] || c.action || '改动';
-        html += '<div class="dash-log-i">' +
-          '<span class="dash-t">' + escapeHtml(c.ts || '') + '</span>' +
-          '<span class="dash-u">' + escapeHtml(c.user || '') + '</span>' +
-          '<span class="dash-a act-' + escapeHtml(c.action || '') + '">' + escapeHtml(act) + '</span>' +
-          '<span class="dash-w">' + escapeHtml(c.title || c.work_id || '') + '</span>' +
-          (c.detail ? '<span class="dash-d">' + escapeHtml(c.detail) + '</span>' : '') +
-          '</div>';
+    // ---- 修改记录（仅初始管理员：服务端对作者侧返回空数组，这里也不再渲染标题） ----
+    // 作者后台只看本部作品的评分明细；修改记录含操作人账号与全站增删改，属运维审计信息。
+    if (res.scope === 'all') {
+      html += '<div class="dash-sec"><div class="dash-sec-h">修改记录' +
+        (changes.length ? '（近 ' + changes.length + ' 条）' : '') + '</div>';
+      if (!changes.length) {
+        html += '<div class="dash-empty">暂无修改记录（此后每次保存 / 评分都会记录）</div>';
+      } else {
+        html += '<div class="dash-log">';
+        for (const c of changes) {
+          const act = DASH_ACTION[c.action] || c.action || '改动';
+          html += '<div class="dash-log-i">' +
+            '<span class="dash-t">' + escapeHtml(c.ts || '') + '</span>' +
+            '<span class="dash-u">' + escapeHtml(c.user || '') + '</span>' +
+            '<span class="dash-a act-' + escapeHtml(c.action || '') + '">' + escapeHtml(act) + '</span>' +
+            '<span class="dash-w">' + escapeHtml(c.title || c.work_id || '') + '</span>' +
+            (c.detail ? '<span class="dash-d">' + escapeHtml(c.detail) + '</span>' : '') +
+            '</div>';
+        }
+        html += '</div>';
       }
       html += '</div>';
     }
-    html += '</div>';
 
     html += '<div class="dash-foot">更新于 ' + escapeHtml(res.generated_at || '') + '</div>';
     body.innerHTML = html;
     const sub2 = $('dashSub');
-    if (sub2) sub2.textContent = '评分与修改记录 · ' + scopeTxt;
+    if (sub2) {
+      sub2.textContent = res.scope === 'all'
+        ? ('评分与修改记录 · ' + scopeTxt)
+        : ('评分明细 · ' + scopeTxt);
+    }
   }
 
   /* ---------- 阅读器渲染 ---------- */

@@ -1246,10 +1246,11 @@ def api_work_delete(work_id):
 
 @app.route("/api/dashboard", methods=["GET"])
 def api_dashboard():
-    """创作后台数据：所有（或本部）作品的评分明细 + 修改记录。
+    """创作后台数据：所有（或本部）作品的评分明细；修改记录只给初始管理员。
        权限与编辑权一致但不强制签署协议（只读查看）：
-       - 初始管理员：全部作品
-       - 已认证笔名的认证管理员：仅 creator==本人 或 author==本人笔名 的作品
+       - 初始管理员：全部作品 + 修改记录
+       - 已认证笔名的认证管理员：仅 creator==本人 或 author==本人笔名 的作品，
+         且**不下发修改记录**（记录里含他人账号的操作，属运维审计信息）
        - 未关联笔名的认证管理员 / 普通账号 / 匿名：403
     """
     u = current_user()
@@ -1302,11 +1303,14 @@ def api_dashboard():
             items.sort(key=lambda x: (-(x["rating"]["count"]), x["title"]))
         except Exception:
             pass
-        ids = set(w.get("id") for w in mine)
-        cl = load_changelog()
-        changes = [c for c in cl.get("entries", [])
-                   if scope_all or (c.get("work_id") in ids)]
-        changes = list(reversed(changes))[:300]
+        # 修改记录只对初始管理员开放：认证管理员看本部作品的评分明细即可。
+        # 记录里带操作人账号与全站作品的增删改，属运维审计信息，不下发给作者侧。
+        # 因此非 initial 连文件都不读（changelog.json 可达数千条）。
+        if scope_all:
+            cl = load_changelog()
+            changes = list(reversed(cl.get("entries", [])))[:300]
+        else:
+            changes = []
     return jsonify({"ok": True,
                     "scope": "all" if scope_all else "mine",
                     "username": u, "role": role,

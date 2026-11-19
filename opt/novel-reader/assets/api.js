@@ -214,7 +214,8 @@ window.SKD = (function () {
   }
 
   // 提交/修改评分：score 1-10；仅已登录账号可评（依赖 session cookie），每个账号限评一次。
-  // 创作后台数据：作品评分明细 + 修改记录（服务端按身份过滤，initial 全站 / 作者仅本部）
+  // 创作后台数据：作品评分明细 + 修改记录（服务端按身份过滤：initial 全站且含修改记录；
+  // 认证作者仅本部作品的评分明细，changes 恒为空数组）
   async function dashboard() {
     try {
       const r = await fetch(API + '/dashboard', { headers: { 'Content-Type': 'application/json' } });

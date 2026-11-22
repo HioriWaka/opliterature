@@ -14,7 +14,7 @@
   };
 
   /* 「本地 / 站点」编辑范围切换已移除：站点数据（服务端 RAW）为唯一数据源。 */
-  const LS_ANN = 'skd_ann_collapsed';   // 公告小窗收起状态（本机偏好，不随站点数据同步）
+  const LS_ANN = 'skd_ann_collapsed';   // 旧版公告小窗的收起状态；现已取消收起，仅用于启动时清掉残留
   // 写权限（可进入编辑页）：初始管理员，或「已关联作者笔名的认证管理员」。
   // 未关联笔名的认证管理员不算写作者 —— 服务端 can_edit_work 同样拒绝其写入。
   function isWriter() {
@@ -405,12 +405,37 @@
     q: '', items: [], active: -1, seq: 0, timer: null, open: false, loading: false,
   };
 
+  /* 窄屏（≤760px）不显示整条搜索框，只留顶栏一颗圆形放大镜：
+     顶栏在 390px 下要塞下品牌名 + 账号 + 主题 + 汉堡，一条 235px 的输入框会把它们全推走。
+     点开图标后，输入框出现在浮窗顶部（#spInput），键盘焦点也落在那里。
+     宽窄两套输入框同步同一个查询词，转屏/改窗口大小不会丢掉已经输入的内容。 */
+  const SEARCH_NARROW = '(max-width: 760px)';
+  function searchNarrow() {
+    return !!(window.matchMedia && window.matchMedia(SEARCH_NARROW).matches);
+  }
+
   function searchEls() {
     return {
-      input: $('searchInput'), clear: $('searchClear'), panel: $('searchPanel'),
-      list: $('searchList'), meta: $('searchMeta'), label: $('searchLabel'),
-      foot: $('searchFoot'), veil: $('searchVeil'),
+      input: $('searchInput'), clear: $('searchClear'), toggle: $('searchToggle'),
+      spWrap: $('spSearchWrap'), spInput: $('spInput'), spClear: $('spClear'),
+      panel: $('searchPanel'), list: $('searchList'), meta: $('searchMeta'),
+      label: $('searchLabel'), foot: $('searchFoot'), veil: $('searchVeil'),
     };
+  }
+
+  // 当前该把光标放进去的那个输入框
+  function searchTypingEl() {
+    return searchNarrow() ? $('spInput') : $('searchInput');
+  }
+
+  // 两个输入框的 value / 清除按钮保持同步
+  function syncSearchValue(v) {
+    const { input, clear, spInput, spClear } = searchEls();
+    const val = String(v == null ? '' : v);
+    if (input) input.value = val;
+    if (spInput) spInput.value = val;
+    if (clear) clear.hidden = !val;
+    if (spClear) spClear.hidden = !val;
   }
 
   // 把「纯文本 + 高亮区间」变成安全的 HTML：区间之外的片段照样转义
@@ -422,8 +447,10 @@
     for (let i = 0; i < spans.length; i += 1) {
       const a = Math.max(0, Math.min(s.length, Number(spans[i][0]) || 0));
       const b = Math.max(a, Math.min(s.length, Number(spans[i][1]) || 0));
-      if (b <= at) continue;                 // 与前一段重叠：跳过，避免嵌套 mark
       const from = Math.max(a, at);
+      // 重叠段与零长度段都跳过：服务端偶尔会给出 [n, n] 这种合并后为空的区间，
+      // 老写法只判 b <= at，会让 b === from 时插出一个空的 <mark></mark>
+      if (b <= from) continue;
       out += html(s.slice(at, from));
       out += '<mark>' + html(s.slice(from, b)) + '</mark>';
       at = b;
@@ -465,13 +492,17 @@
   }
 
   function renderSearchPanel() {
-    const { list, meta, label, foot, panel, veil } = searchEls();
+    const { list, meta, label, foot, panel, veil, spWrap } = searchEls();
     if (!list) return;
     const items = searchState.items;
     const q = searchState.q;
     panel.hidden = false;
     veil.hidden = false;
     searchState.open = true;
+    const tg = $('searchToggle');
+    if (tg) tg.setAttribute('aria-expanded', 'true');
+    // 窄屏浮窗自带输入框：面板打开时它必须出现，否则焦点无处可落
+    if (spWrap) spWrap.hidden = !searchNarrow();
 
     label.textContent = q ? '搜索' : '搜索';
     if (searchState.loading) {
@@ -507,12 +538,13 @@
   }
 
   function closeSearch() {
-    const { panel, veil, input } = searchEls();
+    const { panel, veil, input, toggle } = searchEls();
     if (panel) panel.hidden = true;
     if (veil) veil.hidden = true;
     searchState.open = false;
     searchState.active = -1;
     if (input) input.setAttribute('aria-expanded', 'false');
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
   }
 
   function setSearchActive(i) {
@@ -582,52 +614,84 @@
     if (searchState.items.length) setSearchActive(0);
   }
 
-  function onSearchInput() {
-    const { input, clear } = searchEls();
-    if (!input) return;
-    const q = input.value.trim();
-    if (clear) clear.hidden = !q;
+  function onSearchInput(e) {
+    const el = (e && e.currentTarget) || searchTypingEl();
+    if (!el) return;
+    const q = el.value.trim();
+    syncSearchValue(el.value);      // 另一个输入框跟着更新，清除叉显隐一致
     clearTimeout(searchState.timer);
     searchState.timer = setTimeout(() => { runSearch(q); }, SEARCH_DEBOUNCE);
   }
 
   function clearSearchInput() {
-    const { input, clear } = searchEls();
-    if (input) { input.value = ''; input.focus(); }
-    if (clear) clear.hidden = true;
     clearTimeout(searchState.timer);
+    syncSearchValue('');
     runSearch('');
+    const el = searchTypingEl();
+    if (el) el.focus();
+  }
+
+  /* 打开搜索：宽屏直接用顶栏输入框；窄屏展开浮窗并聚焦浮窗内的输入框。
+     空查询也要展开——窄屏没有常驻输入框，不展开就没地方打字。 */
+  function openSearch() {
+    const el = searchTypingEl();
+    renderSearchPanel();
+    if (el) {
+      el.focus();
+      if (el.select) el.select();
+      if (searchState.q && !searchState.items.length) runSearch(searchState.q);
+    }
+  }
+
+  // 键盘导航：两个输入框共用一套
+  function searchKeydown(e) {
+    if (e.key === 'Escape') {
+      closeSearch();
+      if (e.currentTarget && e.currentTarget.blur) e.currentTarget.blur();
+      return;
+    }
+    const el = e.currentTarget;
+    if (!searchState.open) {
+      if (e.key === 'Enter' && el && el.value.trim()) runSearch(el.value.trim());
+      return;
+    }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActive(searchState.active + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActive(searchState.active - 1); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (searchState.active >= 0) openSearchResult(searchState.items[searchState.active]);
+      else if (searchState.items.length) openSearchResult(searchState.items[0]);
+    }
   }
 
   function initSearch() {
-    const { input, clear, list, veil } = searchEls();
+    const { input, clear, toggle, spInput, spClear, list, veil, spWrap } = searchEls();
     if (!input) return;
-    input.setAttribute('aria-controls', 'searchPanel');
-    input.setAttribute('aria-expanded', 'false');
 
-    input.addEventListener('input', onSearchInput);
-    input.addEventListener('focus', () => {
-      // 已有查询词时重新展开（点回输入框不该丢掉上次结果）
-      if (input.value.trim()) {
-        if (!searchState.items.length) runSearch(input.value.trim());
-        else renderSearchPanel();
-      }
+    [input, spInput].forEach(el => {
+      if (!el) return;
+      el.setAttribute('aria-controls', 'searchPanel');
+      el.addEventListener('input', onSearchInput);
+      el.addEventListener('keydown', searchKeydown);
+      el.addEventListener('focus', () => {
+        // 已有查询词时重新展开（点回输入框不该丢掉上次结果）
+        if (el.value.trim()) {
+          if (!searchState.items.length) runSearch(el.value.trim());
+          else renderSearchPanel();
+        }
+      });
+      el.setAttribute('aria-expanded', 'false');
     });
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { closeSearch(); input.blur(); return; }
-      if (!searchState.open) {
-        if (e.key === 'Enter' && input.value.trim()) { runSearch(input.value.trim()); }
-        return;
-      }
-      if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActive(searchState.active + 1); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActive(searchState.active - 1); }
-      else if (e.key === 'Enter') {
-        e.preventDefault();
-        if (searchState.active >= 0) openSearchResult(searchState.items[searchState.active]);
-        else if (searchState.items.length) openSearchResult(searchState.items[0]);
-      }
-    });
+    if (toggle) {
+      toggle.addEventListener('click', e => {
+        e.stopPropagation();
+        if (searchState.open) { closeSearch(); return; }
+        toggle.setAttribute('aria-expanded', 'true');
+        openSearch();
+      });
+    }
     if (clear) clear.addEventListener('click', clearSearchInput);
+    if (spClear) spClear.addEventListener('click', clearSearchInput);
     if (list) {
       list.addEventListener('click', e => {
         const el = e.target.closest ? e.target.closest('.sr-item') : null;
@@ -644,10 +708,25 @@
       });
     }
     if (veil) veil.addEventListener('click', closeSearch);
-    // 切视图时收起（否则浮窗会盖在阅读器上）
+    // Esc 关闭（焦点可能已不在输入框上）
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && searchState.open) closeSearch();
     });
+    // 转屏 / 改窗口大小：输入框在「顶栏内联」与「浮窗内」之间搬家，
+    // 把已输入的内容和已打开的面板状态一起带过去，不让用户重打一遍。
+    if (window.matchMedia) {
+      const mq = window.matchMedia(SEARCH_NARROW);
+      const onNarrowChange = () => {
+        if (spWrap) spWrap.hidden = !searchNarrow() || !searchState.open;
+        syncSearchValue(searchState.q || '');
+        if (searchState.open) {
+          const el = searchTypingEl();
+          if (el) el.focus();
+        }
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onNarrowChange);
+      else if (mq.addListener) mq.addListener(onNarrowChange);
+    }
   }
 
 
@@ -688,12 +767,19 @@
   /* 把顶栏实际高度写进 --topbar-h。
      公告小窗是 position: fixed，靠一个硬编码的 top 值避让顶栏；顶栏在窄屏会
      换行、在作品页还会因为长书名再高一档，硬编码值就会让小窗压住内容。
-     这里量一次真实高度交给 CSS，比在小窗那边猜数字可靠。 */
+     这里量一次真实高度交给 CSS，比在小窗那边猜数字可靠。
+
+     顺带量 --ann-h：手机上公告小窗是顶栏下方一条 370×34 的固定窄条，它浮在正文
+     之上，会盖住 hero 那行「IMMERSIVE READER」（实测窄条 73~107、eyebrow 99~117，
+     重叠 8px）。所以窄屏给 .wrap 留出这条的高度，正文从窄条下面开始排。 */
   function syncTopbarHeight() {
     const tb = $('mainTopbar');
     const h = tb ? Math.round(tb.getBoundingClientRect().height) : 0;
-    if (!h) return;
-    document.documentElement.style.setProperty('--topbar-h', h + 'px');
+    if (h) document.documentElement.style.setProperty('--topbar-h', h + 'px');
+    const aw = $('annWidget');
+    const visible = aw && getComputedStyle(aw).display !== 'none';
+    const ah = visible ? Math.round(aw.getBoundingClientRect().height) : 0;
+    document.documentElement.style.setProperty('--ann-h', (visible ? ah + 10 : 0) + 'px');
   }
 
   function renderDetail(workId) {
@@ -2414,38 +2500,14 @@
     const editBtn = $('annEditBtn');
     if (editBtn) editBtn.style.display = ADMIN ? 'inline-flex' : 'none';
   }
-  /* ---------- 公告小窗：收起 / 展开 ----------
-     收起态缩为图标竖条，点击主体即可展开；展开态点击才打开公告浮窗。
-     状态记在 localStorage，属本机显示偏好，不写服务器、不随站点数据同步。 */
-  function isAnnCollapsed() {
-    const w = $('annWidget');
-    return !!(w && w.classList.contains('collapsed'));
-  }
-  function setAnnCollapsed(v, persist) {
-    const w = $('annWidget');
-    if (!w) return;
-    v = !!v;
-    w.classList.toggle('collapsed', v);
-    const btn = $('annCollapseBtn');
-    if (btn) {
-      const label = v ? '展开公告' : '收起公告';
-      btn.setAttribute('aria-label', label);
-      btn.setAttribute('title', label);
-    }
-    if (persist !== false) { try { localStorage.setItem(LS_ANN, v ? '1' : '0'); } catch (e) {} }
-  }
-  function toggleAnnWidget(e) {
-    if (e) { e.preventDefault(); e.stopPropagation(); }  // 不冒泡到小窗主体，否则会顺带弹出公告浮窗
-    setAnnCollapsed(!isAnnCollapsed());
-  }
+  /* ---------- 公告小窗 ----------
+     以前这里有一套「收起 / 展开」：收起态缩成右侧一条 44px 宽的图标竖条，状态记在
+     localStorage，点主体先展开、再点才打开浮窗。移动端那条竖条连标题都放不下，
+     等于用两次点击换来更少的信息，所以整段取消：小窗只保留「摘要 + 点击查看」，
+     点一下就进公告浮窗。读旧版本存下的 skd_ann_collapsed 只为清掉它，不再生效。 */
   function onAnnWidgetClick(e) {
-    if (isAnnCollapsed()) { setAnnCollapsed(false); return; }  // 收起态点一下先展开
+    if (e) e.stopPropagation();
     openAnnouncement();
-  }
-  function initAnnCollapse() {
-    let v = false;
-    try { v = localStorage.getItem(LS_ANN) === '1'; } catch (e) {}
-    setAnnCollapsed(v, false);   // 恢复本机偏好，不重复写盘
   }
   function openAnnouncement() {
     $('annMask').style.display = 'flex';
@@ -2703,7 +2765,7 @@
     rateCurrent, clearCurrentRating,
     renderComments, submitComment, deleteComment,
     openAnnouncement, closeAnnouncement, toggleAnnEdit, cancelAnnEdit, saveAnnouncement,
-    toggleAnnWidget, onAnnWidgetClick,
+    onAnnWidgetClick,
     setAnnSelectionFormat, clearAnnSelectionFormat,
     annCmd, onAnnPaste, sanitizeAnnHtml,
     toggleAnnImgPanel, insertAnnImageFromUrl, onAnnImgFile,
@@ -2730,10 +2792,13 @@
     openProfile, goAuthor: openAuthor, pfTab, pfExpand,
     openPfPick, closePfPick, pfPickToggle, pfPickMove, savePfPick,
     openDashboard, closeDashboard, loadDashboard,
-    // 顶栏搜索
-    openSearch() { const i = searchEls().input; if (i) { i.focus(); i.select(); } },
+    // 顶栏搜索：宽屏用顶栏输入框，窄屏展开浮窗并聚焦浮窗内的输入框
+    openSearch,
     closeSearch,
-    runSearch(q) { const i = searchEls().input; if (i) i.value = q == null ? i.value : q; return runSearch(i ? i.value.trim() : ''); }
+    runSearch(q) {
+      syncSearchValue(q == null ? (searchState.q || '') : q);
+      return runSearch(searchState.q && q == null ? searchState.q : String(q == null ? '' : q).trim());
+    }
   };
 
   /* 兼容旧数据：早期 skd_progress 存的是全局数字（非按作品），
@@ -2865,7 +2930,8 @@
     mergeEdit();
     if (D && !deepWork) renderDetail(D.id); // 刷新详情页使编辑按钮按模式显隐
     renderAnnouncement();      // 渲染公告小窗 + 浮窗（按管理员态显隐编辑按钮）
-    initAnnCollapse();         // 恢复公告小窗的收起/展开状态（本机偏好）
+    // 旧版本把「公告小窗是否收起」存在本机，现已取消收起态，顺手把残留键清掉
+    try { localStorage.removeItem(LS_ANN); } catch (e) {}
 
     // 字号/行距事件
     document.querySelectorAll('#fsSeg button').forEach(b => b.addEventListener('click', () => {

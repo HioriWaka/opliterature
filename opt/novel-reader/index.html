@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/palette.css?v=3">
-<link rel="stylesheet" href="/assets/style.css?v=20261122c">
+<link rel="stylesheet" href="/assets/style.css?v=20261122d">
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
@@ -35,6 +35,12 @@
     <span class="brand-port" id="brandPort">OP文学社阅读器</span>
   </div>
   <div class="top-actions">
+    <!-- 窄屏（≤760px）用这颗圆圈图标代替整条搜索框：顶栏本来就挤，
+         一条 235px 的输入框会把品牌名和主题按钮都推走。点开后在结果浮窗顶部输入。 -->
+    <button class="icon-btn top-search-toggle" type="button" id="searchToggle"
+            aria-label="站内搜索" aria-controls="searchPanel" aria-expanded="false" title="站内搜索">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
+    </button>
     <div class="top-search" id="topSearch">
       <svg class="ts-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
       <input type="search" id="searchInput" class="ts-input" placeholder="搜作品、作者或篇名…" autocomplete="off" spellcheck="false" aria-label="站内搜索" enterkeyhint="search">
@@ -61,6 +67,14 @@
   <div class="sp-head">
     <span class="sp-label" id="searchLabel">搜索</span>
     <span class="sp-meta" id="searchMeta"></span>
+  </div>
+  <!-- 窄屏专用输入框：顶栏那颗圆圈图标点开后，焦点落在这一行 -->
+  <div class="sp-search" id="spSearchWrap" hidden>
+    <svg class="ts-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
+    <input type="search" id="spInput" class="ts-input" placeholder="搜作品、作者或篇名…" autocomplete="off" spellcheck="false" aria-label="站内搜索" enterkeyhint="search">
+    <button class="ts-clear" type="button" id="spClear" aria-label="清空搜索" title="清空" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+    </button>
   </div>
   <div class="sp-list" id="searchList" role="listbox" aria-label="搜索结果"></div>
   <div class="sp-foot" id="searchFoot" hidden></div>
@@ -380,13 +394,14 @@
 </div>
 
 <!-- ========== 站点公告：右侧小窗 + 浮窗 ========== -->
-<!-- 右侧公告栏小窗（主页/详情页可见，点击展开浮窗） -->
+<!-- 右侧公告栏小窗（主页/详情页可见，点一下直接打开公告浮窗）
+     以前这里有个「收起 / 展开」按钮，把卡片塞进 localStorage 记状态，收起后只剩一条图标竖条。
+     移动端那条竖条只有 44px 宽、连标题都放不下，点开还得再点一次才出公告，等于多一步且没有信息量。
+     现在取消收起态：小窗永远是同一条摘要，点一次就进公告浮窗。 -->
 <aside class="ann-widget" id="annWidget" onclick="Reader.onAnnWidgetClick(event)">
   <div class="ann-widget-head">
     <span class="ann-widget-ico">📢</span>
     <span class="ann-widget-h">公告</span>
-    <button type="button" class="ann-collapse" id="annCollapseBtn"
-            onclick="Reader.toggleAnnWidget(event)" aria-label="收起公告" title="收起公告"><span class="ann-collapse-txt">收起</span></button>
   </div>
   <div class="ann-widget-title" id="annWidgetTitle">站点公告</div>
   <div class="ann-widget-preview" id="annWidgetPreview">点击查看最新公告…</div>
@@ -455,7 +470,7 @@
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
 <script src="/assets/api.js?v=20261122c"></script>
-<script src="/assets/app.js?v=20261122c"></script>
+<script src="/assets/app.js?v=20261122d"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

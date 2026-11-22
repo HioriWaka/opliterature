@@ -568,6 +568,12 @@ img { display: block; max-width: 100%; }
     gap: 6px;
   }
   .wrap { padding-left: var(--page-pad-sm); padding-right: var(--page-pad-sm); }
+  /* 手机上公告小窗是一条固定在顶栏下方的窄条（370×34），浮在正文之上：
+     实测窄条占 73~107，而 hero 的 eyebrow 从 99 开始，被盖住 8px；详情页的封面
+     也从 103 开始，同样被压。这里按窄条实际高度（--ann-h，由 syncTopbarHeight
+     量出来）把正文整体下推，浮层就不再叠在标题上。
+     --ann-h 在公告隐藏的视图（个人主页）会被置 0，所以这条不影响别处。 */
+  .wrap { padding-top: var(--ann-h, 44px); }
 
   /* 品牌：缩小 logo + 字号 */
   .brand { gap: 8px; }
@@ -768,20 +774,6 @@ img { display: block; max-width: 100%; }
 .ann-widget:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); border-color: var(--accent); }
 .ann-widget-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; position: relative; }
 .ann-widget-ico { font-size: 15px; line-height: 1; }
-/* 收起 / 展开按钮：醒目的主题色胶囊 */
-.ann-collapse {
-  margin-left: auto; flex: 0 0 auto;
-  display: inline-flex; align-items: center; gap: 1px;
-  height: 24px; padding: 0 10px;
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent); font-size: 12px; font-weight: 600; line-height: 1;
-  border-radius: 20px; cursor: pointer;
-  transition: background .15s ease, color .15s ease, border-color .15s ease;
-}
-.ann-collapse::before { content: '‹'; font-size: 14px; line-height: 1; margin-right: 1px; }
-.ann-collapse:hover { background: var(--accent); color: #fff; }
-.ann-widget.collapsed .ann-collapse::before { content: '›'; }
 .ann-widget-h {
   font-family: var(--serif); font-size: 15px; letter-spacing: 3px; color: var(--accent);
 }
@@ -795,19 +787,6 @@ img { display: block; max-width: 100%; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .ann-widget-more { margin-top: 10px; font-size: 12px; color: var(--accent); letter-spacing: 1px; }
-/* 收起态：右侧小窗缩为图标竖条，点击展开 */
-.ann-widget.collapsed {
-  width: 44px; padding: 14px 0; text-align: center; align-items: stretch;
-}
-.ann-widget.collapsed .ann-widget-head { flex-direction: column; gap: 6px; margin-bottom: 0; }
-.ann-widget.collapsed .ann-widget-ico { font-size: 16px; }
-.ann-widget.collapsed .ann-widget-h,
-.ann-widget.collapsed .ann-widget-title,
-.ann-widget.collapsed .ann-widget-preview,
-.ann-widget.collapsed .ann-widget-more { display: none; }
-.ann-widget.collapsed .ann-collapse { margin: 2px auto 0; padding: 0 7px; background: transparent; border-color: var(--line); color: var(--ink-3); }
-.ann-widget.collapsed .ann-collapse:hover { background: var(--surface-2); color: var(--accent); }
-.ann-widget.collapsed .ann-collapse-txt { display: none; }
 
 /* 浮窗（modal-mask 复用全局遮罩样式） */
 .ann-modal {
@@ -1574,6 +1553,45 @@ a.toc-item { text-decoration: none; color: inherit; }
 .top-search .ts-clear:hover { background: var(--accent); color: #fff; }
 .top-search .ts-clear svg { width: 11px; height: 11px; }
 
+/* 窄屏用的圆形放大镜：桌面端隐藏（桌面直接给整条输入框），≤760px 换成它。
+   顶栏 390px 下要塞品牌名 + 账号 / 主题 / 汉堡三颗圆钮，再放一条 235px 的输入框
+   会把品牌名挤到只剩两个字。改成一颗 42px 圆钮，点开后在浮窗顶部出现输入框。 */
+.top-search-toggle { display: none; }
+
+/* 浮窗内嵌输入框（窄屏专用）：一段与顶栏输入框同款外观的行，
+   放在 .sp-head 与 .sp-list 之间，打开浮窗即获得焦点。 */
+.sp-search {
+  display: flex; align-items: center; gap: 8px;
+  flex: 0 0 auto;
+  margin: 0 12px 8px; height: 38px; padding: 0 10px 0 11px;
+  border: 1px solid var(--line); border-radius: 19px;
+  background: var(--surface-2); color: var(--ink-3);
+}
+.sp-search[hidden] { display: none; }
+.sp-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.sp-search .ts-icon { width: 17px; height: 17px; flex: 0 0 auto; }
+.sp-search .ts-input {
+  flex: 1 1 auto; min-width: 0; width: 100%;
+  border: 0; outline: 0; background: transparent; color: var(--ink);
+  font-family: var(--sans); font-size: 16px; line-height: 1;
+  padding: 0; -webkit-appearance: none; appearance: none;
+}
+.sp-search .ts-input::placeholder { color: var(--ink-3); opacity: .85; }
+.sp-search .ts-input::-webkit-search-cancel-button,
+.sp-search .ts-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.sp-search .ts-clear {
+  flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
+  border: 0; padding: 0; cursor: pointer;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--ink-3) 18%, transparent);
+  color: var(--ink-2); transition: background .2s ease, color .2s ease;
+}
+.sp-search .ts-clear:hover { background: var(--accent); color: #fff; }
+.sp-search .ts-clear svg { width: 11px; height: 11px; }
+
 /* ---------- 搜索结果浮窗 ----------
    定位到视口（fixed）而不是塞进 sticky 顶栏里：顶栏有 backdrop-filter，
    会成为内部 fixed 元素的包含块，浮窗就会被裁在顶栏那一条 78px 高的区域里。
@@ -1709,10 +1727,12 @@ a.toc-item { text-decoration: none; color: inherit; }
   .search-panel { right: 16px; }
 }
 @media (max-width: 760px) {
-  /* 手机上顶栏拥挤，搜索框跟着按钮同一行、按剩余宽度伸缩：390px 时
-     69（管理员）+ 34（主题）+ 8 + 搜索 ≈ 350，刚好挤得下一行。整行交给搜索框
-     会把顶栏从 63px 抬到 151px，公告小窗（fixed top:116px）就压在搜索框上了。 */
-  .top-search { flex: 1 1 120px; width: auto; min-width: 0; }
+  /* 窄屏：整条搜索框换成一颗圆形放大镜（.top-search-toggle），
+     输入框搬进结果浮窗顶部（.sp-search）。
+     以前是把输入框压到 235px 塞在同一行：390px 下「品牌名 + 4 个按钮 + 搜索框」
+     根本排不开，品牌名被挤到只剩两个字，顶栏还会换行抬高把公告小窗顶下去。 */
+  .top-search { display: none; }
+  .top-search-toggle { display: grid; }
   .search-panel {
     left: 12px; right: 12px; top: auto; bottom: 0;
     width: auto; max-height: 76vh;
@@ -1751,12 +1771,6 @@ a.toc-item { text-decoration: none; color: inherit; }
   }
   .ann-widget-preview { display: none; }
   .ann-widget-more { margin-top: 0; flex: 0 0 auto; font-size: 11px; white-space: nowrap; }
-  .ann-collapse { height: 22px; padding: 0 8px; font-size: 11px; margin-left: 2px; }
-  /* 移动端收起态：仅留图标 + 展开按钮 */
-  .ann-widget.collapsed { padding: 6px 10px; }
-  .ann-widget.collapsed .ann-widget-title,
-  .ann-widget.collapsed .ann-widget-more { display: none; }
-  .ann-widget.collapsed .ann-widget-h { display: none; }
 
   .ann-modal { width: min(480px, 94vw); padding: 20px 20px 16px; }
   .ann-modal-title { font-size: 19px; }

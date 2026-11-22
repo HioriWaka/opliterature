@@ -31,6 +31,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 import stylematch  # noqa: E402  （文风鉴定检索引擎，见 stylematch.py 顶部说明）
+import searchindex  # noqa: E402  （首页搜索框的全文索引，见 searchindex.py 顶部说明）
 DATA_JS = os.path.join(BASE, "assets", "novel-data.js")   # 轻量目录（无正文）
 CONTENT_DIR = os.path.join(BASE, "assets", "content")        # 每本正文
 CONTENT_BACKUP_DIR = "/var/lib/novel-reader/content-backups"  # 正文覆盖前自动留档
@@ -1924,6 +1925,64 @@ def api_stylecheck_status():
     except Exception:
         app.logger.exception("stylecheck status failed")
         return jsonify({"ok": False, "error": "索引尚未就绪"}), 500
+
+
+# ── 首页搜索 ────────────────────────────────────────────────────────────
+# 与文风鉴定同样放在 8086 这个进程里，理由也一样（见上面那段的注释）。
+# 但它和 stylematch 是两件事：那边问「谁的文风像这段字」，这边问「哪一章出现过这几个字」，
+# 所以各用各的索引（searchindex.py 顶部写了为什么不能合并）。
+_SEARCH_ENGINE = searchindex.SearchIndex(BASE)
+_SEARCH_RATE_LOCK = threading.Lock()
+_SEARCH_RATE_HITS = {}
+_SEARCH_WINDOW = 60.0
+_SEARCH_MAX = 90          # 每分钟 90 次。搜索是边打字边发（防抖 220ms），
+                          # 这个额度按「一个人正常查资料」留得很宽，
+                          # 但足以挡住脚本把全站正文当语料库批量刮。
+_SEARCH_MAX_QUERY = searchindex.MAX_QUERY
+
+
+def _search_rate_limited(key):
+    """返回 0 放行，>0 表示还需等待的秒数。与登录/文风鉴定同一套写法。"""
+    now = time.time()
+    with _SEARCH_RATE_LOCK:
+        if len(_SEARCH_RATE_HITS) > 2000:
+            for k in [k for k, v in _SEARCH_RATE_HITS.items()
+                      if not v or now - v[-1] > _SEARCH_WINDOW]:
+                _SEARCH_RATE_HITS.pop(k, None)
+        hits = [t for t in _SEARCH_RATE_HITS.get(key, []) if now - t < _SEARCH_WINDOW]
+        if len(hits) >= _SEARCH_MAX:
+            _SEARCH_RATE_HITS[key] = hits
+            return int(_SEARCH_WINDOW - (now - hits[0])) + 1
+        hits.append(now)
+        _SEARCH_RATE_HITS[key] = hits
+        return 0
+
+
+@app.route("/api/search")
+def api_search():
+    """全站搜索：作品级（书名/作者/简介）+ 章节级（短篇集里的单篇）。
+
+    命中摘要与高亮区间由服务端算好下发，前端只负责转义与包裹 <mark>：
+    让客户端拿正则去正文里找关键词，会在 &amp; 之类的实体中间插标记。
+    """
+    q = (request.args.get("q") or "").strip()
+    if len(q) > _SEARCH_MAX_QUERY:
+        q = q[:_SEARCH_MAX_QUERY]
+    if not q:
+        return jsonify({"ok": True, "query": "", "total": 0,
+                        "results": [], "mode": "empty"})
+
+    wait = _search_rate_limited("search:" + _client_ip())
+    if wait:
+        return jsonify({"ok": False, "code": "rate_limited",
+                        "error": "搜得太频繁了，请等 %d 秒后再试。" % wait}), 429
+
+    try:
+        res = _SEARCH_ENGINE.search(q)
+    except Exception:
+        app.logger.exception("search failed")
+        return jsonify({"ok": False, "error": "索引尚未就绪"}), 500
+    return jsonify(res)
 
 
 @app.route("/", defaults={"p": "index.html"})

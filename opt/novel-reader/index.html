@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/palette.css?v=3">
-<link rel="stylesheet" href="/assets/style.css?v=20261118d">
+<link rel="stylesheet" href="/assets/style.css?v=20261122c">
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
@@ -35,6 +35,13 @@
     <span class="brand-port" id="brandPort">OP文学社阅读器</span>
   </div>
   <div class="top-actions">
+    <div class="top-search" id="topSearch">
+      <svg class="ts-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
+      <input type="search" id="searchInput" class="ts-input" placeholder="搜作品、作者或篇名…" autocomplete="off" spellcheck="false" aria-label="站内搜索" enterkeyhint="search">
+      <button class="ts-clear" type="button" id="searchClear" aria-label="清空搜索" title="清空" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+      </button>
+    </div>
     <button class="admin-btn" id="accountMgrBtn" onclick="Reader.openProfile()" title="我的个人主页" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>
       <span>账号管理</span>
@@ -48,6 +55,17 @@
     </button>
   </div>
 </header>
+
+<!-- 搜索结果浮窗：挂在顶栏搜索框下方，滚动列表 -->
+<div class="search-panel" id="searchPanel" hidden>
+  <div class="sp-head">
+    <span class="sp-label" id="searchLabel">搜索</span>
+    <span class="sp-meta" id="searchMeta"></span>
+  </div>
+  <div class="sp-list" id="searchList" role="listbox" aria-label="搜索结果"></div>
+  <div class="sp-foot" id="searchFoot" hidden></div>
+</div>
+<div class="search-veil" id="searchVeil" hidden></div>
 
 <!-- 账号登录 / 注册弹窗 -->
 <div class="modal-mask" id="authMask" style="display:none">
@@ -436,8 +454,8 @@
 </div>
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
-<script src="/assets/api.js?v=20261119a"></script>
-<script src="/assets/app.js?v=20261119a"></script>
+<script src="/assets/api.js?v=20261122c"></script>
+<script src="/assets/app.js?v=20261122c"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

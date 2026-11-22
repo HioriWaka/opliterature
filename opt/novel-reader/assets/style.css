@@ -265,7 +265,13 @@ img { display: block; max-width: 100%; }
 .filter-select:hover { border-color: var(--accent); }
 .filter-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .filter-seg { gap: 6px; }
-.filter-seg button { flex: 0 0 auto; padding: 8px 16px; font-size: 13.5px; }
+/* 这里刻意写成 `.seg.filter-seg button`：原来的 `.filter-seg button` 与文件后半段的
+   `.seg button { flex: 1 }` 特异性相同（都是 0,1,1），后写的 `.seg button` 又把
+   `flex: 1` 夺回来，桌面上按钮被压到 60 多像素宽、文字折成两行（手机上因为
+   media query 里补了 white-space: nowrap 才没暴露）。提高一级特异性 + 强制单行。 */
+.seg.filter-seg button {
+  flex: 0 0 auto; padding: 8px 16px; font-size: 13.5px; white-space: nowrap;
+}
 .filter-reset {
   font-family: var(--sans); font-size: 13px; letter-spacing: 1px; color: var(--ink-2);
   padding: 8px 16px; border: 1px dashed var(--line-strong); border-radius: 10px;
@@ -592,7 +598,13 @@ img { display: block; max-width: 100%; }
     font-size: 12px; padding: 6px 10px; min-width: 110px; border-radius: 8px;
   }
   .filter-seg { gap: 5px; }
-  .filter-seg button {
+  /* 360~390px 上五个排序按钮排不下一行（约 346px 宽 vs 可用 ~268px），而按钮
+     文字又必须 nowrap —— 不处理就会整页横向滚动出一条 40px 的白带。这里让分组
+     和按钮容器都允许换行：文字永不折断，超宽时按钮整体折到第二行。 */
+  .filter-group { min-width: 0; flex-wrap: wrap; row-gap: 8px; }
+  .filter-seg { min-width: 0; flex-wrap: wrap; row-gap: 5px; }
+  /* 与桌面档同特异性（.seg.filter-seg button），否则被桌面那条覆盖回 8px/16px */
+  .seg.filter-seg button {
     padding: 5px 10px; font-size: 12px; border-radius: 14px;
     white-space: nowrap;
   }
@@ -689,34 +701,12 @@ img { display: block; max-width: 100%; }
   .reader-cover { max-width: 280px; margin: 20px auto 0; }
   .reader-cover .cv-title { font-size: 26px; letter-spacing: 3px; }
 
-  /* ---- 站点公告：移动端改为顶部小条（不遮挡内容，点击展开浮窗）---- */
-  .ann-widget {
-    top: 58px; right: auto; left: 10px; bottom: auto;
-    width: auto; max-width: calc(100% - 20px);
-    padding: 7px 12px; border-radius: 22px;
-    display: flex; align-items: center; gap: 7px;
-    background: color-mix(in srgb, var(--surface) 90%, transparent);
-    backdrop-filter: blur(10px);
-    box-shadow: var(--shadow);
-  }
-  .ann-widget-head { margin-bottom: 0; flex: 0 0 auto; gap: 6px; }
-  .ann-widget-ico { font-size: 13px; }
-  .ann-widget-h { display: none; }
-  .ann-widget-title {
-    font-size: 12px; margin-bottom: 0; flex: 1 1 auto; min-width: 0;
-    -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; display: -webkit-box;
-  }
-  .ann-widget-preview { display: none; }
-  .ann-widget-more { margin-top: 0; flex: 0 0 auto; font-size: 11px; white-space: nowrap; }
-  .ann-collapse { height: 22px; padding: 0 8px; font-size: 11px; margin-left: 2px; }
-  /* 移动端收起态：仅留图标 + 展开按钮 */
-  .ann-widget.collapsed { padding: 6px 10px; }
-  .ann-widget.collapsed .ann-widget-title,
-  .ann-widget.collapsed .ann-widget-more { display: none; }
-  .ann-widget.collapsed .ann-widget-h { display: none; }
-  .ann-modal { width: min(480px, 94vw); padding: 20px 20px 16px; }
-  .ann-modal-title { font-size: 19px; }
-  .ann-content { font-size: 14px; line-height: 1.8; }
+  /* ---- 站点公告 ----
+     移动端的紧凑小条规则不能写在这里：本文件后面还有一条基础规则 .ann-widget
+     （右侧 224px 卡片），两者特异性相同、后者靠后，会把这里的每一条都覆盖掉。
+     实际效果就是手机上一直显示成桌面那张 224×191 的卡片、压住 hero 标题。
+     公告相关的移动端样式（含 .ann-modal / .ann-content）统一放在文件末尾，
+     那里在基础规则之后，才真正生效。 */
 
   /* ---- 弹窗 ---- */
   .modal { padding: 24px 20px 18px; width: min(320px, 88vw); }
@@ -1543,5 +1533,233 @@ a.toc-item { text-decoration: none; color: inherit; }
   .book-cover .cv-crest { width: 26px; height: 15px; margin-bottom: 8px; }
   .book-cover .cv-title { font-size: 19px; letter-spacing: 2px; }
   .book-cover .cv-en { bottom: 8px; font-size: 7px; letter-spacing: 1px; }
+}
+
+/* ---------- 顶栏搜索 ----------
+   宽度用 clamp 跟着视口走：桌面 260px 足够放下八个汉字，平板收到 190px，
+   手机 390px 时降到 150px —— 再窄就只剩输入框没有按钮位了。
+   顶栏是 flex-wrap 的，搜索框会被一起换行，所以这里必须给它 min-width: 0，
+   否则 flex 项默认最小宽度是内容宽度，窄屏会被撑出横向滚动。 */
+.top-search {
+  position: relative;
+  display: flex; align-items: center; gap: 8px;
+  width: clamp(150px, 22vw, 260px); min-width: 0;
+  height: 38px; padding: 0 10px 0 11px;
+  border: 1px solid var(--line); border-radius: 19px;
+  background: var(--surface); color: var(--ink-3);
+  transition: border-color .22s ease, box-shadow .22s ease, width .22s ease;
+}
+.top-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.top-search .ts-icon { width: 17px; height: 17px; flex: 0 0 auto; }
+.top-search .ts-input {
+  flex: 1 1 auto; min-width: 0; width: 100%;
+  border: 0; outline: 0; background: transparent; color: var(--ink);
+  font-family: var(--sans); font-size: 13.5px; line-height: 1;
+  padding: 0; -webkit-appearance: none; appearance: none;
+}
+.top-search .ts-input::placeholder { color: var(--ink-3); opacity: .85; }
+/* 去掉 type=search 自带的清除叉（各浏览器样式不一，自己画一个） */
+.top-search .ts-input::-webkit-search-cancel-button,
+.top-search .ts-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.top-search .ts-clear {
+  flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
+  border: 0; padding: 0; cursor: pointer;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--ink-3) 18%, transparent);
+  color: var(--ink-2); transition: background .2s ease, color .2s ease;
+}
+.top-search .ts-clear:hover { background: var(--accent); color: #fff; }
+.top-search .ts-clear svg { width: 11px; height: 11px; }
+
+/* ---------- 搜索结果浮窗 ----------
+   定位到视口（fixed）而不是塞进 sticky 顶栏里：顶栏有 backdrop-filter，
+   会成为内部 fixed 元素的包含块，浮窗就会被裁在顶栏那一条 78px 高的区域里。
+   上沿跟着 --topbar-h 走（app.js 量的真实高度），顶栏换行变高时浮窗跟着下移，
+   不会半截压在顶栏上。 */
+.search-panel {
+  position: fixed; z-index: 120;
+  right: 40px; top: calc(var(--topbar-h, 64px) + 10px);
+  width: min(430px, calc(100vw - 32px));
+  display: flex; flex-direction: column;
+  max-height: min(70vh, 560px);
+  border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.search-panel[hidden] { display: none; }
+.search-veil { position: fixed; inset: 0; z-index: 110; background: transparent; }
+.search-veil[hidden] { display: none; }
+
+.sp-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 12px 16px 9px; border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.sp-label {
+  font-family: var(--sans); font-size: 11px; letter-spacing: 2px;
+  text-transform: uppercase; color: var(--accent);
+}
+.sp-meta { font-size: 11.5px; color: var(--ink-3); letter-spacing: .5px; }
+
+.sp-list {
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 8px;
+  /* 细滚动条：Windows 默认是 17px 宽的粗条，在浮窗里非常抢眼 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.sp-list::-webkit-scrollbar { width: 8px; }
+.sp-list::-webkit-scrollbar-track { background: transparent; }
+.sp-list::-webkit-scrollbar-thumb {
+  background: var(--line-strong); border-radius: 4px;
+  border: 2px solid transparent; background-clip: padding-box;
+}
+.sp-list::-webkit-scrollbar-thumb:hover { background: var(--ink-3); background-clip: padding-box; }
+
+/* 单条结果：封面 44×62 + 标题/篇名/摘要。视觉取自 AI 问答站的 OP娘荐书卡（.rec-card），
+   但那边是一次一本翻页，这里是滚动列表，所以去掉了 max-width 与浮层背景。 */
+.sr-item {
+  display: flex; gap: 11px; align-items: flex-start;
+  padding: 10px; border-radius: 11px;
+  border: 1px solid transparent; cursor: pointer;
+  text-align: left; width: 100%;
+  background: transparent; color: inherit; font: inherit;
+  transition: background .16s ease, border-color .16s ease;
+}
+.sr-item:hover, .sr-item:focus-visible {
+  background: var(--surface-2); border-color: var(--line-strong); outline: none;
+}
+.sr-item.is-active { border-color: var(--accent); background: var(--surface-2); }
+.sr-cover {
+  flex: 0 0 auto; width: 44px; height: 62px; border-radius: 5px;
+  overflow: hidden; position: relative;
+  background: var(--cover-b) center/cover no-repeat;
+  box-shadow: 0 2px 8px rgba(35,41,46,.16);
+}
+/* 缩略图只有 44×62，整个封面模板（18px 徽标 + 竖直标题 + 英文名）装不下：
+   实测内容高 79px，标题会被裁掉下沿、压到书名主体上。缩略图的唯一任务是
+   「一眼认出是哪本」，所以这里只留两行小字标题，徽标 / 边框线 / 英文名全部去掉。 */
+.sr-cover .cv-inner {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 3px; text-align: center;
+}
+.sr-cover .cv-crest { display: none; }
+.sr-cover .cv-title {
+  font-family: var(--serif); font-weight: 700; font-size: 8.5px; letter-spacing: .5px;
+  line-height: 1.25; writing-mode: horizontal-tb; text-orientation: mixed;
+  max-width: 100%; overflow: hidden; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  text-shadow: 0 1px 3px rgba(0,0,0,.45);
+}
+.sr-cover .cv-line { display: none; }
+.sr-cover .cv-en { display: none; }
+.sr-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sr-top { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.sr-title {
+  font-family: var(--serif); font-size: 14.5px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.sr-kind {
+  flex: 0 0 auto; font-size: 10px; letter-spacing: .5px;
+  padding: 1px 6px; border-radius: 20px;
+  border: 1px dashed var(--line-strong); color: var(--ink-3);
+}
+.sr-part {
+  font-size: 12.5px; color: var(--accent); font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sr-snip {
+  font-size: 12.5px; line-height: 1.55; color: var(--ink-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; word-break: break-word;
+}
+.sr-snip mark, .sr-part mark {
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
+  color: var(--ink); border-radius: 2px; padding: 0 1px;
+}
+.sr-author { font-size: 11.5px; color: var(--ink-3); letter-spacing: .3px; }
+
+.sp-empty {
+  padding: 26px 18px; text-align: center;
+  font-size: 13px; color: var(--ink-3); line-height: 1.7;
+}
+.sp-empty b { color: var(--ink-2); font-weight: 600; }
+.sp-foot {
+  flex: 0 0 auto; padding: 9px 16px; border-top: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink-3); letter-spacing: .3px;
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 4px 10px;
+}
+.sp-foot[hidden] { display: none; }
+.sp-more { flex: 1 1 auto; min-width: 0; }
+.sp-keys { flex: 0 0 auto; white-space: nowrap; }
+.sp-foot kbd {
+  font-family: var(--sans); font-size: 10.5px;
+  border: 1px solid var(--line-strong); border-bottom-width: 2px;
+  border-radius: 4px; padding: 1px 4px; color: var(--ink-2);
+}
+
+@media (max-width: 900px) {
+  /* 只收右边距，上沿仍跟顶栏真实高度走（顶栏在 761~900 也可能换行） */
+  .search-panel { right: 16px; }
+}
+@media (max-width: 760px) {
+  /* 手机上顶栏拥挤，搜索框跟着按钮同一行、按剩余宽度伸缩：390px 时
+     69（管理员）+ 34（主题）+ 8 + 搜索 ≈ 350，刚好挤得下一行。整行交给搜索框
+     会把顶栏从 63px 抬到 151px，公告小窗（fixed top:116px）就压在搜索框上了。 */
+  .top-search { flex: 1 1 120px; width: auto; min-width: 0; }
+  .search-panel {
+    left: 12px; right: 12px; top: auto; bottom: 0;
+    width: auto; max-height: 76vh;
+    border-radius: 18px 18px 0 0;
+    border-bottom: 0;
+  }
+  .sr-cover { width: 40px; height: 56px; }
+  /* 公告小窗挂在视口上，用 JS 量出来的顶栏高度定位：顶栏一旦换行变高
+     （品牌名很长、或者账号管理按钮出现），116px 这个硬编码值就会盖住内容。 */
+  html .ann-widget { top: calc(var(--topbar-h, 63px) + 10px); }
+}
+
+/* ---------- 站点公告：移动端（≤760px）----------
+   这一整段必须留在文件最后：上面的基础规则 .ann-widget（右侧 224px 卡片）
+   特异性相同、源码更靠前，写在中间任何位置的移动端覆盖都会被它吃掉。
+   这里把它改造成「顶栏下方一条可点的窄条」，点开展开公告浮窗。 */
+@media (max-width: 760px) {
+  .ann-widget {
+    right: auto; left: 10px; bottom: auto;
+    /* fixed 定位下 width:auto 会按内容收缩（实测只剩 98px，标题被挤成三行），
+       所以要显式给宽度：从左侧 10px 铺到右侧 10px，再用 max-width 兜住超宽 */
+    width: calc(100% - 20px); max-width: calc(100% - 20px);
+    box-sizing: border-box;
+    padding: 7px 12px; border-radius: 22px;
+    display: flex; align-items: center; gap: 7px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow);
+  }
+  .ann-widget-head { margin-bottom: 0; flex: 0 0 auto; gap: 6px; }
+  .ann-widget-ico { font-size: 13px; }
+  .ann-widget-h { display: none; }
+  .ann-widget-title {
+    font-size: 12px; margin-bottom: 0; flex: 1 1 auto; min-width: 0;
+    -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; display: -webkit-box;
+  }
+  .ann-widget-preview { display: none; }
+  .ann-widget-more { margin-top: 0; flex: 0 0 auto; font-size: 11px; white-space: nowrap; }
+  .ann-collapse { height: 22px; padding: 0 8px; font-size: 11px; margin-left: 2px; }
+  /* 移动端收起态：仅留图标 + 展开按钮 */
+  .ann-widget.collapsed { padding: 6px 10px; }
+  .ann-widget.collapsed .ann-widget-title,
+  .ann-widget.collapsed .ann-widget-more { display: none; }
+  .ann-widget.collapsed .ann-widget-h { display: none; }
+
+  .ann-modal { width: min(480px, 94vw); padding: 20px 20px 16px; }
+  .ann-modal-title { font-size: 19px; }
+  .ann-content { font-size: 14px; line-height: 1.8; }
 }
 

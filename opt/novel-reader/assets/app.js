@@ -239,10 +239,14 @@
     $('mainTopbar').style.display = isReader ? 'none' : 'flex';
     $('progressTrack').style.display = isReader ? 'block' : 'none';
     // 公告栏小窗：仅书架/详情页可见（阅读器为沉浸式全屏，隐藏）
+    // 显示时清成空串而不是写死 'block'：手机上它是一条 flex 窄条（见 style.css
+    // 文件末尾的 ≤760px 段），内联 display:block 会永久压掉那条媒体查询。
     const aw = $('annWidget');
-    if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? 'block' : 'none';
+    if (aw) aw.style.display = (name === 'shelf' || name === 'detail') ? '' : 'none';
     // 离开阅读视图时停止听书（tts 定义在下方，TDZ 期间调用需容错）
     if (name !== 'reader') { try { if (tts.on) stopTTS(); } catch (e) {} }
+    // 切视图时收起搜索浮窗：它挂在视口上，不清掉会盖在阅读器/详情页上面
+    try { if (searchState && searchState.open) closeSearch(); } catch (e) {}
     // 动态品牌名：书架 / 个人主页显示站名，详情/阅读显示当前作品（整串书名着色，不绑定任何具体书名）
     const bn = $('brandName'), bp = $('brandPort');
     if (name === 'shelf' || name === 'profile') {
@@ -253,6 +257,9 @@
       bp.textContent = SITE;
     }
     window.scrollTo(0, 0);
+    // 品牌名/顶栏行数会随视图变化（阅读视图隐藏顶栏，详情页换成长书名会再换行），
+    // 量完再同步一次给公告小窗定位
+    try { syncTopbarHeight(); } catch (e) {}
   }
 
   /* ---------- 真实路径路由（域名子页） ----------
@@ -380,7 +387,270 @@
     syncAdminUI();   // 视图渲染后按当前作品重算「编辑作品」入口显隐
   }
 
-  /* ---------- 详情 + 目录 ---------- */
+  /* ---------- 顶栏搜索 ----------
+     数据全部来自服务端 /api/search（searchindex.py）：它已经按「短篇集逐篇 /
+     长书整章」切好索引，并把命中摘要与高亮区间算好了。
+
+     为什么摘要不在前端算：正文进 DOM 前必须过 escapeHtml，如果前端拿原始关键词
+     在「已转义的字符串」上做 replace，关键词里带 & < 时会把 <mark> 插进 &amp;
+     中间，得到 &<mark>amp</mark>。所以高亮区间由服务端按纯文本下标给出，这里
+     只做「按区间切片 → 逐段转义 → 拼接」，不碰字符串匹配。
+
+     交互约定：
+       - 输入防抖 220ms；不足 1 个字符直接收起浮窗（中文单字也是有效查询）
+       - ↑↓ 在结果间移动，Enter 打开，Esc 关闭
+       - 点结果：作品级 → 详情页；章节级 → 直接翻开该章（短篇集里就是那一篇） */
+  const SEARCH_DEBOUNCE = 220;
+  const searchState = {
+    q: '', items: [], active: -1, seq: 0, timer: null, open: false, loading: false,
+  };
+
+  function searchEls() {
+    return {
+      input: $('searchInput'), clear: $('searchClear'), panel: $('searchPanel'),
+      list: $('searchList'), meta: $('searchMeta'), label: $('searchLabel'),
+      foot: $('searchFoot'), veil: $('searchVeil'),
+    };
+  }
+
+  // 把「纯文本 + 高亮区间」变成安全的 HTML：区间之外的片段照样转义
+  function highlight(text, hits) {
+    const s = String(text == null ? '' : text);
+    const spans = Array.isArray(hits) ? hits : [];
+    if (!spans.length) return html(s);
+    let out = '', at = 0;
+    for (let i = 0; i < spans.length; i += 1) {
+      const a = Math.max(0, Math.min(s.length, Number(spans[i][0]) || 0));
+      const b = Math.max(a, Math.min(s.length, Number(spans[i][1]) || 0));
+      if (b <= at) continue;                 // 与前一段重叠：跳过，避免嵌套 mark
+      const from = Math.max(a, at);
+      out += html(s.slice(at, from));
+      out += '<mark>' + html(s.slice(from, b)) + '</mark>';
+      at = b;
+    }
+    out += html(s.slice(at));
+    return out;
+  }
+
+  function searchItemHTML(it, i) {
+    const isChapter = it.kind === 'chapter';
+    const kindTxt = isChapter ? '章节' : '作品';
+    /* 封面缩略图：作品与章节共用同一套 coverStyle / coverCrestHTML，三种 cover 形态都能渲染。
+       已导入封面对应的作品**不叠标题**——缩略图只有 44×62，图上本来就带书名，
+       再压一层 8.5px 小字只会让两行字互相糊住（实测 Flore、「夜」是夕的推 都是这样）。
+       只有纯渐变封面（没有图片）才把书名铺上去，否则缩略图就是一块空颜色。 */
+    const coverCfg = it.cover || {};
+    const hasImg = coverCfg.kind === 'image' && !!coverCfg.image;
+    const crestCfg = hasImg
+      ? Object.assign({}, coverCfg, { label: '' })          // label='' → coverCrestHTML 移除标题节点
+      : { title: it.part || it.title || '' };
+    const cover = `<div class="sr-cover"${coverStyle({ cover: coverCfg })}>${
+      coverCrestHTML(hasImg ? { cover: crestCfg, title: '' } : { cover: {}, title: crestCfg.title })}</div>`;
+    const part = (isChapter && it.part)
+      ? `<div class="sr-part">${highlight(it.part, it.hits)}</div>` : '';
+    const snip = it.snippet ? `<div class="sr-snip">${highlight(it.snippet, it.hits)}</div>` : '';
+    const author = it.author ? `<div class="sr-author">${html(it.author)}</div>` : '';
+    return `<button type="button" class="sr-item${i === searchState.active ? ' is-active' : ''}"
+        role="option" aria-selected="${i === searchState.active ? 'true' : 'false'}"
+        data-idx="${i}" data-wid="${attr(it.workId)}" data-ci="${attr(it.chapterIndex == null ? '' : it.chapterIndex)}">
+        ${cover}
+        <div class="sr-body">
+          <div class="sr-top">
+            <span class="sr-title">${highlight(it.title, it.hits)}</span>
+            <span class="sr-kind">${kindTxt}</span>
+          </div>
+          ${part}${snip}${author}
+        </div>
+      </button>`;
+  }
+
+  function renderSearchPanel() {
+    const { list, meta, label, foot, panel, veil } = searchEls();
+    if (!list) return;
+    const items = searchState.items;
+    const q = searchState.q;
+    panel.hidden = false;
+    veil.hidden = false;
+    searchState.open = true;
+
+    label.textContent = q ? '搜索' : '搜索';
+    if (searchState.loading) {
+      meta.textContent = '检索中…';
+    } else if (!q) {
+      meta.textContent = '';
+    } else {
+      const total = searchState.total || 0;
+      meta.textContent = total ? ('共 ' + total + ' 条') : '无结果';
+    }
+
+    if (!q) {
+      list.innerHTML = `<div class="sp-empty">输入书名、笔名或任意一段文字。<br>
+        短篇合集里的单篇也能单独搜到 —— 例如 <b>死河</b>、<b>巧克力</b>。</div>`;
+      foot.hidden = true;
+      return;
+    }
+    if (!items.length) {
+      const isFuzzy = searchState.mode === 'fuzzy';
+      list.innerHTML = searchState.loading
+        ? `<div class="sp-empty">正在检索…</div>`
+        : `<div class="sp-empty">没有找到与 <b>${html(q)}</b> 相关的内容。<br>
+            试试更短的关键词，或者只搜一个篇名。</div>`;
+      foot.hidden = true;
+      return;
+    }
+    list.innerHTML = items.map(searchItemHTML).join('');
+    const more = (searchState.total || 0) > items.length;
+    foot.hidden = false;
+    foot.innerHTML = `<span class="sp-more">${more ? ('还有 ' + (searchState.total - items.length) + ' 条未显示')
+      : '已显示全部结果'}</span>
+      <span class="sp-keys"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开 · <kbd>Esc</kbd> 关闭</span>`;
+  }
+
+  function closeSearch() {
+    const { panel, veil, input } = searchEls();
+    if (panel) panel.hidden = true;
+    if (veil) veil.hidden = true;
+    searchState.open = false;
+    searchState.active = -1;
+    if (input) input.setAttribute('aria-expanded', 'false');
+  }
+
+  function setSearchActive(i) {
+    const items = searchState.items;
+    if (!items.length) { searchState.active = -1; return; }
+    const n = items.length;
+    searchState.active = ((i % n) + n) % n;      // 循环
+    const { list } = searchEls();
+    if (!list) return;
+    list.querySelectorAll('.sr-item').forEach((el, k) => {
+      const on = k === searchState.active;
+      el.classList.toggle('is-active', on);
+      el.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on && el.scrollIntoView) {
+        // 只滚列表自身，别用 nearest 把整页也带走
+        const top = el.offsetTop, bot = top + el.offsetHeight;
+        if (top < list.scrollTop) list.scrollTop = top;
+        else if (bot > list.scrollTop + list.clientHeight) list.scrollTop = bot - list.clientHeight;
+      }
+    });
+  }
+
+  // 打开某条结果：章节级直接翻到该章，作品级进详情页
+  function openSearchResult(it) {
+    if (!it) return;
+    closeSearch();
+    if (it.kind === 'chapter' && it.chapterIndex != null) {
+      window.Reader.openWorkAt(it.workId, it.chapterIndex);
+    } else {
+      window.Reader.goDetail(it.workId);
+    }
+  }
+
+  async function runSearch(q) {
+    const seq = ++searchState.seq;
+    searchState.q = q;
+    searchState.loading = true;
+    searchState.active = -1;
+    if (!q) {
+      searchState.items = [];
+      searchState.total = 0;
+      searchState.mode = 'empty';
+      searchState.loading = false;
+      renderSearchPanel();
+      return;
+    }
+    renderSearchPanel();          // 先把「检索中…」显示出来，别让面板停在旧结果上
+    const res = await SKD.search(q);
+    if (seq !== searchState.seq) return;   // 已发出更新的查询，丢弃这次的回包
+    searchState.loading = false;
+    if (!res || !res.ok) {
+      searchState.items = [];
+      searchState.total = 0;
+      const msg = (res && res.error) || '搜索暂时不可用';
+      const { list, meta, foot, panel, veil } = searchEls();
+      panel.hidden = false; veil.hidden = false;
+      meta.textContent = '';
+      list.innerHTML = `<div class="sp-empty">${html(msg)}</div>`;
+      foot.hidden = true;
+      return;
+    }
+    searchState.items = Array.isArray(res.results) ? res.results : [];
+    searchState.total = Number(res.total) || 0;
+    searchState.mode = res.mode || 'exact';
+    if (searchState.items.length) searchState.active = 0;
+    renderSearchPanel();
+    if (searchState.items.length) setSearchActive(0);
+  }
+
+  function onSearchInput() {
+    const { input, clear } = searchEls();
+    if (!input) return;
+    const q = input.value.trim();
+    if (clear) clear.hidden = !q;
+    clearTimeout(searchState.timer);
+    searchState.timer = setTimeout(() => { runSearch(q); }, SEARCH_DEBOUNCE);
+  }
+
+  function clearSearchInput() {
+    const { input, clear } = searchEls();
+    if (input) { input.value = ''; input.focus(); }
+    if (clear) clear.hidden = true;
+    clearTimeout(searchState.timer);
+    runSearch('');
+  }
+
+  function initSearch() {
+    const { input, clear, list, veil } = searchEls();
+    if (!input) return;
+    input.setAttribute('aria-controls', 'searchPanel');
+    input.setAttribute('aria-expanded', 'false');
+
+    input.addEventListener('input', onSearchInput);
+    input.addEventListener('focus', () => {
+      // 已有查询词时重新展开（点回输入框不该丢掉上次结果）
+      if (input.value.trim()) {
+        if (!searchState.items.length) runSearch(input.value.trim());
+        else renderSearchPanel();
+      }
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeSearch(); input.blur(); return; }
+      if (!searchState.open) {
+        if (e.key === 'Enter' && input.value.trim()) { runSearch(input.value.trim()); }
+        return;
+      }
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSearchActive(searchState.active + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setSearchActive(searchState.active - 1); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (searchState.active >= 0) openSearchResult(searchState.items[searchState.active]);
+        else if (searchState.items.length) openSearchResult(searchState.items[0]);
+      }
+    });
+    if (clear) clear.addEventListener('click', clearSearchInput);
+    if (list) {
+      list.addEventListener('click', e => {
+        const el = e.target.closest ? e.target.closest('.sr-item') : null;
+        if (!el) return;
+        const i = parseInt(el.dataset.idx, 10);
+        openSearchResult(searchState.items[i]);
+      });
+      // mousemove 而不是 mouseover：滚动经过时不该抢走键盘选择
+      list.addEventListener('mousemove', e => {
+        const el = e.target.closest ? e.target.closest('.sr-item') : null;
+        if (!el) return;
+        const i = parseInt(el.dataset.idx, 10);
+        if (i !== searchState.active) setSearchActive(i);
+      });
+    }
+    if (veil) veil.addEventListener('click', closeSearch);
+    // 切视图时收起（否则浮窗会盖在阅读器上）
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && searchState.open) closeSearch();
+    });
+  }
+
+
   // 站级默认标志语：仅在作品完全没有 slogan 字段时兜底，不再借用任何单本作品的书摘
   const DEFAULT_SLOGAN = '「每一个故事，都值得被读完。」';
 
@@ -413,6 +683,17 @@
     if (btn.style.display === 'none') { lab.classList.remove('is-overflow'); return; }
     lab.classList.remove('is-overflow');   // 先去掉遮罩再量真实宽度
     if (lab.scrollWidth > lab.clientWidth + 1) lab.classList.add('is-overflow');
+  }
+
+  /* 把顶栏实际高度写进 --topbar-h。
+     公告小窗是 position: fixed，靠一个硬编码的 top 值避让顶栏；顶栏在窄屏会
+     换行、在作品页还会因为长书名再高一档，硬编码值就会让小窗压住内容。
+     这里量一次真实高度交给 CSS，比在小窗那边猜数字可靠。 */
+  function syncTopbarHeight() {
+    const tb = $('mainTopbar');
+    const h = tb ? Math.round(tb.getBoundingClientRect().height) : 0;
+    if (!h) return;
+    document.documentElement.style.setProperty('--topbar-h', h + 'px');
   }
 
   function renderDetail(workId) {
@@ -2448,7 +2729,11 @@
     // 个人主页 / 作者主页
     openProfile, goAuthor: openAuthor, pfTab, pfExpand,
     openPfPick, closePfPick, pfPickToggle, pfPickMove, savePfPick,
-    openDashboard, closeDashboard, loadDashboard
+    openDashboard, closeDashboard, loadDashboard,
+    // 顶栏搜索
+    openSearch() { const i = searchEls().input; if (i) { i.focus(); i.select(); } },
+    closeSearch,
+    runSearch(q) { const i = searchEls().input; if (i) i.value = q == null ? i.value : q; return runSearch(i ? i.value.trim() : ''); }
   };
 
   /* 兼容旧数据：早期 skd_progress 存的是全局数字（非按作品），
@@ -2596,6 +2881,15 @@
     if (annEd) annEd.addEventListener('paste', onAnnPaste);
     // 「继续阅读」按钮：窗口尺寸变化后重新判定是否溢出（是否显示末尾淡出）
     window.addEventListener('resize', () => { try { fitContinueBtn(); } catch (e) {} });
+    // 顶栏高度变化（换行、长书名、账号按钮出现）时重算公告小窗的避让位置
+    window.addEventListener('resize', () => { try { syncTopbarHeight(); } catch (e) {} });
+    if (window.ResizeObserver) {
+      try {
+        new ResizeObserver(() => { try { syncTopbarHeight(); } catch (e) {} })
+          .observe($('mainTopbar'));
+      } catch (e) {}
+    }
+    try { syncTopbarHeight(); } catch (e) {}
     // 公告图片：本地选图 → data URI 插入（保存时服务端解码为静态文件）
     const annImgFile = document.getElementById('annImgFile');
     if (annImgFile) annImgFile.addEventListener('change', onAnnImgFile);
@@ -2616,6 +2910,8 @@
     if (fReset) fReset.addEventListener('click', () => {
       filterAuthor = 'all'; filterStatus = 'all'; filterSort = 'default'; renderShelf();
     });
+
+    initSearch();   // 顶栏搜索：输入防抖 / 键盘导航 / 结果浮窗
 
     // 滚动进度
     window.addEventListener('scroll', () => {

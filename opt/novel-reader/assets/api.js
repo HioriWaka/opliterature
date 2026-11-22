@@ -285,11 +285,25 @@ window.SKD = (function () {
     } catch (e) { return false; }
   }
 
+  // 站内搜索：作品级（书名/作者/简介）+ 章节级（短篇集里的单篇）。
+  // 服务端把命中摘要与高亮区间算好下发（snippet + hits），前端不做文本检索，
+  // 免得在转义后的 HTML 实体中间插入 <mark>。限流 90 次/分，超了返回 429 + error。
+  async function search(q) {
+    try {
+      const r = await fetch(API + '/search?q=' + encodeURIComponent(q), { cache: 'no-store' });
+      const d = await r.json().catch(() => null);
+      if (!r.ok) {
+        return Object.assign({ ok: false, status: r.status }, d || {});
+      }
+      return Object.assign({ ok: true, status: r.status }, d || {});
+    } catch (e) { return { ok: false, status: 0 }; }
+  }
+
   return {
     me, register, login, logout, adminAccounts, setAccountRole, agreement, acceptAgreement,
     authorRequest, authorRequests, authorApprove, profileFeatured, authorProfile,
     getData, getDataVersion, getComments, getContent, saveWork, deleteWork, saveData,
-    rateWork, clearRating, dashboard,
+    rateWork, clearRating, dashboard, search,
     addComment, delComment
   };
 })();

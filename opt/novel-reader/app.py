@@ -932,9 +932,11 @@ def api_me():
                         "agreement": None, "agreement_version": ver, "agreement_ok": True,
                         "created_at": None, "profile": {"featured": []}})
     a = load_accounts().get(u) or {}
+    # author_request 已随「笔名自助设置」下线（见 api_author_name）：字段保留返回
+    # 兼容旧前端，但恒为 None——历史待审数据不再有审批入口，直接当作不存在。
     return jsonify({"username": u, "role": a.get("role", "regular"),
                     "uid": str(a.get("uid") or ""),
-                    "author": a.get("author"), "author_request": a.get("author_request"),
+                    "author": a.get("author"), "author_request": None,
                     "allWorks": bool(a.get("allWorks")),
                     "agreement": a.get("agreement"), "agreement_version": ver,
                     "agreement_ok": agreement_accepted(a),
@@ -990,7 +992,8 @@ def api_admin_accounts():
              "uid": str(a.get("uid") or ""),
              "created_at": a.get("created_at", ""),
              "author": a.get("author"),
-             "author_request": a.get("author_request"),
+             # 笔名改为自助设置后不再有待审状态，字段保留是为兼容旧前端模板
+             "author_request": None,
              "allWorks": bool(a.get("allWorks")),
              "agreement": a.get("agreement"),
              "agreement_ok": agreement_accepted(a)} for un, a in acc.items()]
@@ -1044,83 +1047,107 @@ def api_admin_account_role():
 
 
 
-@app.route("/api/author-request", methods=["POST"])
-def api_author_request():
-    # 认证管理员申请关联作者身份（笔名），由初始管理员审批
-    if current_role() != "certified":
-        return jsonify({"ok": False, "error": "forbidden"}), 403
+# ---------- 作者笔名：认证管理员自助设置，不再经初始管理员二次审批 ----------
+# 三条约束都是被现有实现逼出来的，不是多余的客气：
+#  * 笔名必须全局唯一。作品归属判定（can_edit_work）是拿作品的 author 字段和
+#    账号的 author 做字符串比较，两个账号共用一个笔名就能互相编辑作品；
+#  * 改名必须连带把该笔名下的作品一起改挂。只改账号字段的话，那些作品会立刻
+#    变成「无人认领」——只有初始管理员还能动，而旧笔名一旦被别人取走，这些书
+#    就连人带书划给了对方；
+#  * 反方向也要堵：站内已有作品挂在这个笔名下、却没有任何账号认领时，拒绝别人
+#    取这个名字，否则「随手填个笔名」就成了接管他人作品的通道。
+PEN_MAX_LEN = 32
+
+
+def normalize_pen(raw):
+    """笔名归一化：去首尾空白、把内部连续空白压成一个空格；非法返回空串。
+
+    中间的空格保留——「火星 运河」这类带空格的名字是合法笔名，不该被粘起来。
+    """
+    s = re.sub(r"\s+", " ", str(raw or "")).strip()
+    if not s or len(s) > PEN_MAX_LEN:
+        return ""
+    return s
+
+
+def pen_owner(acc, pen, exclude=None):
+    """返回占有该笔名的账号名；没人占用返回 None。大小写不敏感。
+
+    不区分大小写是因为账号列表里「Saruma」和「saruma」看起来就是两个人，
+    允许并存只会让人分不清哪本书归谁。
+    """
+    low = str(pen or "").strip().lower()
+    if not low:
+        return None
+    for un, a in (acc or {}).items():
+        if un == exclude or not isinstance(a, dict):
+            continue
+        if str(a.get("author") or "").strip().lower() == low:
+            return un
+    return None
+
+
+@app.route("/api/author-name", methods=["POST"])
+def api_author_name():
+    """认证管理员设置 / 修改自己的笔名：立即生效。
+
+    改名会把该笔名下已发布的作品一并改挂到新笔名（理由见上方注释）。
+    返回 {ok, author, previous, renamed}，renamed 是跟着改名的作品数。
+    """
+    u = current_user()
+    role = current_role()
+    if not u or role not in ("initial", "certified"):
+        return jsonify({"ok": False, "error": "只有认证管理员以上才能设置笔名"}), 403
     try:
         body = request.get_json(force=True, silent=True) or {}
     except Exception:
         body = {}
-    pen = (body.get("penName") or "").strip()
-    if not pen or len(pen) > 32:
+    pen = normalize_pen(body.get("penName"))
+    if not pen:
         return jsonify({"ok": False, "error": "笔名需为1-32位"}), 400
     with LOCK:
         acc = load_accounts()
-        u = current_user()
-        if acc[u].get("author"):
-            return jsonify({"ok": False, "error": "已是作者"}), 400
-        acc[u]["author_request"] = {
-            "penName": pen,
-            "requested_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
+        a = acc.get(u)
+        if not isinstance(a, dict):
+            return jsonify({"ok": False, "error": "no account"}), 404
+        other = pen_owner(acc, pen, exclude=u)
+        if other:
+            return jsonify({"ok": False,
+                            "error": "笔名「%s」已被账号 %s 占用" % (pen, other)}), 409
+        old_pen = str(a.get("author") or "").strip()
+        # 只改大小写也算改名：作品里的 author 是原样字符串，不对齐会让归属判定失效
+        changing = (old_pen != pen)
+        # 接手一个「有书无人认领」的笔名等于顺手接管别人的作品，挡住。
+        # 例外：那些作品全是本人创建的——这种情况本就是自己的笔名掉了绑定
+        # （历史数据里 author 写在作品上、账号上还没填），拦下来只会让人卡死。
+        if changing and old_pen.lower() != pen.lower():
+            orphans = [w for w in read_novel_data().get("works", [])
+                       if isinstance(w, dict)
+                       and str(w.get("author") or "").strip().lower() == pen.lower()
+                       and str(w.get("creator") or "") != u]
+            if orphans:
+                return jsonify({"ok": False,
+                                "error": "笔名「%s」下有 %d 部作品没有归属账号，请联系初始管理员先处理"
+                                         % (pen, len(orphans))}), 409
+        a["author"] = pen
+        a["author_updated_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        a.pop("author_request", None)      # 旧模型的待审字段，遇到就清掉
+        acc[u] = a
         save_accounts(acc)
-    return jsonify({"ok": True, "author_request": acc[u]["author_request"]})
-
-
-@app.route("/api/author-requests", methods=["GET"])
-def api_author_requests():
-    # 初始管理员专用：列出待审批的作者身份申请
-    if current_role() != "initial":
-        return jsonify({"ok": False, "error": "forbidden"}), 403
-    acc = load_accounts()
-    rows = [{"username": un, "penName": a.get("author_request", {}).get("penName", ""),
-             "requested_at": a.get("author_request", {}).get("requested_at", "")}
-            for un, a in acc.items() if a.get("author_request")]
-    return jsonify({"ok": True, "requests": rows})
-
-
-@app.route("/api/author-approve", methods=["POST"])
-def api_author_approve():
-    # 初始管理员专用：批准/驳回作者身份申请
-    if current_role() != "initial":
-        return jsonify({"ok": False, "error": "forbidden"}), 403
-    try:
-        body = request.get_json(force=True, silent=True) or {}
-    except Exception:
-        body = {}
-    operator = current_user()
-    target = (body.get("target") or "").strip()
-    action = body.get("action", "")
-    if not target or target == operator:
-        return jsonify({"ok": False, "error": "bad target"}), 400
-    if action not in ("approve", "reject"):
-        return jsonify({"ok": False, "error": "bad action"}), 400
-    with LOCK:
-        acc = load_accounts()
-        if target not in acc:
-            return jsonify({"ok": False, "error": "no such account"}), 404
-        req = acc[target].get("author_request")
-        if not req:
-            return jsonify({"ok": False, "error": "no pending request"}), 400
-        if action == "approve":
-            pen = (req.get("penName") or "").strip()
-            if not pen:
-                return jsonify({"ok": False, "error": "申请里的笔名为空"}), 400
-            # 笔名是作品归属的唯一凭据（can_edit_work 按 author 字符串比对），
-            # 必须全局唯一：否则两个账号可申请同一个笔名，随后能互相编辑作品。
-            for other, oa in acc.items():
-                if other != target and (oa.get("author") or "").strip() == pen:
-                    return jsonify({"ok": False,
-                                    "error": "笔名「%s」已被账号 %s 占用" % (pen, other)}), 409
-            acc[target]["author"] = pen
-        acc[target].pop("author_request", None)
-        save_accounts(acc)
-    return jsonify({"ok": True, "accounts": [
-        {"username": un, "role": a.get("role", "regular"),
-         "author": a.get("author"), "author_request": a.get("author_request")}
-        for un, a in acc.items()]})
+        renamed = 0
+        if changing and old_pen:
+            d = read_novel_data()
+            hit = False
+            for w in d.get("works", []):
+                if not isinstance(w, dict):
+                    continue
+                if str(w.get("author") or "").strip() == old_pen:
+                    w["author"] = pen
+                    hit = True
+                    renamed += 1
+            if hit:
+                write_novel_data(d)   # 整份传回：announcement 等顶层字段原样保留
+    return jsonify({"ok": True, "author": pen, "previous": old_pen, "renamed": renamed})
 
 
 @app.route("/api/profile-featured", methods=["POST"])

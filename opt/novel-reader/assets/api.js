@@ -102,33 +102,19 @@ window.SKD = (function () {
       return await r.json().catch(() => ({ ok: false }));
     } catch (e) { return { ok: false }; }
   }
-  // 初始管理员：授予 / 撤销某认证管理员的「全部作品编辑权」（无视作者归属锁）
-  // 认证管理员申请关联作者身份（笔名），由初始管理员审批
-  async function authorRequest(penName) {
+  // 认证管理员：设置 / 修改自己的作者笔名（立即生效，不再经初始管理员审批）
+  // 服务端会把该笔名下已发布的作品一并改挂到新笔名，并在笔名冲突时返回 409。
+  async function setAuthorName(penName) {
     try {
-      const r = await fetch(API + '/author-request', {
+      const r = await fetch(API + '/author-name', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ penName })
       });
-      return await r.json().catch(() => ({ ok: false }));
-    } catch (e) { return { ok: false }; }
-  }
-  // 初始管理员：列出待审批的作者身份申请
-  async function authorRequests() {
-    try {
-      const r = await fetch(API + '/author-requests', { cache: 'no-store' });
-      return await r.json().catch(() => ({ ok: false }));
-    } catch (e) { return { ok: false }; }
-  }
-  // 初始管理员：批准 / 驳回作者身份申请
-  async function authorApprove(target, action) {
-    try {
-      const r = await fetch(API + '/author-approve', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target, action })
-      });
-      return await r.json().catch(() => ({ ok: false }));
-    } catch (e) { return { ok: false }; }
+      const d = await r.json().catch(() => ({}));
+      if (!d || typeof d !== 'object') return { ok: false, status: r.status };
+      d.status = r.status;
+      return d;
+    } catch (e) { return { ok: false, status: 0 }; }
   }
   // 作者主页「作品罗列」：作者本人保存优先展示的作品（最多 3 部，顺序即展示顺序）
   async function profileFeatured(ids) {
@@ -305,7 +291,7 @@ window.SKD = (function () {
 
   return {
     me, register, login, logout, adminAccounts, setAccountRole, agreement, acceptAgreement,
-    authorRequest, authorRequests, authorApprove, profileFeatured, authorProfile,
+    setAuthorName, profileFeatured, authorProfile,
     getData, getDataVersion, getComments, getContent, saveWork, deleteWork, saveData,
     rateWork, clearRating, dashboard, search,
     addComment, delComment

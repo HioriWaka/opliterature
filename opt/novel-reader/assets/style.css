@@ -116,6 +116,17 @@ img { display: block; max-width: 100%; }
 .acct-search-clear:hover { background: var(--line-strong); color: var(--ink); }
 .acct-search-clear svg { width: 10px; height: 10px; }
 .acct-search-clear[hidden] { display: none; }
+/* 「作者笔名」输入行：.modal-input 自带 letter-spacing:3px 与居中，那是给验证码用的，
+   拿来输笔名会「青 梧」这样被拉开还把文字居中，所以这里覆盖回正常输入的样子。 */
+.pen-row { display: flex; gap: 8px; align-items: center; }
+.pen-input {
+  flex: 1 1 auto; min-width: 0; width: auto; font-family: var(--sans); font-size: 14px;
+  letter-spacing: 0; text-align: left; padding: 9px 12px; border: 1px solid var(--line);
+  border-radius: 10px; outline: none; color: var(--ink); background: var(--bg-soft);
+  transition: border-color .2s ease;
+}
+.pen-input:focus { border-color: var(--accent); }
+.pen-save { flex: 0 0 auto; white-space: nowrap; }
 .device-list { margin: 6px 0 4px; max-height: 56vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .device-loading { color: var(--ink-3); font-size: 13px; padding: 14px 2px; text-align: center; }
 .device-row {
@@ -749,6 +760,8 @@ img { display: block; max-width: 100%; }
   .device-mgr-modal { max-width: 95vw; }
   .acct-search { height: 32px; }
   .acct-search-input { font-size: 16px; }   /* 16px：iOS 聚焦时不会自动放大页面 */
+  .pen-input { font-size: 16px; }           /* 同上，笔名输入框也是 text input */
+  .pen-save { padding-left: 12px; padding-right: 12px; }
   .dev-id { font-size: 11px; }
   .dev-meta { font-size: 11px; }
   .dev-note { font-size: 11px; padding: 5px 8px; }

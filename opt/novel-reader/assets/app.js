@@ -1773,7 +1773,6 @@
         box.innerHTML = '<div class="device-loading">' + (q ? '没有匹配的账号' : '暂无账号') + '</div>';
         return;
       }
-      const isInitial = AUTH.role === 'initial';
       box.innerHTML = rows.map(r => {
         const role = r.role || 'regular';
         const badgeClass = role === 'initial' ? 'init' : role === 'certified' ? 'cert' : 'normal';
@@ -1788,19 +1787,10 @@
             actionBtn += '<button class="dev-act grant" onclick="Reader.openRoleConfirm(\'' + escapeHtml(r.username) + '\',\'grant\')">授权</button>';
           }
         }
-        // 作者身份待认证：初始管理员可批准 / 驳回（同样先弹确认窗）
-        // author_request 现为对象 { penName, requested_at }，兼容旧的纯字符串写法
-        const reqPen = (r.author_request
-          ? (typeof r.author_request === 'string' ? r.author_request : (r.author_request.penName || ''))
-          : '');
-        let reqBtn = '';
-        if (isInitial && reqPen) {
-          reqBtn += '<button class="dev-act grant" onclick="Reader.openAuthorConfirm(\'' + escapeHtml(r.username) + '\',\'approve\')">认证笔名</button>';
-          reqBtn += '<button class="dev-act revoke" onclick="Reader.openAuthorConfirm(\'' + escapeHtml(r.username) + '\',\'reject\')">驳回</button>';
-        }
+        // 笔名改为认证管理员自助设置后，初始管理员这边不再有「认证笔名 / 驳回」这一步。
         const authorMeta = r.author
           ? '笔名：' + escapeHtml(r.author)
-          : (reqPen ? '申请笔名：' + escapeHtml(reqPen) + '（待认证）' : '未关联作者');
+          : '未关联作者';
         // 创作者协议签署状态（仅对有编辑权限的角色展示）
         const agVer = (r.agreement && r.agreement.version) ? String(r.agreement.version) : '';
         const agreeMeta = (role === 'initial' || role === 'certified')
@@ -1811,7 +1801,7 @@
         return '<div class="device-row">' +
           '<div class="dev-main"><div class="dev-id">' + escapeHtml(r.username) + ' <span class="dev-badge ' + badgeClass + '">' + (ROLE_LABEL[role] || role) + '</span></div>' +
           '<div class="dev-meta">' + (r.uid ? 'UID ' + escapeHtml(r.uid) + ' · ' : '') + '注册 ' + escapeHtml(r.created_at || '-') + ' · ' + authorMeta + agreeMeta + '</div></div>' +
-          '<div class="dev-act-wrap">' + actionBtn + reqBtn + '</div>' +
+          '<div class="dev-act-wrap">' + actionBtn + '</div>' +
           '</div>';
       }).join('');
     } catch (e) {
@@ -1832,34 +1822,51 @@
       alert('网络错误，请重试');
     }
   }
-  // 认证管理员：申请关联作者身份（笔名），由初始管理员审批
-  async function requestAuthor() {
+  // 认证管理员：设置 / 修改自己的作者笔名（立即生效，不再经初始管理员审批）
+  async function saveAuthorName() {
     const input = $('authorPenName');
     const status = $('authorApplyStatus');
     const pen = (input && input.value || '').trim();
     if (!pen) { if (status) status.textContent = '请输入笔名'; return; }
-    if (!status) return;
-    status.textContent = '提交中…';
-    const res = await SKD.authorRequest(pen);
+    if (status) status.textContent = '保存中…';
+    const res = await SKD.setAuthorName(pen);
     if (res && res.ok) {
-      status.textContent = '已提交申请，等待初始管理员认证 ✓';
       if (input) input.value = '';
-      await SKD.me();   // 刷新本地 author_request 状态
+      await SKD.me();                 // 刷新本地 AUTH.author
+      // 笔名是写权限的一部分（isWriter 要求 certified && author），所以必须重算 ADMIN，
+      // 否则书架上的「新建作品」卡片要等下一次刷新才出现。
+      ADMIN = canWriteSite();
+      await refreshWorks();           // 改名会连带改挂作品，目录需要重拉
       renderAuthorApply();
-    } else {
-      status.textContent = '提交失败：' + ((res && res.error) || '未知错误');
+      syncAdminUI();
+      if (status) {
+        status.textContent = (res.renamed
+          ? '已改名为「' + res.author + '」，' + res.renamed + ' 部作品已一并改挂 ✓'
+          : '已保存笔名「' + res.author + '」 ✓');
+      }
+    } else if (status) {
+      status.textContent = '保存失败：' + ((res && res.error) || '未知错误');
     }
   }
-  // 初始管理员：批准 / 驳回作者身份申请
-  async function approveAuthor(target, action) {
-    const res = await SKD.authorApprove(target, action);
-    if (res && res.ok) { renderAccountList(); }
-    else { alert('操作失败：' + ((res && res.error) || '未知错误')); }
+  // 笔名改名会让一批作品的 author 字段变化，目录必须重拉一次；
+  // 否则书架筛选、作者主页、编辑权限判定都还指着旧笔名。
+  async function refreshWorks() {
+    const d = await SKD.getData();
+    if (!d) return;
+    window.NOVEL_DATA = d;
+    RAW = d;
+    AUTH_IDENTITIES = d.authorIdentities || [];
+    const keepId = D && D.id;
+    rebuildWorks();
+    if (keepId) { const nd = WORKS.find(w => w.id === keepId); if (nd) D = nd; }
+    if (currentPath() === '/' || /^\/shelf/.test(currentPath())) renderShelf();
+    if (D && D.id && $('view-detail').classList.contains('active')) renderDetail(D.id);
   }
   /* ---------- 账号管理操作确认窗 ----------
-     初始管理员执行「授权 / 撤销认证管理员」「认证 / 驳回笔名」前，先弹出独立确认窗口，
-     避免误触。confirmRoleAction 统一派发到实际处理函数。 */
-  let pendingRoleOp = null;   // { target, action, kind: 'role' | 'author' }
+     初始管理员执行「授权 / 撤销认证管理员」「授予 / 收回全部作品权」前，先弹出
+     独立确认窗口，避免误触。confirmRoleAction 统一派发到实际处理函数。
+     笔名已改为认证管理员自助设置，这里不再有「认证 / 驳回笔名」的分支。 */
+  let pendingRoleOp = null;   // { target, action }
   /* 确认框挂在账号管理之上（CSS z-index:210），所以它自己的关闭行为必须完整：
      点遮罩空白、按 Esc 都要能退回去，否则用户会被困在一层既看不见列表、
      又关不掉的浮层里。 */
@@ -1887,7 +1894,7 @@
     $('roleConfirmMsg').innerHTML = '确认将用户「<b>' + escapeHtml(target) + '</b>」'
       + (grant ? '授予「认证管理员」权限吗？' : '的「认证管理员」权限撤销吗？')
       + '<br><span style="font-size:12px;color:var(--ink-3)">'
-      + (grant ? '授权后该用户可提交笔名申请，并编辑本人笔名下的作品。'
+      + (grant ? '授权后该用户可自行设置笔名，并编辑本人笔名下的作品。'
                : revokeAll ? '收回后该用户只能编辑本人创建或本人笔名下的作品。'
                : grantAll ? '授权后该用户可编辑、删除站点内任意作者的作品，请谨慎操作。'
                : '撤销后该用户降为普通用户，仅能在本机编辑。')
@@ -1898,18 +1905,6 @@
     // 键盘用户直接落在确认键上，回车即可；焦点也不会落到背后的账号列表里
     if (ok) { try { ok.focus(); } catch (err) {} }
   }
-  function openAuthorConfirm(target, action) {
-    pendingRoleOp = { target, action, kind: 'author' };
-    const approve = action === 'approve';
-    $('roleConfirmTitle').textContent = approve ? '认证作者笔名' : '驳回笔名申请';
-    $('roleConfirmMsg').innerHTML = '确认' + (approve ? '认证' : '驳回') + '用户「<b>' + escapeHtml(target) + '</b>」的'
-      + (approve ? '笔名申请吗？<br><span style="font-size:12px;color:var(--ink-3)">认证后该用户新建的作品将自动归属其笔名展示。</span>'
-                 : '笔名申请吗？');
-    const ok = $('roleConfirmOk');
-    if (ok) ok.textContent = approve ? '确认认证' : '确认驳回';
-    $('roleConfirmMask').style.display = 'flex';
-    if (ok) { try { ok.focus(); } catch (err) {} }
-  }
   function closeRoleConfirm() {
     pendingRoleOp = null;
     $('roleConfirmMask').style.display = 'none';
@@ -1918,28 +1913,24 @@
     const op = pendingRoleOp;
     closeRoleConfirm();
     if (!op) return;
-    if (op.kind === 'role') { await setAccountRole(op.target, op.action); }
-    else { await approveAuthor(op.target, op.action); }
+    await setAccountRole(op.target, op.action);
   }
-  // 渲染认证管理员的「关联作者身份」面板（按本地 AUTH.author / author_request 状态切换）
+  // 渲染认证管理员的「作者笔名」面板：笔名可随时自行修改，改完立即生效
   function renderAuthorApply() {
     const status = $('authorApplyStatus');
     const input = $('authorPenName');
     const submit = $('authorApplySubmit');
     if (!status) return;
-    const reqPen = (AUTH.author_request && AUTH.author_request.penName) || '';
     if (AUTH.author) {
-      status.innerHTML = '已关联作者身份：<b>' + escapeHtml(AUTH.author) + '</b>（你新建的作品将归属此笔名展示）';
-      if (input) input.style.display = 'none';
-      if (submit) submit.style.display = 'none';
-    } else if (reqPen) {
-      status.textContent = '申请已提交：笔名「' + reqPen + '」，等待初始管理员认证…';
-      if (input) input.style.display = 'none';
-      if (submit) submit.style.display = 'none';
+      status.innerHTML = '当前笔名：<b>' + escapeHtml(AUTH.author) + '</b>'
+        + '（你新建的作品将归属此笔名展示）<br>'
+        + '<span style="font-size:12.5px;color:var(--ink-3)">改动会立即生效，此笔名下已发布的作品会一并改挂到新笔名。</span>';
+      if (input) { input.style.display = 'block'; input.placeholder = '输入新笔名以修改'; }
+      if (submit) { submit.style.display = 'inline-flex'; submit.textContent = '修改笔名'; }
     } else {
-      status.textContent = '填写你希望关联的作品笔名，提交后由初始管理员认证。';
-      if (input) input.style.display = 'block';
-      if (submit) submit.style.display = 'inline-flex';
+      status.textContent = '设置一个笔名后，你就可以新建作品；笔名会显示在作品与作者主页上，之后可随时修改。';
+      if (input) { input.style.display = 'block'; input.placeholder = '填写作品笔名（1-32字）'; }
+      if (submit) { submit.style.display = 'inline-flex'; submit.textContent = '保存笔名'; }
     }
   }
   async function logout() {
@@ -2138,13 +2129,12 @@
     if (!pfIsSelf()) { box.innerHTML = ''; return; }
     const list = pfSortedWorks();
     const pen = pfMyPen();
-    const reqPen = (AUTH.author_request && (AUTH.author_request.penName || AUTH.author_request)) || '';
     const agOk = AUTH.agreement_ok !== false;
     const agVer = (AUTH.agreement && AUTH.agreement.version) || '';
+    // 笔名已改为自助设置：不再有「申请 / 待认证」这条中间状态
     const authorTxt = pen
-      ? '已认证笔名 <b>' + escapeHtml(pen) + '</b>'
-      : (reqPen ? '申请笔名 <b>' + escapeHtml(reqPen) + '</b>（待初始管理员认证）'
-                : (AUTH.role === 'certified' ? '尚未关联笔名（可在「账号管理」提交笔名申请）' : '未关联作者身份'));
+      ? '笔名 <b>' + escapeHtml(pen) + '</b>'
+      : (AUTH.role === 'certified' ? '尚未设置笔名（在「账号管理」里填写即可）' : '未关联作者身份');
     box.innerHTML =
       '<div class="pf-card">'
       + '<div class="pf-card-h">账号信息</div>'
@@ -2185,7 +2175,7 @@
         + (self
             ? (pen || AUTH.role !== 'certified'
                 ? '还没有可展示的作品。'
-                : '还没有可展示的作品；先提交笔名申请并由初始管理员认证，再把作品归属到你的笔名。')
+                : '还没有可展示的作品；先在「账号管理」里设置一个笔名，再把作品归属到它。')
             : '这位作者还没有可展示的作品。')
         + '</div></div>';
       return;
@@ -2240,7 +2230,7 @@
       +   '<span class="pf-pen-cap">笔名</span>'
       +   '<h3>' + escapeHtml(pen || (AUTH.username || '')) + '</h3>'
       +   '<span class="pf-pen-note">' + (pen ? '共 ' + list.length + ' 部作品'
-            : '未关联笔名 · 以下为本人创建的作品，认证笔名后将按笔名对外展示') + '</span>'
+            : '未设置笔名 · 以下为本人创建的作品，设置笔名后将按笔名对外展示') + '</span>'
       + '</div>'
       + '<div class="pf-author-acts">'
       +   (self && list.length ? '<button type="button" class="btn sm" onclick="Reader.openPfPick()">编辑作品罗列</button>' : '')
@@ -2768,7 +2758,7 @@
     goNewWork() {
       if (!ADMIN) {
         flashAdmin(AUTH.username && AUTH.role === 'certified' && !AUTH.author
-          ? '你的账号尚未关联作者身份，需由初始管理员认证笔名后才能新建作品'
+          ? '你的账号尚未设置笔名，先在「账号管理」里填一个笔名才能新建作品'
           : '请先以管理员身份登录');
         return;
       }
@@ -2826,7 +2816,7 @@
     editCurrent() {
       if (!ADMIN) {
         flashAdmin(AUTH.username && AUTH.role === 'certified' && !AUTH.author
-          ? '你的账号尚未关联作者身份，需由初始管理员认证笔名后才能编辑作品'
+          ? '你的账号尚未设置笔名，先在「账号管理」里填一个笔名才能编辑作品'
           : '请先以管理员身份登录');
         return;
       }
@@ -2840,8 +2830,8 @@
     openAgreement, closeAgreement, acceptAgreement,
     openAccountMgr, closeAccountMgr, setAccountRole,
     onAcctSearchInput, clearAcctSearch,
-    openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction, onRoleConfirmMaskClick,
-    requestAuthor, approveAuthor,
+    openRoleConfirm, closeRoleConfirm, confirmRoleAction, onRoleConfirmMaskClick,
+    saveAuthorName,
     // 个人主页 / 作者主页
     openProfile, goAuthor: openAuthor, pfTab, pfExpand,
     openPfPick, closePfPick, pfPickToggle, pfPickMove, savePfPick,

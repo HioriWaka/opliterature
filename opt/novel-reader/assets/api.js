@@ -2,7 +2,7 @@
    账号体系：登录态由服务端 session cookie 维持；window.AUTH 镜像当前账号与角色。
    角色：null（未登录）/ 'regular'（普通用户，仅浏览+评分）/ 'certified'（认证管理员）/ 'initial'（初始管理员）。
    所有写操作（保存作品/公告/清空评分）不再携带 token，依赖同源 session cookie 自动带上。 */
-window.AUTH = { username: null, role: null, author: null, author_request: null, allWorks: false,
+window.AUTH = { username: null, role: null, uid: null, author: null, author_request: null, allWorks: false,
                 agreement: null, agreement_version: null, agreement_ok: true,
                 created_at: null, profile: { featured: [] } };
 window.SKD = (function () {
@@ -17,6 +17,7 @@ window.SKD = (function () {
         if (d && d.username) {
           window.AUTH.username = d.username;
           window.AUTH.role = d.role;
+          window.AUTH.uid = d.uid || null;
           window.AUTH.author = d.author || null;
           window.AUTH.author_request = d.author_request || null;
           window.AUTH.allWorks = d.allWorks === true;
@@ -32,6 +33,7 @@ window.SKD = (function () {
     } catch (e) {}
     window.AUTH.username = null;
     window.AUTH.role = null;
+    window.AUTH.uid = null;
     window.AUTH.author = null;
     window.AUTH.author_request = null;
     window.AUTH.allWorks = false;
@@ -83,9 +85,11 @@ window.SKD = (function () {
       return (await r.json().catch(() => ({ ok: false }))).ok;
     } catch (e) { return false; }
   }
-  async function adminAccounts() {
+  // q 可选：按 UID 或用户名检索（服务端做包含匹配，不区分大小写）
+  async function adminAccounts(q) {
     try {
-      const r = await fetch(API + '/admin-accounts', { cache: 'no-store' });
+      const qs = q ? ('?q=' + encodeURIComponent(q)) : '';
+      const r = await fetch(API + '/admin-accounts' + qs, { cache: 'no-store' });
       return await r.json().catch(() => ({ ok: false }));
     } catch (e) { return { ok: false }; }
   }

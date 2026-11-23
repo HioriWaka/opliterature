@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/palette.css?v=3">
-<link rel="stylesheet" href="/assets/style.css?v=20261122d">
+<link rel="stylesheet" href="/assets/style.css?v=20261123b">
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
@@ -108,6 +108,13 @@
     <div id="acctInfo" style="padding:4px 2px 10px;font-size:14px;color:var(--ink-2);"></div>
     <div id="acctListWrap" style="display:none">
       <div style="margin:6px 0 8px;font-size:13px;color:var(--ink-3);font-family:var(--sans);">全部账号（授权 / 撤销「认证管理员」）</div>
+      <div class="acct-search">
+        <svg class="acct-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
+        <input type="search" id="acctSearch" class="acct-search-input" placeholder="搜索 UID 或用户名…" autocomplete="off" spellcheck="false" aria-label="搜索账号" oninput="Reader.onAcctSearchInput()">
+        <button type="button" class="acct-search-clear" id="acctSearchClear" aria-label="清空搜索" title="清空" hidden onclick="Reader.clearAcctSearch()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
       <div class="device-list" id="acctList"></div>
     </div>
     <div id="authorApplyWrap" style="display:none">
@@ -471,8 +478,8 @@
 </div>
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
-<script src="/assets/api.js?v=20261122c"></script>
-<script src="/assets/app.js?v=20261123a"></script>
+<script src="/assets/api.js?v=20261123b"></script>
+<script src="/assets/app.js?v=20261123b"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

@@ -576,6 +576,79 @@ def author_identities():
     return [a.get("author") for a in load_accounts().values() if a.get("author")]
 
 
+# ---------- 站点 UID（YYMMDD + 当日第 N 位，共 9 位） ----------
+# 形如 261123001 = 26 年 11 月 23 日第 1 位注册者。设计取舍：
+#  * 只在注册时生成并存进账号表，之后永不重算——重算会让「先注册后补 created_at」
+#    的旧账号在同一天里序号漂移，UID 就成了会变的号；
+#  * 序号按「同一天已有账号数 + 1」算，而不是取最大序号 + 1：删号留下的空洞会被
+#    复用，但那属于极少数情况，换来的是不依赖遍历全部历史；
+#  * 同日超过 999 人时序号仍按 3 位截断会撞号，所以在撞号时顺延到下一个空号，
+#    保证唯一性优先于「严格连续」。
+def uid_date_prefix(created_at=None):
+    """取 UID 前 6 位的 YYMMDD。created_at 是 "YYYY-MM-DD HH:MM:SS"。"""
+    s = str(created_at or "").strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return m.group(1)[2:] + m.group(2) + m.group(3)
+    return datetime.datetime.now().strftime("%y%m%d")
+
+
+def make_uid(acc, created_at=None):
+    """为一条新账号生成不冲突的 UID（不修改 acc，只读）。"""
+    prefix = uid_date_prefix(created_at)
+    taken = set()
+    for a in (acc or {}).values():
+        if isinstance(a, dict) and a.get("uid"):
+            taken.add(str(a["uid"]))
+    seq = 0
+    for a in (acc or {}).values():
+        if isinstance(a, dict) and str(a.get("uid") or "").startswith(prefix):
+            seq += 1
+    # 从「同日已有数 + 1」起找第一个没被占用的号；跨过 999 时继续往上加位数
+    n = max(1, seq + 1)
+    while ("%s%03d" % (prefix, n)) in taken:
+        n += 1
+    return ("%s%03d" % (prefix, n))
+
+
+def backfill_uids(acc):
+    """给历史账号补 UID（按注册时间排序，同日按用户名），返回是否有改动。
+
+    只在加载到没有 uid 的账号时调用一次；补完立刻落盘，所以正常请求路径上
+    只会在升级后的头几次访问里各跑一遍。
+    """
+    rows = [(str(a.get("created_at") or ""), un, a) for un, a in (acc or {}).items()
+            if isinstance(a, dict) and not a.get("uid")]
+    if not rows:
+        return False
+    rows.sort(key=lambda r: (r[0], r[1]))
+    for created, _un, a in rows:
+        a["uid"] = make_uid(acc, created)
+    return True
+
+
+def uid_of(username):
+    """某账号的 UID（缺失返回空串，不触发补号，避免读接口写盘）。"""
+    a = (load_accounts() or {}).get(username)
+    return str((a or {}).get("uid") or "") if isinstance(a, dict) else ""
+
+
+def ensure_uids():
+    """把还没 UID 的账号补齐（幂等，无缺失时只做一次字典扫描）。
+
+    为什么不塞进 load_accounts()：那是纯读函数，几十个接口都在调；一旦它
+    顺带写盘，两个线程「A 读到没有 uid 的旧表 → B 注册新账号并保存 → A 回写
+    自己那份补号结果」就会把 B 的新账号抹掉。所以补号只放在会持 LOCK 的
+    少数入口和启动时。
+    """
+    with LOCK:
+        acc = load_accounts()
+        if not backfill_uids(acc):
+            return 0
+        save_accounts(acc)
+        return len(acc)
+
+
 # ---------- 个人主页（用户主页 / 作者主页） ----------
 # 作者主页的「作品罗列」优先展示最多 3 部作品，由作者本人挑选并排序；
 # 其余作品在前端以书页层叠、虚掩遮挡的方式收在下方，可展开查看。
@@ -801,13 +874,16 @@ def api_register():
         acc = load_accounts()
         if username in acc:
             return jsonify({"ok": False, "error": "用户名已存在"}), 409
+        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        new_uid = make_uid(acc, now)
         acc[username] = {
             "pw": generate_password_hash(password),
             "role": "regular",
-            "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "created_at": now,
+            "uid": new_uid,
         }
         save_accounts(acc)
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "uid": new_uid})
 
 
 @app.route("/api/login", methods=["POST"])
@@ -828,6 +904,13 @@ def api_login():
         return jsonify({"ok": False, "error": "用户名或密码错误"}), 403
     with _AUTH_LOCK:            # 登录成功清空该 key 的失败计数
         _AUTH_HITS.pop(key, None)
+    if not u.get("uid"):
+        # 老账号表升级上来后，本人登录时就补号——不必等初始管理员去点开「账号管理」，
+        # 否则普通用户在个人主页上会先看到一片「—」。
+        try:
+            ensure_uids()
+        except Exception:
+            app.logger.exception("ensure_uids failed on login")
     session["user"] = username
     session.permanent = True
     return jsonify({"ok": True, "username": username, "role": u.get("role", "regular")})
@@ -844,12 +927,13 @@ def api_me():
     u = current_user()
     ver = agreement_version()
     if not u:
-        return jsonify({"username": None, "role": None, "author": None,
+        return jsonify({"username": None, "role": None, "uid": "", "author": None,
                         "author_request": None, "allWorks": False,
                         "agreement": None, "agreement_version": ver, "agreement_ok": True,
                         "created_at": None, "profile": {"featured": []}})
     a = load_accounts().get(u) or {}
     return jsonify({"username": u, "role": a.get("role", "regular"),
+                    "uid": str(a.get("uid") or ""),
                     "author": a.get("author"), "author_request": a.get("author_request"),
                     "allWorks": bool(a.get("allWorks")),
                     "agreement": a.get("agreement"), "agreement_version": ver,
@@ -895,18 +979,25 @@ def api_agreement_accept():
 @app.route("/api/admin-accounts", methods=["GET"])
 def api_admin_accounts():
     # 初始管理员专用：列出全部账号及其角色。
+    # 支持 ?q= 检索：UID（整串或片段）与用户名（不区分大小写）。
     if current_role() != "initial":
         return jsonify({"ok": False, "error": "forbidden"}), 403
+    ensure_uids()                    # 历史账号补齐 UID，否则列表里会是一片空白
+    q = (request.args.get("q") or "").strip()
+    ql = q.lower()
     acc = load_accounts()
     rows = [{"username": un, "role": a.get("role", "regular"),
+             "uid": str(a.get("uid") or ""),
              "created_at": a.get("created_at", ""),
              "author": a.get("author"),
              "author_request": a.get("author_request"),
              "allWorks": bool(a.get("allWorks")),
              "agreement": a.get("agreement"),
              "agreement_ok": agreement_accepted(a)} for un, a in acc.items()]
-    rows.sort(key=lambda r: (r["role"] != "initial", r["role"] != "certified", r["username"]))
-    return jsonify({"ok": True, "accounts": rows})
+    if ql:
+        rows = [r for r in rows if ql in r["uid"].lower() or ql in r["username"].lower()]
+    rows.sort(key=lambda r: (r["role"] != "initial", r["role"] != "certified", r["uid"] or "~", r["username"]))
+    return jsonify({"ok": True, "query": q, "total": len(acc), "accounts": rows})
 
 
 @app.route("/api/admin-account-role", methods=["POST"])
@@ -2212,6 +2303,12 @@ def health():
 
 
 if __name__ == "__main__":
+    # 启动时补一次 UID：老账号表升级上来后第一次访问后台就能看到号，
+    # 不用等管理员恰好点开「账号管理」才触发。
+    try:
+        ensure_uids()
+    except Exception:
+        app.logger.exception("ensure_uids failed at startup")
     # 端口可用环境变量覆盖（systemd 里写的是 8086，与 nginx 反代保持一致）。
     PORT = int(os.environ.get("PORT") or 8086)
     app.run(host=os.environ.get("HOST") or "0.0.0.0", port=PORT, threaded=True)

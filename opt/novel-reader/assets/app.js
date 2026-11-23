@@ -1712,13 +1712,18 @@
   const ROLE_LABEL = { initial: '初始管理员', certified: '认证管理员', regular: '普通用户' };
   function openAccountMgr() {
     $('accountMgrMask').style.display = 'flex';
-    $('acctInfo').innerHTML = '当前登录：<b>' + escapeHtml(AUTH.username) + '</b> · 角色：' + (ROLE_LABEL[AUTH.role] || AUTH.role)
+    $('acctInfo').innerHTML = '当前登录：<b>' + escapeHtml(AUTH.username) + '</b>'
+      + (AUTH.uid ? ' · UID <b>' + escapeHtml(AUTH.uid) + '</b>' : '')
+      + ' · 角色：' + (ROLE_LABEL[AUTH.role] || AUTH.role)
       + (AUTH.author ? ' · 笔名：' + escapeHtml(AUTH.author) : '');
     const wrap = $('acctListWrap');
     const applyWrap = $('authorApplyWrap');
     if (AUTH.role === 'initial') {
       if (wrap) wrap.style.display = 'block';
       if (applyWrap) applyWrap.style.display = 'none';
+      // 每次打开都从干净状态开始：上一次的检索词不该带进来
+      const q = $('acctSearch');
+      if (q) q.value = '';
       renderAccountList();
     } else if (AUTH.role === 'certified') {
       if (wrap) wrap.style.display = 'none';
@@ -1731,15 +1736,43 @@
   function closeAccountMgr() {
     $('accountMgrMask').style.display = 'none';
   }
-  async function renderAccountList() {
+  // 账号列表检索（仅初始管理员）：按 UID 或用户名。服务端做包含匹配，这里只负责防抖。
+  var acctSearchTimer = null;
+  var acctSearchSeq = 0;
+  function onAcctSearchInput() {
+    var el = $('acctSearch');
+    if (!el) return;
+    if (acctSearchTimer) clearTimeout(acctSearchTimer);
+    acctSearchTimer = setTimeout(function () {
+      acctSearchTimer = null;
+      renderAccountList(el.value);
+    }, 220);
+  }
+  function clearAcctSearch() {
+    var el = $('acctSearch');
+    if (!el) return;
+    el.value = '';
+    if (acctSearchTimer) { clearTimeout(acctSearchTimer); acctSearchTimer = null; }
+    renderAccountList();
+    try { el.focus(); } catch (e) {}
+  }
+  async function renderAccountList(query) {
     const box = $('acctList');
     if (!box) return;
+    const q = (typeof query === 'string' ? query : ($('acctSearch') ? $('acctSearch').value : '')).trim();
+    const clearBtn = $('acctSearchClear');
+    if (clearBtn) clearBtn.hidden = !q;
+    const seq = ++acctSearchSeq;
     box.innerHTML = '<div class="device-loading">加载中…</div>';
     try {
-      const d = await SKD.adminAccounts();
+      const d = await SKD.adminAccounts(q);
+      if (seq !== acctSearchSeq) return;       // 丢弃过期回包（边打字边发）
       if (!d || d.ok !== true) { box.innerHTML = '<div class="device-loading">无权访问</div>'; return; }
       const rows = d.accounts || [];
-      if (!rows.length) { box.innerHTML = '<div class="device-loading">暂无账号</div>'; return; }
+      if (!rows.length) {
+        box.innerHTML = '<div class="device-loading">' + (q ? '没有匹配的账号' : '暂无账号') + '</div>';
+        return;
+      }
       const isInitial = AUTH.role === 'initial';
       box.innerHTML = rows.map(r => {
         const role = r.role || 'regular';
@@ -1777,7 +1810,7 @@
           : '';
         return '<div class="device-row">' +
           '<div class="dev-main"><div class="dev-id">' + escapeHtml(r.username) + ' <span class="dev-badge ' + badgeClass + '">' + (ROLE_LABEL[role] || role) + '</span></div>' +
-          '<div class="dev-meta">注册 ' + escapeHtml(r.created_at || '-') + ' · ' + authorMeta + agreeMeta + '</div></div>' +
+          '<div class="dev-meta">' + (r.uid ? 'UID ' + escapeHtml(r.uid) + ' · ' : '') + '注册 ' + escapeHtml(r.created_at || '-') + ' · ' + authorMeta + agreeMeta + '</div></div>' +
           '<div class="dev-act-wrap">' + actionBtn + reqBtn + '</div>' +
           '</div>';
       }).join('');
@@ -2054,6 +2087,7 @@
 
     // —— 头部：头像 / 名字 / @用户名 ｜ 简介 / 四项统计 / 操作 ——
     const bits = ['@' + name];
+    if (self && AUTH.uid) bits.push('UID ' + AUTH.uid);
     if (pen) bits.push('笔名 ' + pen);
     else if (self && AUTH.role === 'certified') bits.push('尚未关联笔名');
     else if (!self) bits.push('作者');
@@ -2115,6 +2149,7 @@
       '<div class="pf-card">'
       + '<div class="pf-card-h">账号信息</div>'
       + '<div class="pf-kv"><span>用户名</span><b>' + escapeHtml(AUTH.username || '') + '</b></div>'
+      + '<div class="pf-kv"><span>UID</span><b class="pf-uid">' + escapeHtml(AUTH.uid || '—') + '</b></div>'
       + '<div class="pf-kv"><span>角色</span><b>' + pfRoleLabel(AUTH.role) + '</b></div>'
       + '<div class="pf-kv"><span>作者身份</span><b>' + authorTxt + '</b></div>'
       + '<div class="pf-kv"><span>注册时间</span><b>' + escapeHtml(AUTH.created_at || '—') + '</b></div>'
@@ -2804,6 +2839,7 @@
     toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout,
     openAgreement, closeAgreement, acceptAgreement,
     openAccountMgr, closeAccountMgr, setAccountRole,
+    onAcctSearchInput, clearAcctSearch,
     openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction, onRoleConfirmMaskClick,
     requestAuthor, approveAuthor,
     // 个人主页 / 作者主页

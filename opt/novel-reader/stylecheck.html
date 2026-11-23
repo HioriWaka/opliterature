@@ -14,7 +14,7 @@
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
-<link rel="stylesheet" href="/assets/stylecheck.css?v=5">
+<link rel="stylesheet" href="/assets/stylecheck.css?v=6">
 </head>
 <body class="sc-body">
 
@@ -68,14 +68,16 @@
   <section class="sc-result" id="scResult" hidden>
     <div class="sc-verdict" id="scVerdict"></div>
     <div class="sc-cards" id="scList"></div>
+    <!-- OP娘想对你说：照 AI 问答站的对话气泡来做——左侧立绘头像 + 右侧气泡，
+         名字小字在气泡上方。头像取自立绘（同源裁剪），不放全身图省流量。 -->
     <div class="sc-opgirl" id="scOpgirl" hidden>
-      <div class="sc-og-head">
-        <span class="sc-og-ava" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>
-        </span>
-        <span class="sc-og-title">OP娘想对你说</span>
+      <img class="sc-og-ava" src="/assets/opgirl-avatar.jpg" alt="OP娘" width="40" height="40">
+      <div class="sc-og-wrap">
+        <div class="sc-og-name">OP娘想对你说</div>
+        <div class="sc-og-bubble">
+          <div class="sc-og-body" id="scOpgirlBody"></div>
+        </div>
       </div>
-      <div class="sc-og-body" id="scOpgirlBody"></div>
     </div>
   </section>
 

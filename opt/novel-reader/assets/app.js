@@ -1827,6 +1827,21 @@
      初始管理员执行「授权 / 撤销认证管理员」「认证 / 驳回笔名」前，先弹出独立确认窗口，
      避免误触。confirmRoleAction 统一派发到实际处理函数。 */
   let pendingRoleOp = null;   // { target, action, kind: 'role' | 'author' }
+  /* 确认框挂在账号管理之上（CSS z-index:210），所以它自己的关闭行为必须完整：
+     点遮罩空白、按 Esc 都要能退回去，否则用户会被困在一层既看不见列表、
+     又关不掉的浮层里。 */
+  function roleConfirmOpen() {
+    const m = $('roleConfirmMask');
+    return !!m && m.style.display !== 'none';
+  }
+  function onRoleConfirmMaskClick(e) {
+    // 只有点在遮罩本身（不是 .modal 内）才关闭；.modal 上已 stopPropagation
+    if (e && e.target !== e.currentTarget) return;
+    closeRoleConfirm();
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && roleConfirmOpen()) { e.preventDefault(); closeRoleConfirm(); }
+  });
   function openRoleConfirm(target, action) {
     pendingRoleOp = { target, action, kind: 'role' };
     const grant = action === 'grant';
@@ -1847,6 +1862,8 @@
     const ok = $('roleConfirmOk');
     if (ok) ok.textContent = grant ? '确认授权' : isAllWorks ? (grantAll ? '确认授权' : '确认收回') : '确认撤销';
     $('roleConfirmMask').style.display = 'flex';
+    // 键盘用户直接落在确认键上，回车即可；焦点也不会落到背后的账号列表里
+    if (ok) { try { ok.focus(); } catch (err) {} }
   }
   function openAuthorConfirm(target, action) {
     pendingRoleOp = { target, action, kind: 'author' };
@@ -1858,6 +1875,7 @@
     const ok = $('roleConfirmOk');
     if (ok) ok.textContent = approve ? '确认认证' : '确认驳回';
     $('roleConfirmMask').style.display = 'flex';
+    if (ok) { try { ok.focus(); } catch (err) {} }
   }
   function closeRoleConfirm() {
     pendingRoleOp = null;
@@ -2786,7 +2804,7 @@
     toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout,
     openAgreement, closeAgreement, acceptAgreement,
     openAccountMgr, closeAccountMgr, setAccountRole,
-    openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction,
+    openRoleConfirm, openAuthorConfirm, closeRoleConfirm, confirmRoleAction, onRoleConfirmMaskClick,
     requestAuthor, approveAuthor,
     // 个人主页 / 作者主页
     openProfile, goAuthor: openAuthor, pfTab, pfExpand,

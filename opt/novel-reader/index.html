@@ -138,9 +138,11 @@
   </div>
 </div>
 
-<!-- 账号管理操作确认弹窗（初始管理员授权 / 撤销 / 认证笔名时单独弹出） -->
-<div class="modal-mask" id="roleConfirmMask" style="display:none;z-index:60">
-  <div class="modal">
+<!-- 账号管理操作确认弹窗（初始管理员授权 / 撤销 / 认证笔名时单独弹出）
+     层级必须高于「账号管理」本身（.modal-mask 默认 200），否则确认框会被用户管理列表盖住 -->
+<div class="modal-mask" id="roleConfirmMask" style="display:none;z-index:210"
+     onclick="Reader.onRoleConfirmMaskClick(event)">
+  <div class="modal" onclick="event.stopPropagation()">
     <div class="modal-title" id="roleConfirmTitle">授予认证管理员</div>
     <div class="modal-sub" id="roleConfirmMsg"></div>
     <div class="modal-actions">
@@ -470,7 +472,7 @@
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
 <script src="/assets/api.js?v=20261122c"></script>
-<script src="/assets/app.js?v=20261122d"></script>
+<script src="/assets/app.js?v=20261123a"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=1" defer></script>
 </body>

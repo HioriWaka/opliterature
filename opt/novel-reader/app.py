@@ -94,6 +94,8 @@ ASSET_FILES = {
     "palette.css", "theme.js",
     # 站点图标：四站的 <head> 都指向这一份（子站从主站根路径取）
     "favicon.svg",
+    # 文风鉴定「OP娘想对你说」的对话头像：从 AI 问答站的立绘裁出脸部，152x152
+    "opgirl-avatar.jpg",
 }
 # assets/ 下允许直出的子目录及其扩展名：封面图、公告图、作品正文
 ASSET_DIRS = {

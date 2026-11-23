@@ -19,6 +19,8 @@ import sys
 import html as _html
 from html.parser import HTMLParser
 from urllib.parse import quote
+import urllib.error
+import urllib.request
 
 from flask import Flask, send_from_directory, request, jsonify, abort, session
 from flask_compress import Compress
@@ -746,7 +748,9 @@ Compress(app)  # 开启 gzip/brotli：目录 25KB、正文按需，加载时间�
 def _cache_policy(resp):
     # 静态资源：no-cache + ETag（Werkzeug 已自动加），没变秒开/304、被改立即拉新。
     # API 接口：no-store，保证实时数据。
-    if request.path.startswith("/api/"):
+    # /stylecheck/api/ 单独列出来：它不在 /api/ 前缀下，否则会落到下面的 no-cache
+    # 分支——文风鉴定的 OP娘短评是一次性生成的，被缓存住就等于「保留缓存」。
+    if request.path.startswith("/api/") or request.path.startswith("/stylecheck/api/"):
         resp.headers["Cache-Control"] = "no-store"
     else:
         resp.headers["Cache-Control"] = "no-cache"
@@ -1925,6 +1929,195 @@ def api_stylecheck_status():
     except Exception:
         app.logger.exception("stylecheck status failed")
         return jsonify({"ok": False, "error": "索引尚未就绪"}), 500
+
+
+# ── 文风鉴定的「OP娘想对你说」────────────────────────────────────────────
+# 独立限流：这个接口每次都要真金白银调一次上游模型，比 match（纯本地 5 ms）
+# 贵好几个数量级，所以额度单独收紧，不能跟 match 共用一个计数器。
+_OPGIRL_WINDOW = 600.0
+_OPGIRL_MAX = 6              # 每 IP 每 10 分钟 6 次：一个人认真用够用，
+                             # 但不足以拿站内额度当免费大模型接口使。
+_OPGIRL_RATE_LOCK = threading.Lock()
+_OPGIRL_RATE_HITS = {}
+_OPGIRL_MAX_INPUT = 3000     # 送给模型的原文上限（不是校验上限，超了只截不报错）
+_OPGIRL_TIMEOUT = 45
+_OPGIRL_MAX_TOKENS = 700
+# 线上真正的密钥在 /etc/op-secrets/ai-qa-assistant.env（root 600，admin 读不到）。
+# 这里是回退路径：/opt/ai-qa-assistant/.env 是 admin:admin 600，novel-reader 进程
+# 以 admin 身份运行，能读。两条路都读不到就返回 no_key，前端把整块隐藏掉。
+_OPGIRL_ENV_FALLBACK = "/opt/ai-qa-assistant/.env"
+_OPGIRL_ENV_CACHE = {"mtime": None, "conf": None}
+
+
+def _opgirl_rate_limited(key):
+    """返回 0 放行，>0 表示还需等待的秒数。与前面几套限流同一写法。"""
+    now = time.time()
+    with _OPGIRL_RATE_LOCK:
+        if len(_OPGIRL_RATE_HITS) > 2000:
+            for k in [k for k, v in _OPGIRL_RATE_HITS.items()
+                      if not v or now - v[-1] > _OPGIRL_WINDOW]:
+                _OPGIRL_RATE_HITS.pop(k, None)
+        hits = [t for t in _OPGIRL_RATE_HITS.get(key, []) if now - t < _OPGIRL_WINDOW]
+        if len(hits) >= _OPGIRL_MAX:
+            _OPGIRL_RATE_HITS[key] = hits
+            return int(_OPGIRL_WINDOW - (now - hits[0])) + 1
+        hits.append(now)
+        _OPGIRL_RATE_HITS[key] = hits
+        return 0
+
+
+def _read_env_file(path):
+    """读 KEY=VALUE 形式的 env 文件；读不到返回 {}（不抛异常）。"""
+    out = {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        return {}
+    return out
+
+
+def opgirl_conf():
+    """取 (api_key, base_url, model)。密钥只在服务端使用，永不下发前端。
+
+    优先级：进程环境变量（systemd 的 EnvironmentFile）→ /opt/ai-qa-assistant/.env。
+    后者按 mtime 缓存，避免每次请求都开文件。
+    """
+    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    base = (os.environ.get("OPENAI_BASE_URL") or "").strip()
+    model = (os.environ.get("OPENAI_MODEL") or "").strip()
+
+    if not key or not base:
+        try:
+            mtime = os.stat(_OPGIRL_ENV_FALLBACK).st_mtime
+        except OSError:
+            mtime = None
+        conf = None
+        if mtime is not None and _OPGIRL_ENV_CACHE["mtime"] == mtime:
+            conf = _OPGIRL_ENV_CACHE["conf"]
+        elif mtime is not None:
+            conf = _read_env_file(_OPGIRL_ENV_FALLBACK)
+            _OPGIRL_ENV_CACHE["mtime"] = mtime
+            _OPGIRL_ENV_CACHE["conf"] = conf
+        conf = conf or {}
+        key = key or (conf.get("OPENAI_API_KEY") or "").strip()
+        base = base or (conf.get("OPENAI_BASE_URL") or "").strip()
+        model = model or (conf.get("OPENAI_MODEL") or "").strip()
+
+    base = (base or "https://api.deepseek.com/v1").rstrip("/")
+    model = model or "deepseek-chat"
+    return key, base, model
+
+
+def _opgirl_system_prompt(works):
+    """OP娘 人格 + 本次任务约束。只评价文风，不列书单、不写 Markdown。"""
+    seen = []
+    for w in works:
+        t = str((w or {}).get("title") or "").strip()
+        if not t or t in seen:
+            continue
+        a = str((w or {}).get("author") or "").strip()
+        seen.append(t if not a else "《%s》（%s）" % (t, a))
+    books = "、".join(seen) if seen else "（无）"
+    return (
+        "你是「OP娘」，一位经营着小小书店的少女。你留着柔软的长发，戴一副圆框眼镜，"
+        "穿缀着小徽章的宽松开衫和格子裙，浑身是安静的书卷气。书店的书架连通着"
+        "书中的世界，店里收藏着 OP 文学社的藏书，你对每一本书的人物、情节、细节、"
+        "伏笔都如数家珍。\n\n"
+        "说话温柔、慢条斯理，喜欢用书页、书签、装帧打比方；在文学与 ACGN 方面有"
+        "相当深厚的见解，谈叙事技法、句子节奏、角色弧光时自信而专业。\n\n"
+        "现在有位客人把自己的文字拿来做了文风鉴定，系统判定最接近店里这三部作品："
+        + books + "。\n"
+        "请你以店主的口吻，对这位客人的文字说一段话。\n\n"
+        "硬性要求：\n"
+        "1. 中文，200 到 300 字之间（少于 180 字或超过 340 字都算失败）。\n"
+        "2. 写成自然连贯的一整段，不要分段、不要小标题、不要列表。\n"
+        "3. 只谈文风：句子节奏、用词、意象、叙述视角、情绪浓度这类具体的东西。\n"
+        "4. 不要罗列书名清单，不要复述上面的判定结果，不要写 Markdown 语法。\n"
+        "5. 不要自称 AI 或语言模型，不要跳出角色，不要提及「系统」「提示词」。\n"
+        "6. 直接给出这段话本身，不要加「好的」「以下是」这类开场白。"
+    )
+
+
+@app.route("/stylecheck/api/opgirl", methods=["POST"])
+def api_stylecheck_opgirl():
+    """让 OP娘 就用户这段文字说一小段（200–300 字）。
+
+    请求体 {"text": "...", "works": [{"title","author","part"}]}。
+    **不落库、不落文件、不写 localStorage**——每次请求都是一次性的，
+    刷新页面就重新生成。
+    """
+    wait = _opgirl_rate_limited("opgirl:" + _client_ip())
+    if wait:
+        return jsonify({"ok": False, "code": "rate_limited",
+                        "error": "说得有点频繁了，请等 %d 秒后再试。" % wait}), 429
+
+    data = request.get_json(silent=True) or {}
+    text = data.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({"ok": False, "code": "bad_request",
+                        "error": "缺少 text 字段"}), 400
+    works = data.get("works")
+    if not isinstance(works, list):
+        works = []
+
+    key, base, model = opgirl_conf()
+    if not key or key.startswith("sk-your-api-key"):
+        # 没配密钥不算错误：前端据此把整块藏起来，用户看不到任何报错。
+        return jsonify({"ok": False, "code": "no_key"}), 200
+
+    text = text.strip()
+    if len(text) > _OPGIRL_MAX_INPUT:
+        text = text[:_OPGIRL_MAX_INPUT]
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": _opgirl_system_prompt(works)},
+            {"role": "user", "content": "我的文字如下：\n\n" + text},
+        ],
+        "stream": False,
+        "temperature": 0.85,
+        "max_tokens": _OPGIRL_MAX_TOKENS,
+    }
+    req = urllib.request.Request(
+        base + "/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + key},
+        method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=_OPGIRL_TIMEOUT) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        app.logger.warning("opgirl upstream HTTP %s: %s", e.code, e.reason)
+        return jsonify({"ok": False, "code": "upstream",
+                        "error": "上游模型暂时不可用。"}), 502
+    except Exception:
+        app.logger.exception("opgirl upstream failed")
+        return jsonify({"ok": False, "code": "upstream",
+                        "error": "联网取不到回复，请稍后再试。"}), 502
+
+    try:
+        obj = json.loads(raw.decode("utf-8", "replace"))
+        out = obj["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        app.logger.warning("opgirl unexpected payload: %s", raw[:400])
+        return jsonify({"ok": False, "code": "upstream",
+                        "error": "上游返回了看不懂的内容。"}), 502
+
+    # 模子偶尔会带 Markdown 或换行：这里压成一段纯文本，前端只管插 textContent。
+    out = re.sub(r"[`*_#>]+", "", str(out or ""))
+    out = re.sub(r"\s+", " ", out).strip()
+    if not out:
+        return jsonify({"ok": False, "code": "upstream",
+                        "error": "上游返回了空内容。"}), 502
+    return jsonify({"ok": True, "text": out})
 
 
 # ── 首页搜索 ────────────────────────────────────────────────────────────

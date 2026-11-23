@@ -18,7 +18,8 @@
   var elResult = $("scResult");
   var elVerdict = $("scVerdict");
   var elList = $("scList");
-  var elNotes = $("scNotes");
+  var elOpgirl = $("scOpgirl");
+  var elOpgirlBody = $("scOpgirlBody");
   var elError = $("scError");
   var elStat = $("scStat");
 
@@ -83,6 +84,52 @@
     return d;
   }
 
+  /* ---------- 封面（作品卡片的缩略图） ----------
+     封面配置来自作者自己填的表单，属于不可信输入。这里照抄主站 app.js 的
+     三个白名单再进 DOM，不因为「同源写的」就省掉：
+       safeUrl()   只放行 data:image / https / 站内 /assets
+       safeBgCss() 只放行颜色与渐变，拒绝引号/分号/url()
+     封面在 44×62 的缩略图里放不下整套模板（徽标 + 竖直标题 + 英文名），
+     所以有图就只留图，没图才把书名压成两行小字——和搜索浮窗一致。 */
+  function safeUrl(u) {
+    var s = String(u == null ? "" : u).trim();
+    if (!s) return "";
+    if (/["'\)\s\\]/.test(s)) return "";
+    if (/^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml);/i.test(s)) return s;
+    if (/^https:\/\//i.test(s)) return s;
+    if (/^\/assets\//.test(s)) return s;
+    return "";
+  }
+
+  function safeBgCss(css) {
+    var s = String(css == null ? "" : css).trim();
+    if (!s || s.length > 400) return "";
+    if (/[;"'<>\\]/.test(s)) return "";
+    if (/url\s*\(|expression|javascript:|@import/i.test(s)) return "";
+    if (!/^[a-zA-Z0-9#%.,()\s\/-]+$/.test(s)) return "";
+    return s;
+  }
+
+  function buildCover(cover, label) {
+    var box = el("div", "sr-cover");
+    var cfg = (cover && typeof cover === "object") ? cover : {};
+    var img = (cfg.kind === "image") ? safeUrl(cfg.image) : "";
+    if (img) {
+      box.style.background = "center/cover no-repeat url('" + img + "')";
+      return box;
+    }
+    var bg = safeBgCss(cfg.css);
+    if (bg) box.style.background = bg;
+    var text = (cfg.label === "" ? "" : (cfg.label || label || "")).trim();
+    if (!text) return box;
+    var inner = el("div", "cv-inner");
+    var t = el("div", "cv-title", text);
+    if (cfg.titleColor === "black") t.style.color = "#141414";
+    inner.appendChild(t);
+    box.appendChild(inner);
+    return box;
+  }
+
   function renderVerdict(res) {
     elVerdict.className = "sc-verdict " + (res.verdict === "same_source" ? "same" : "match");
     elVerdict.textContent = "";
@@ -105,58 +152,37 @@
     elVerdict.appendChild(body);
   }
 
+  // 作品卡片：封面 + 书名 + 篇名 + 作者 + 接近程度。
+  // 用的是 style.css 里搜索浮窗那套 .sr-* 类名，视觉与搜索结果一致。
   function renderList(res) {
     elList.textContent = "";
     (res.matches || []).forEach(function (m, i) {
-      var li = el("li", "sc-item");
-
-      var rank = el("span", "sc-rank", String(m.rank || i + 1));
-      li.appendChild(rank);
-
-      var main = el("div", "sc-item-main");
-
-      var head = el("div", "sc-item-head");
-      var a = el("a", "sc-item-title");
-      a.textContent = "《" + (m.title || "无题") + "》";
+      var item = document.createElement("a");
+      item.className = "sr-item sc-card";
       // url 由服务端拼（/work/<id>），这里只做一次协议/前缀校验再赋 href
       var u = String(m.url || "");
-      if (/^\/work\/[^<>"'\\\s]+$/.test(u)) a.href = u;
-      head.appendChild(a);
+      item.href = /^\/work\/[^<>"'\\\s]+$/.test(u) ? u : "/";
 
-      if (m.part) {
-        head.appendChild(el("span", "sc-item-part", m.part));
-      }
-      if (m.author) {
-        head.appendChild(el("span", "sc-item-author", m.author));
-      }
-      main.appendChild(head);
+      item.appendChild(buildCover(m.cover, m.title));
 
-      // 强度条：style 是 0~1 之间的小数，视觉上放大到 0~100
-      var bar = el("div", "sc-bar");
-      var fill = el("i", "sc-bar-fill " + (m.strength || "faint"));
-      var pct = Math.max(4, Math.min(100, Math.round((m.style || 0) * 100)));
-      fill.style.width = pct + "%";
-      bar.appendChild(fill);
-      main.appendChild(bar);
+      var body = el("div", "sr-body");
 
-      var meta = el("div", "sc-item-meta");
-      meta.appendChild(el("span", "sc-badge " + (m.strength || "faint"),
-        STRENGTH_LABEL[m.strength] || ""));
-      meta.appendChild(el("span", "sc-num", "文风 " + (m.style != null ? m.style.toFixed(3) : "—")));
-      if (m.overlap > 0) {
-        meta.appendChild(el("span", "sc-num", "重合 " + (m.overlap * 100).toFixed(1) + "%"));
-      }
-      main.appendChild(meta);
+      var top = el("div", "sr-top");
+      top.appendChild(el("span", "sr-title", m.title || "无题"));
+      if (m.part) top.appendChild(el("span", "sr-kind", "篇"));
+      body.appendChild(top);
 
-      li.appendChild(main);
-      elList.appendChild(li);
-    });
-  }
+      if (m.part) body.appendChild(el("div", "sr-part", m.part));
 
-  function renderNotes(res) {
-    elNotes.textContent = "";
-    (res.notes || []).forEach(function (n) {
-      elNotes.appendChild(el("li", null, n));
+      var meta = el("div", "sr-author");
+      var bits = [];
+      if (m.author) bits.push(m.author);
+      bits.push(STRENGTH_LABEL[m.strength] || "接近程度未知");
+      meta.textContent = bits.join(" · ");
+      body.appendChild(meta);
+
+      item.appendChild(body);
+      elList.appendChild(item);
     });
   }
 
@@ -197,13 +223,57 @@
       }
       renderVerdict(d);
       renderList(d);
-      renderNotes(d);
       elResult.hidden = false;
       elResult.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      // 卡片先出来，「OP娘想对你说」后到——它要等一次上游模型，不能拖住主结果。
+      loadOpgirl(text, d.matches || []);
     } catch (e) {
       showError("网络出错了：" + (e && e.message ? e.message : "请求失败"));
     } finally {
       setBusy(false);
+    }
+  }
+
+  /* ---------- OP娘想对你说 ----------
+     每次鉴定都重新生成，不存 localStorage、不进 URL、服务端也不落库——
+     用户要的就是「不保留缓存」。没配密钥时后端回 no_key，这里静默把整块藏起来，
+     不给用户看任何报错。 */
+  var ogSeq = 0;
+
+  function hideOpgirl() {
+    if (!elOpgirl) return;
+    elOpgirl.hidden = true;
+    if (elOpgirlBody) elOpgirlBody.textContent = "";
+  }
+
+  async function loadOpgirl(text, matches) {
+    if (!elOpgirl || !elOpgirlBody) return;
+    var seq = ++ogSeq;
+    hideOpgirl();
+    elOpgirlBody.textContent = "……";
+    elOpgirl.hidden = false;
+
+    var works = matches.map(function (m) {
+      return { title: m.title || "", author: m.author || "", part: m.part || "" };
+    });
+
+    try {
+      var r = await fetch("/stylecheck/api/opgirl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text, works: works })
+      });
+      var d = null;
+      try { d = await r.json(); } catch (e) {}
+      if (seq !== ogSeq) return;                 // 用户又点了一次，丢弃这次的结果
+      if (!r.ok || !d || !d.ok || !d.text) {
+        hideOpgirl();
+        return;
+      }
+      elOpgirlBody.textContent = d.text;         // 只用 textContent
+      elOpgirl.hidden = false;
+    } catch (e) {
+      if (seq === ogSeq) hideOpgirl();
     }
   }
 
@@ -213,6 +283,8 @@
     updateCount();
     clearError();
     elResult.hidden = true;
+    ogSeq++;                 // 让还在路上的 OP娘 回复作废，别落到已清空的页面上
+    hideOpgirl();
     ta.focus();
   });
   ta.addEventListener("keydown", function (e) {

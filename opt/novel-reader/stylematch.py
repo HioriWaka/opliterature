@@ -237,6 +237,13 @@ def build_units(base_dir):
         if not isinstance(contents, list):
             continue
 
+        # 封面原样带出来：前端结果卡要画成「作品卡片」，没有 cover 就只能画一块色块。
+        # 这里只做类型兜底，字段内容由前端按 safeUrl/safeBgCss 过一遍再进 DOM——
+        # 封面是作者自己填的，属于不可信输入，不在服务端替它保证安全。
+        cover = w.get("cover")
+        if not isinstance(cover, dict):
+            cover = {}
+
         if _is_anthology(chapters):
             for i, c in enumerate(chapters):
                 text = _chapter_text(contents, i).strip()
@@ -249,6 +256,7 @@ def build_units(base_dir):
                     "part": str(c.get("title") or "").strip() or ("第%d篇" % (i + 1)),
                     "partIndex": i,
                     "url": "/work/%s/%s" % (wid, c.get("index", i + 1)),
+                    "cover": cover,
                     "text": text,
                 })
         else:
@@ -262,6 +270,7 @@ def build_units(base_dir):
                 "part": None,
                 "partIndex": None,
                 "url": "/work/%s" % wid,
+                "cover": cover,
                 "text": text,
             })
     return units
@@ -440,6 +449,7 @@ class Engine(object):
                 "part": u["part"],
                 "partIndex": u["partIndex"],
                 "url": u["url"],
+                "cover": u.get("cover") or {},
                 "style": round(s, 4),
                 "overlap": round(o, 4),
                 "strength": strong,

@@ -130,132 +130,70 @@
 }
 .sc-vd-sub { font-size: 12.5px; color: var(--ink-3); }
 
-.sc-list {
-  list-style: none;
+/* ── 作品卡片 ──
+   复用 style.css 里搜索浮窗的 .sr-item / .sr-cover / .sr-body 等类名。
+   那边卡片在浮窗里、靠浮窗底色成块；这里是页面正文，所以给卡片自己补一层
+   底与描边，否则三张卡会飘在纸面上、看不出边界。 */
+.sc-cards {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
-.sc-item {
-  display: flex;
-  gap: 14px;
-  padding: 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.sc-rank {
-  flex: 0 0 26px;
-  height: 26px;
-  line-height: 24px;
-  text-align: center;
-  border-radius: 50%;
-  border: 1.5px solid var(--line-strong);
-  font-family: var(--serif);
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-3);
-}
-.sc-item:first-child .sc-rank {
-  border-color: var(--gold);
-  color: var(--gold);
-}
-
-.sc-item-main { flex: 1 1 auto; min-width: 0; }
-
-.sc-item-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.sc-item-title {
-  font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
+a.sc-card {
   text-decoration: none;
-  border-bottom: 1px solid transparent;
-  transition: color .2s ease, border-color .2s ease;
+  background: var(--surface);
+  border-color: var(--line);
 }
-a.sc-item-title:hover {
-  color: var(--accent);
-  border-bottom-color: var(--accent-soft);
+a.sc-card:hover,
+a.sc-card:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface);
 }
-.sc-item-part,
-.sc-item-author {
-  font-size: 12px;
-  color: var(--ink-3);
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-}
+a.sc-card:hover .sr-title { color: var(--accent); }
 
-/* 强度条 */
-.sc-bar {
-  height: 5px;
-  border-radius: 3px;
-  background: var(--surface-2);
-  overflow: hidden;
-  margin-bottom: 8px;
+/* ── OP娘想对你说 ──
+   暖纸底的店主便笺：左侧书脊状细线 + 衬线正文。内容是一次性生成的，不缓存。 */
+.sc-opgirl {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--gold) 34%, var(--line));
+  background: color-mix(in srgb, var(--gold) 7%, var(--surface));
+  border-left: 3px solid var(--gold);
 }
-.sc-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--ink-3);
-  transition: width .45s cubic-bezier(.2,.7,.3,1);
-}
-.sc-bar-fill.strong { background: linear-gradient(90deg, var(--accent-soft), var(--accent)); }
-.sc-bar-fill.medium { background: var(--accent-soft); }
-.sc-bar-fill.faint  { background: var(--line-strong); }
-
-.sc-item-meta {
+.sc-opgirl[hidden] { display: none; }
+.sc-og-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
 }
-.sc-badge {
-  font-size: 11.5px;
-  padding: 1.5px 8px;
-  border-radius: 20px;
-  border: 1px solid var(--line-strong);
-  color: var(--ink-3);
-}
-.sc-badge.strong {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.sc-badge.medium { border-color: var(--accent-soft); color: var(--ink-2); }
-.sc-num {
-  font-size: 11.5px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.sc-notes {
-  list-style: none;
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.sc-notes li {
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--ink-3);
-  padding-left: 14px;
-  position: relative;
-}
-.sc-notes li::before {
-  content: "·";
-  position: absolute;
-  left: 4px;
+.sc-og-ava {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line));
+  background: color-mix(in srgb, var(--gold) 14%, var(--surface));
   color: var(--gold);
+}
+.sc-og-ava svg { width: 14px; height: 14px; }
+.sc-og-title {
+  font-family: var(--serif);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--ink);
+}
+.sc-og-body {
+  font-family: var(--serif);
+  font-size: 14.5px;
+  line-height: 1.95;
+  color: var(--ink-2);
+  word-break: break-word;
+  min-height: 1.95em;
 }
 
 /* ── 错误 ── */
@@ -292,6 +230,9 @@ a.sc-item-title:hover {
   .sc-main { padding: 22px var(--page-pad-sm) 0; }
   .sc-hero h1 { font-size: 25px; }
   .sc-textarea { min-height: 200px; font-size: 16px; }
-  .sc-item { padding: 13px; gap: 11px; }
+  .sc-cards { gap: 8px; }
+  .sc-card { padding: 9px; gap: 10px; }
+  .sc-opgirl { padding: 14px 15px; margin-top: 12px; }
+  .sc-og-body { font-size: 14px; line-height: 1.9; }
   .sc-foot { padding: 14px var(--page-pad-sm) 0; }
 }

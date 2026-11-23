@@ -14,7 +14,7 @@
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
-<link rel="stylesheet" href="/assets/stylecheck.css?v=3">
+<link rel="stylesheet" href="/assets/stylecheck.css?v=4">
 </head>
 <body class="sc-body">
 
@@ -67,8 +67,16 @@
 
   <section class="sc-result" id="scResult" hidden>
     <div class="sc-verdict" id="scVerdict"></div>
-    <ol class="sc-list" id="scList"></ol>
-    <ul class="sc-notes" id="scNotes"></ul>
+    <div class="sc-cards" id="scList"></div>
+    <div class="sc-opgirl" id="scOpgirl" hidden>
+      <div class="sc-og-head">
+        <span class="sc-og-ava" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>
+        </span>
+        <span class="sc-og-title">OP娘想对你说</span>
+      </div>
+      <div class="sc-og-body" id="scOpgirlBody"></div>
+    </div>
   </section>
 
   <div class="sc-error" id="scError" hidden></div>
@@ -81,6 +89,6 @@
 </footer>
 
 <script src="/assets/sitenav.js?v=1"></script>
-<script src="/assets/stylecheck.js?v=2"></script>
+<script src="/assets/stylecheck.js?v=3"></script>
 </body>
 </html>

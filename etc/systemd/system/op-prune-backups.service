@@ -1,0 +1,10 @@
+[Unit]
+Description=OP 站点备份保留策略（/opt/backups + content-backups）
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/op-prune-backups
+StandardOutput=journal
+StandardError=journal

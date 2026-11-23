@@ -47,11 +47,13 @@ window.NOVEL_DATA = {
       "raters": {
         "u:test1": 8,
         "u:Guest_357": 9,
-        "u:石松Pinuspinea": 9
+        "u:石松Pinuspinea": 9,
+        "u:哈基杰": 10,
+        "u:Existence": 8
       },
-      "ratingCount": 3,
+      "ratingCount": 5,
       "ratingEpoch": 5,
-      "ratingSum": 26,
+      "ratingSum": 44,
       "slogan": "「我不知道故事里的谁是骑士，谁是少女。」",
       "status": "ongoing",
       "title": "少女骑士病"
@@ -125,11 +127,12 @@ window.NOVEL_DATA = {
       "raters": {
         "u:HiroiWaka": 8,
         "u:火星运河": 10,
-        "u:Saruma": 8
+        "u:Saruma": 8,
+        "u:Existence": 9
       },
-      "ratingCount": 3,
+      "ratingCount": 4,
       "ratingEpoch": 2,
-      "ratingSum": 26,
+      "ratingSum": 35,
       "slogan": "「可爱是天生的魔法。」",
       "status": "ongoing",
       "title": "「夜」是夕的推"
@@ -305,11 +308,12 @@ window.NOVEL_DATA = {
       "lastModified": "2026-07-25 08:48:45",
       "meta": "原创 · 纯爱 · 奇幻 · 世界系",
       "raters": {
-        "u:HiroiWaka": 7
+        "u:HiroiWaka": 7,
+        "u:Existence": 8
       },
-      "ratingCount": 1,
+      "ratingCount": 2,
       "ratingEpoch": 1,
-      "ratingSum": 7,
+      "ratingSum": 15,
       "slogan": "「很简单的是，我爱你，这就已经是一种对命运的反抗了。」",
       "status": "finished",
       "title": "夏之妖",
@@ -360,11 +364,12 @@ window.NOVEL_DATA = {
       "lastModified": "2026-07-28 08:23:14",
       "meta": "原创 · 奇幻 · 寓言",
       "raters": {
-        "u:HiroiWaka": 9
+        "u:HiroiWaka": 9,
+        "u:Existence": 9
       },
-      "ratingCount": 1,
+      "ratingCount": 2,
       "ratingEpoch": 2,
-      "ratingSum": 9,
+      "ratingSum": 18,
       "slogan": "「你说，这个世界上真的有神灵存在吗？」",
       "status": "finished",
       "title": "神灵的低语不是回答",
@@ -409,11 +414,12 @@ window.NOVEL_DATA = {
       "lastModified": "2026-09-27 09:48:36",
       "meta": "原创 · 现实 · 寓言",
       "raters": {
-        "u:HiroiWaka": 9
+        "u:HiroiWaka": 9,
+        "u:Existence": 10
       },
-      "ratingCount": 1,
+      "ratingCount": 2,
       "ratingEpoch": 1,
-      "ratingSum": 9,
+      "ratingSum": 19,
       "slogan": "「我的生活里，多出了一个不存在的人。」",
       "status": "finished",
       "title": "妄想症"
@@ -524,11 +530,12 @@ window.NOVEL_DATA = {
       "lastModified": "2026-08-01 20:29:26",
       "meta": "原创 · 奇幻 · 哲学",
       "raters": {
-        "u:HiroiWaka": 8
+        "u:HiroiWaka": 8,
+        "u:Existence": 9
       },
-      "ratingCount": 1,
+      "ratingCount": 2,
       "ratingEpoch": 1,
-      "ratingSum": 8,
+      "ratingSum": 17,
       "slogan": "「所以要一直跑，别回头。」",
       "status": "finished",
       "title": "世界树",
@@ -592,11 +599,11 @@ window.NOVEL_DATA = {
           "title": "死河"
         },
         {
+          "charCount": 5752,
           "index": 2,
-          "title": "秦皇岛人",
-          "subtitle": "作者:ShourdU",
           "paraCount": 44,
-          "charCount": 5752
+          "subtitle": "作者:ShourdU",
+          "title": "秦皇岛人"
         },
         {
           "charCount": 1800,
@@ -716,8 +723,30 @@ window.NOVEL_DATA = {
           "paraCount": 38,
           "subtitle": "作者:Saruma",
           "title": "世界的小规模溶解"
+        },
+        {
+          "index": 20,
+          "title": "复活",
+          "subtitle": "作者:忧黎",
+          "paraCount": 5,
+          "charCount": 571
+        },
+        {
+          "index": 21,
+          "title": "月の序章",
+          "subtitle": "作者:忧黎",
+          "paraCount": 75,
+          "charCount": 665
+        },
+        {
+          "index": 22,
+          "title": "oiseau aquatique",
+          "subtitle": "作者:忧黎",
+          "paraCount": 15,
+          "charCount": 153
         }
       ],
+      "comments": [],
       "cover": {
         "css": "linear-gradient(155deg,#D6E8DC 0%,#BBD6C6 45%,#9CC0AC 100%)",
         "id": "g-green",
@@ -729,7 +758,7 @@ window.NOVEL_DATA = {
       "creator": "OP文学社",
       "desc": "随笔及短篇合集",
       "id": "user-mrq1isp6",
-      "lastModified": "2026-09-27 21:21:30",
+      "lastModified": "2026-11-19 17:23:02",
       "meta": "原创 · 短篇 · 杂谈",
       "raters": {
         "u:HiroiWaka": 8
@@ -742,71 +771,79 @@ window.NOVEL_DATA = {
       "title": "随笔及短篇合集"
     },
     {
-      "id": "user-mujd6dck",
-      "title": "在海边聆听你的背影",
       "author": "莳轩拾雨",
-      "meta": "原创",
-      "desc": "和歌山，淡嶋神社;\n加太，友之岛;\n三月的那天，我望着载着人偶的白舟飘向远方，聆听\n她的背影。",
-      "cover": {
-        "kind": "image",
-        "label": "在海边聆听你的背影",
-        "titleColor": "white",
-        "image": "/assets/covers/user-mujd6dck.jpg"
-      },
       "chapters": [
         {
+          "charCount": 3675,
           "index": 1,
-          "title": "序",
-          "subtitle": "Yayoi",
           "paraCount": 125,
-          "charCount": 3675
+          "subtitle": "Yayoi",
+          "title": "序"
         },
         {
+          "charCount": 3701,
           "index": 2,
-          "title": "第一章",
-          "subtitle": "Serein",
           "paraCount": 134,
-          "charCount": 3701
+          "subtitle": "Serein",
+          "title": "第一章"
         },
         {
+          "charCount": 3621,
           "index": 3,
-          "title": "第二章",
-          "subtitle": "Toska",
           "paraCount": 74,
-          "charCount": 3621
+          "subtitle": "Toska",
+          "title": "第二章"
         },
         {
+          "charCount": 10117,
           "index": 4,
-          "title": "第三章",
-          "subtitle": "Liora",
           "paraCount": 389,
-          "charCount": 10117
+          "subtitle": "Liora",
+          "title": "第三章"
         },
         {
+          "charCount": 6538,
           "index": 5,
-          "title": "第四章",
-          "subtitle": "Stranding",
           "paraCount": 256,
-          "charCount": 6538
+          "subtitle": "Stranding",
+          "title": "第四章"
         },
         {
+          "charCount": 12256,
           "index": 6,
-          "title": "第五章",
-          "subtitle": "Valuri",
           "paraCount": 433,
-          "charCount": 12256
+          "subtitle": "Valuri",
+          "title": "第五章"
+        },
+        {
+          "index": 7,
+          "title": "第六章",
+          "subtitle": "Wasureru",
+          "paraCount": 563,
+          "charCount": 14871
         }
       ],
-      "slogan": "白舟远飘，我在海边聆听你的背影",
-      "status": "ongoing",
+      "comments": [],
+      "cover": {
+        "image": "/assets/covers/user-mujd6dck.jpg",
+        "kind": "image",
+        "label": "在海边聆听你的背影",
+        "titleColor": "white"
+      },
       "creator": "Cloudy",
-      "ratingSum": 9,
-      "ratingCount": 1,
-      "ratingEpoch": 1,
+      "desc": "和歌山，淡嶋神社;\n加太，友之岛;\n三月的那天，我望着载着人偶的白舟飘向远方，聆听\n她的背影。",
+      "id": "user-mujd6dck",
+      "lastModified": "2026-11-18 13:01:30",
+      "meta": "原创",
       "raters": {
         "u:HiroiWaka": 9
       },
-      "lastModified": "2026-09-27 13:21:29"
+      "ratingCount": 1,
+      "ratingEpoch": 1,
+      "ratingSum": 9,
+      "slogan": "白舟远飘，我在海边聆听你的背影",
+      "status": "ongoing",
+      "title": "在海边聆听你的背影"
     },
     {
       "author": "莳轩拾雨",
@@ -1018,11 +1055,12 @@ window.NOVEL_DATA = {
       "slogan": "艰难苦恨繁霜鬓。",
       "status": "finished",
       "creator": "ShourdU",
-      "ratingSum": 10,
-      "ratingCount": 1,
+      "ratingSum": 20,
+      "ratingCount": 2,
       "ratingEpoch": 1,
       "raters": {
-        "u:HiroiWaka": 10
+        "u:HiroiWaka": 10,
+        "u:Existence": 10
       },
       "lastModified": "2026-09-27 18:22:50"
     },
@@ -1070,11 +1108,12 @@ window.NOVEL_DATA = {
       "lastModified": "2026-10-01 22:03:36",
       "meta": "原创",
       "raters": {
-        "u:HiroiWaka": 8
+        "u:HiroiWaka": 8,
+        "u:哈基杰": 7
       },
-      "ratingCount": 1,
+      "ratingCount": 2,
       "ratingEpoch": 0,
-      "ratingSum": 8,
+      "ratingSum": 15,
       "slogan": "",
       "status": "finished",
       "title": "霜野沢的雪"
@@ -1131,12 +1170,13 @@ window.NOVEL_DATA = {
       "slogan": "",
       "status": "ongoing",
       "creator": "华云礼",
-      "ratingSum": 19,
-      "ratingCount": 2,
+      "ratingSum": 27,
+      "ratingCount": 3,
       "ratingEpoch": 0,
       "raters": {
         "u:HiroiWaka": 9,
-        "u:ShourdU": 10
+        "u:ShourdU": 10,
+        "u:Saruma": 8
       },
       "lastModified": "2026-10-01 22:02:31"
     },
@@ -1161,126 +1201,152 @@ window.NOVEL_DATA = {
       "creator": "唯一寒生之平",
       "desc": "仅以此书，悼念儿时的一些过往",
       "id": "user-mvwlljen",
-      "lastModified": "2026-11-01 00:35:13",
+      "lastModified": "2026-11-12 17:54:29",
       "meta": "原创",
-      "raters": {
-        "u:唯一寒生之平": 10
-      },
-      "ratingCount": 1,
-      "ratingEpoch": 0,
-      "ratingSum": 10,
+      "raters": {},
+      "ratingCount": 0,
+      "ratingEpoch": 2,
+      "ratingSum": 0,
       "slogan": "",
       "status": "ongoing",
       "title": "夜蔷薇的亡语"
+    },
+    {
+      "id": "user-mwm9mtw0-xromia",
+      "title": "好色之徒",
+      "author": "忧黎",
+      "meta": "原创",
+      "desc": "（还没有简介，点开「作品信息」添加一句吧）",
+      "cover": {
+        "kind": "image",
+        "label": "pervert",
+        "titleColor": "white",
+        "id": "g-purple",
+        "css": "linear-gradient(155deg,#DED4EC 0%,#C9BBE0 45%,#AD9CCB 100%)",
+        "image": "/assets/covers/user-mwm9mtw0-xromia.jpg"
+      },
+      "chapters": [
+        {
+          "index": 1,
+          "title": "好色之徒",
+          "subtitle": "",
+          "paraCount": 67,
+          "charCount": 4512
+        }
+      ],
+      "slogan": "",
+      "status": "finished",
+      "creator": "moutarde",
+      "ratingSum": 9,
+      "ratingCount": 1,
+      "ratingEpoch": 0,
+      "raters": {
+        "u:HiroiWaka": 9
+      },
+      "lastModified": "2026-11-18 23:19:38"
+    },
+    {
+      "id": "user-mwm9u0vn-ijyh5j",
+      "title": "女郎花",
+      "author": "忧黎",
+      "meta": "原创",
+      "desc": "（还没有简介，点开「作品信息」添加一句吧）",
+      "cover": {
+        "kind": "image",
+        "label": "ハマウツボ",
+        "titleColor": "white",
+        "image": "/assets/covers/user-mwm9u0vn-ijyh5j.jpg"
+      },
+      "chapters": [
+        {
+          "index": 1,
+          "title": "女郎花",
+          "subtitle": "",
+          "paraCount": 231,
+          "charCount": 9424
+        }
+      ],
+      "slogan": "",
+      "status": "finished",
+      "creator": "moutarde",
+      "ratingSum": 10,
+      "ratingCount": 1,
+      "ratingEpoch": 0,
+      "raters": {
+        "u:HiroiWaka": 10
+      },
+      "lastModified": "2026-11-18 23:25:41"
+    },
+    {
+      "id": "user-mwqjruf5-mkk2hr",
+      "title": "至少60年后，你再到对岸吧",
+      "author": "思汐吖",
+      "meta": "原创·短篇·治愈·生死·理想",
+      "desc": "海边幻境里与思念之人重逢，他终于和自己和解，带着心愿重回人间。",
+      "cover": {
+        "kind": "image",
+        "label": "至少60年后，你再到对岸吧",
+        "titleColor": "black",
+        "id": "g-blue",
+        "css": "linear-gradient(155deg,#DCE4EC 0%,#C4D0DC 45%,#AAB9C8 100%)",
+        "image": "/assets/covers/user-mwqjruf5-mkk2hr.png"
+      },
+      "chapters": [
+        {
+          "index": 1,
+          "title": "至少60年后，你再到对岸吧",
+          "subtitle": "",
+          "paraCount": 71,
+          "charCount": 2482
+        }
+      ],
+      "slogan": "至少六十年后，你再到对岸吧",
+      "status": "finished",
+      "creator": "思汐吖",
+      "ratingSum": 18,
+      "ratingCount": 2,
+      "ratingEpoch": 0,
+      "raters": {
+        "u:思汐吖": 10,
+        "u:Existence": 8
+      },
+      "lastModified": "2026-11-21 23:30:32"
+    },
+    {
+      "id": "user-mwrw2im1-cj5lse",
+      "title": "残滓",
+      "author": "忧黎",
+      "meta": "原创",
+      "desc": "（还没有简介，点开「作品信息」添加一句吧）",
+      "cover": {
+        "kind": "image",
+        "label": "Restes",
+        "titleColor": "white",
+        "image": "/assets/covers/user-mwrw2im1-cj5lse.jpg"
+      },
+      "chapters": [
+        {
+          "index": 1,
+          "title": "残渣",
+          "subtitle": "",
+          "paraCount": 39,
+          "charCount": 2580
+        }
+      ],
+      "slogan": "",
+      "status": "ongoing",
+      "creator": "moutarde",
+      "ratingSum": 0,
+      "ratingCount": 0,
+      "ratingEpoch": 0,
+      "raters": {},
+      "lastModified": "2026-11-22 21:48:11"
     }
   ],
   "current": "imp-夏之妖-改",
   "announcement": {
     "title": "站点公告",
-    "content": "哈喽，我们是OP(Orginator&#x27;s Party)文学社。<br>这是我们的创作内容的纯净阅读器，内容会和微信同名公众号&quot;OP文学社&quot;同步更新。<br>OP文学社于2023年10月14日开始正式运营。<div><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"></span></span></span><blockquote><span class=\"c-white\"><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"><span class=\"c-red\">运营此网站的主要</span></span></span><span class=\"c-black\"><span class=\"c-red\">目的是为OP文学社读者提供体验感更好的阅读环境，同时欢迎粉丝或有意向投稿的用户加入粉丝群。<br></span></span></span></span></span></span></span></span></span></span></span><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-black\"><span class=\"c-red\">本网站为非盈利网站，不涉及专业的网络小说创</span></span><span class=\"c-red\">作以及变现的相关内容，欢迎有兴趣进行轻小说创作的同好或ACGN爱好者加入。</span></span></span></span></span></span></blockquote><div><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-red\"><span class=\"c-black\">相关联B站账号:莳轩拾雨uid455065934</span></span></span></span></span></span></span></div>微信:​</div><img src=\"/assets/ann/fa9ca2768b10ca19.png\"><div>​QQ：<div><img src=\"/assets/ann/88bb92842d4ec53b.png\"></div></div>",
-    "updatedAt": "2026-11-04 15:18"
-  },
-  "initialAdmins": [
-    "dmrnkmtt5vs1fe8ds",
-    "dmrnfosm8at5erz24",
-    "dmugyf5ziybrmk1h8"
-  ],
-  "certifiedAdmins": [
-    "dmrqdqbnj1wgp9xwz",
-    "dmrqdfo1lnftg1qa2"
-  ],
-  "adminLogins": {
-    "699d1e59-ac07-4933-ad42-1b54c92b36bf": {
-      "firstSeen": "2026-09-22 20:59:33",
-      "lastLogin": "2026-09-22 20:59:33",
-      "ua": "Mozilla/5.0 (Linux; Android 13; XT2301-5 Build/T1TR33.4-30-62; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/150.0.7871.189 Mobile Safari/537.36 XWEB/1500135 MMWEBSDK/20260901 MMWEBID/"
-    },
-    "971dde9d-703b-4e55-aa81-34a8c7e7d9f3": {
-      "firstSeen": "2026-09-22 21:15:08",
-      "lastLogin": "2026-09-22 21:15:08",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13) UnifiedPCW"
-    },
-    "b1c48b57-24d7-4d6a-a271-27827db08d79": {
-      "firstSeen": "2026-09-22 21:14:53",
-      "lastLogin": "2026-09-22 21:14:53",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0"
-    },
-    "dmrnfosm8at5erz24": {
-      "firstSeen": "2026-07-18 20:01:44",
-      "lastLogin": "2026-07-19 10:02:09",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0"
-    },
-    "dmrnfu893a4y43lwd": {
-      "firstSeen": "2026-07-18 20:01:15",
-      "lastLogin": "2026-07-18 20:38:25",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13) UnifiedPCW"
-    },
-    "dmrnizrkanpck84iz": {
-      "firstSeen": "2026-07-18 20:45:02",
-      "lastLogin": "2026-07-18 22:07:58",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13) UnifiedPCW"
-    },
-    "dmrnkmtt5vs1fe8ds": {
-      "firstSeen": "2026-07-18 20:01:24",
-      "lastLogin": "2026-07-25 09:14:03",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Edg/150.0.0.0"
-    },
-    "dmrpoo56sn3f3623x": {
-      "firstSeen": "2026-07-18 20:16:47",
-      "lastLogin": "2026-07-25 13:39:32",
-      "ua": "Mozilla/5.0 (Linux; Android 15; REA-AN00 Build/HONORREA-AN00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/146.0.7680.178 Mobile Safari/537.36 XWEB/1460249 MMWEBSDK/20260502 MMWEBID/9"
-    },
-    "dmrqaoc3aqv5n15pm": {
-      "firstSeen": "2026-07-18 20:18:31",
-      "lastLogin": "2026-07-18 22:09:54",
-      "ua": "Mozilla/5.0 (Linux; Android 12; BTK-W00 Build/HUAWEIBTK-W00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/146.0.7680.178 Safari/537.36 XWEB/1460217 MMWEBSDK/20260502 MMWEBID/9160 REV/"
-    },
-    "dmrqdfo1lnftg1qa2": {
-      "firstSeen": "2026-07-18 20:57:15",
-      "lastLogin": "2026-07-18 20:57:15",
-      "ua": "Mozilla/5.0 (Linux; Android 13; XT2301-5 Build/T1TR33.4-30-62; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/146.0.7680.178 Mobile Safari/537.36 XWEB/1460249 MMWEBSDK/20250201 MMWEBID/"
-    },
-    "dmrqdqbnj1wgp9xwz": {
-      "firstSeen": "2026-07-18 21:05:23",
-      "lastLogin": "2026-07-18 21:05:23",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
-    },
-    "dmrqfh6bemqidhy1p": {
-      "firstSeen": "2026-07-18 21:54:26",
-      "lastLogin": "2026-07-19 10:01:55",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Edg/150.0.0.0"
-    },
-    "dmrqg2hjvx4zoknb5": {
-      "firstSeen": "2026-07-18 22:10:50",
-      "lastLogin": "2026-07-18 22:10:50",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0"
-    },
-    "dmrxhrtrldxfi6cv3": {
-      "firstSeen": "2026-07-26 13:34:30",
-      "lastLogin": "2026-07-26 13:34:30",
-      "ua": "Mozilla/5.0 (Linux; Android 12; BTK-W00 Build/HUAWEIBTK-W00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/146.0.7680.178 Safari/537.36 XWEB/1460249 MMWEBSDK/20260502 MMWEBID/9160 REV/"
-    },
-    "dmu20suwe7q5b9ez7": {
-      "firstSeen": "2026-09-15 09:56:04",
-      "lastLogin": "2026-09-15 09:56:44",
-      "ua": "Mozilla/5.0 (Linux; Android 13; XT2301-5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.210 Mobile Safari/537.36"
-    },
-    "dmugyf5ziybrmk1h8": {
-      "firstSeen": "2026-09-26 19:48:49",
-      "lastLogin": "2026-09-26 19:48:49",
-      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0"
-    }
-  },
-  "deviceNotes": {
-    "dmrqdqbnj1wgp9xwz": "莳轩拾雨",
-    "dmrqdfo1lnftg1qa2": "ShourdU",
-    "dmrqfh6bemqidhy1p": "PC1/edge",
-    "dmrnfosm8at5erz24": "PC1/firefox",
-    "dmrnkmtt5vs1fe8ds": "PC2/edge",
-    "dmrnizrkanpck84iz": "PC2/wechat",
-    "dmrpoo56sn3f3623x": "手机/wechat",
-    "dmrqaoc3aqv5n15pm": "Bpad1/wechat",
-    "dmrnfu893a4y43lwd": "PC1/wechact",
-    "dmrqg2hjvx4zoknb5": "PC2/firefox"
+    "content": "哈喽，我们是OP(Orginator&#x27;s Party)文学社。<br>这是我们的创作内容的纯净阅读器，内容会和微信同名公众号&quot;OP文学社&quot;同步更新。<br>OP文学社于2023年10月14日开始正式运营。<div><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"></span></span></span><blockquote><span class=\"c-white\"><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-white\"><span class=\"c-red\"><span class=\"c-black\"><span class=\"c-red\">运营此网站的主要</span></span></span><span class=\"c-black\"><span class=\"c-red\">目的是为OP文学社读者提供体验感更好的阅读环境，同时欢迎粉丝或有意向投稿的用户加入粉丝群。<br></span></span></span></span></span></span></span></span></span></span></span><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-black\"><span class=\"c-red\">本网站为非盈利网站，不涉及专业的网络小说创</span></span><span class=\"c-red\">作以及变现的相关内容，欢迎有兴趣进行轻小说创作的同好或ACGN爱好者加入。</span></span></span></span></span></span></blockquote><div><span class=\"c-black\"><span class=\"c-black\"><span class=\"f-l\"><span class=\"f-s\"><span class=\"f-m\"><span class=\"c-red\"><span class=\"c-black\">相关联B站账号:莳轩拾雨uid455065934</span></span></span></span></span></span></span></div>微信:​</div><img src=\"/assets/ann/b3b69e8b10e0cf46.png\"><div>​QQ：<div><img src=\"/assets/ann/88bb92842d4ec53b.png\"></div></div>",
+    "updatedAt": "2026-11-18 12:52"
   }
 };

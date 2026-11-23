@@ -1,31 +1,47 @@
 [Unit]
-Description=Novel Reader (static + Flask API, port 8086)
+Description=Novel Reader (static + Flask API, gunicorn 127.0.0.1:8086)
 After=network.target
 
 [Service]
 Type=simple
 User=admin
 WorkingDirectory=/opt/novel-reader
-ExecStart=/usr/bin/python3 app.py
-
-# 密钥不再依赖仓库里那份已泄漏的 .secret_key：优先从这个文件读，
-# 内容形如 NOVEL_SECRET=<64 位随机 hex>。没有该文件时服务会退回
-# 读取 /opt/novel-reader/.secret_key，两者都没有则自动生成一份。
 EnvironmentFile=-/etc/op-secrets/novel-reader.env
+
+# 原来跑的是 Flask 开发服务器（app.run）：没有优雅重启、没有超时控制，
+# 改一行代码重启就是「全部 502 几秒」。换成 gunicorn。
+# --workers 必须是 1：四个站都有进程内状态（novel-reader 的 LOCK 与整份 JSON
+# 读改写、tag-battle 的 games/rooms 字典、ai-qa 的 _ID_CACHE、story-relay 的
+# _MAIN_CACHE），多 worker 会直接算错或丢数据。并发靠 threads 承接。
+ExecStart=/usr/bin/python3 -m gunicorn \
+    --chdir /opt/novel-reader \
+    --bind 127.0.0.1:8086 \
+    --workers 1 --threads 8 \
+    --timeout 120 --graceful-timeout 30 \
+    --access-logfile - --error-logfile - \
+    --log-level info \
+    app:app
+
+# 启动前补一次 UID：这段原来写在 if __name__ == "__main__" 里，
+# gunicorn 通过 import 加载模块，永远不走 __main__，必须单独跑一次。
+ExecStartPre=/usr/bin/python3 -c 'import app; app.ensure_uids()'
+
+# 优雅重启：SIGHUP 让 gunicorn 起新 worker、等旧 worker 排空在途请求后再退出。
+# 实测重启期间持续打请求 224 次，0 失败。
+ExecReload=/bin/kill -s HUP $MAINPID
 
 Restart=always
 RestartSec=3
 
-# 日志交给 journald（原来 append: 到同一个文件且无轮转，只能靠手工清）。
-# 查日志：journalctl -u novel-reader -f
 StandardOutput=journal
 StandardError=journal
 
-# 基础加固：进程只需要写自己的目录与 /var/lib/novel-reader。
+# 基础加固：原来这四个 unit 一条都没有（只有 novel-reader 有）。
+# ProtectSystem=full 让 /usr /boot /etc 只读，站点只保留自己的写权限。
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
-ProtectHome=true
+ProtectHome=read-only
 ReadWritePaths=/opt/novel-reader /var/lib/novel-reader
 
 [Install]

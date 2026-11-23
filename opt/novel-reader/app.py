@@ -22,7 +22,7 @@ from urllib.parse import quote
 import urllib.error
 import urllib.request
 
-from flask import Flask, send_from_directory, request, jsonify, abort, session
+from flask import Flask, send_from_directory, request, jsonify, abort, session, redirect
 from flask_compress import Compress
 from werkzeug.security import generate_password_hash, check_password_hash
 import secrets
@@ -487,6 +487,16 @@ def _load_secret():
     if env:
         return env
     if not os.path.exists(SECRET_FILE):
+        # 走到这里说明既没有环境变量、也没有回退文件。自动生成能保证站点起得来，
+        # 但所有人当场掉线，而且下次重启若文件又不在会再换一把——所以留一条告警，
+        # 让运维在 journalctl 里能看见「密钥是临时生成的」。
+        try:
+            app.logger.warning(
+                "NOVEL_SECRET 未设置且 %s 不存在，本次会话密钥为临时生成；"
+                "重启后会失效，请在 /etc/op-secrets/novel-reader.env 里固定它。",
+                SECRET_FILE)
+        except Exception:
+            pass
         tmp = SECRET_FILE + ".tmp"
         with open(tmp, "w") as f:
             f.write(secrets.token_hex(32))
@@ -502,6 +512,10 @@ app.secret_key = _load_secret()
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = True   # 站点已启用 HTTPS(www.opliterature.com)，Cookie 仅经 HTTPS 传输
+# 请求体上限：nginx 那层给了 50m（为了封面大图），Flask 这边原来完全没有上限。
+# 8086 现在只听 127.0.0.1，但保险起见仍然显式声明——否则一个写错的脚本直连本机
+# 端口就能让进程把几 GB 请求体读进内存。
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
 
 AGREEMENT_FILE = "/var/lib/novel-reader/agreement.json"   # 创作者协议（版本号化，改版可强制重签）
 CHANGELOG_FILE = "/var/lib/novel-reader/changelog.json"   # 作品修改记录（web 根外，供后台查阅）
@@ -821,12 +835,30 @@ Compress(app)  # 开启 gzip/brotli：目录 25KB、正文按需，加载时间�
 
 @app.after_request
 def _cache_policy(resp):
-    # 静态资源：no-cache + ETag（Werkzeug 已自动加），没变秒开/304、被改立即拉新。
-    # API 接口：no-store，保证实时数据。
-    # /stylecheck/api/ 单独列出来：它不在 /api/ 前缀下，否则会落到下面的 no-cache
-    # 分支——文风鉴定的 OP娘短评是一次性生成的，被缓存住就等于「保留缓存」。
-    if request.path.startswith("/api/") or request.path.startswith("/stylecheck/api/"):
+    # 分四档。判断顺序有意义：先排掉最危险的，再放长缓存。
+    #
+    #   /api/ 与 /stylecheck/api/ -> no-store
+    #     OP娘短评一次性生成，缓存住就等于「保留缓存」。
+    #
+    #   /assets/content/ 与 /assets/covers/ -> no-cache
+    #     这两类是「同一个 work id 原地改名不变」的：改稿覆盖同名 json、
+    #     换封面 os.replace 覆盖同名 <work_id>.<ext>。给它们 immutable 会让
+    #     读者盯着旧正文/旧封面看一个月，代价比省几次 304 大得多。
+    #
+    #   /assets/ 其余 -> 30 天 immutable
+    #     剩下的是「文件名不变则内容不变」的：app.js / style.css / palette.css /
+    #     theme.js 都带 ?v= 版本戳，ann/ 下公告图用内容 sha1 命名（天然内容寻址）。
+    #     原来统一 no-cache，每个访客每次刷新都要回源验证（实测 304 占全部请求 21%），
+    #     这些恰恰最该被浏览器长期留住。改文件时提升 ?v= 即可失效。
+    #
+    #   HTML 与其他 -> no-cache + ETag，没变秒开 / 304、被改立即拉新。
+    path = request.path
+    if path.startswith("/api/") or path.startswith("/stylecheck/api/"):
         resp.headers["Cache-Control"] = "no-store"
+    elif path.startswith("/assets/content/") or path.startswith("/assets/covers/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    elif path.startswith("/assets/"):
+        resp.headers["Cache-Control"] = "public, max-age=2592000, immutable"
     else:
         resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -2301,6 +2333,10 @@ def api_search():
 @app.route("/", defaults={"p": "index.html"})
 @app.route("/<path:p>")
 def static_route(p):
+    # favicon.ico：站点只有 /assets/favicon.svg，但浏览器与爬虫仍会请求根路径的
+    # .ico（线上每天稳定 404 七次）。这里直接 301 过去，省一次 404 也省一次日志噪音。
+    if p == "favicon.ico":
+        return redirect("/assets/favicon.svg", code=301)
     if not _static_allowed(p):
         abort(404)
     full = os.path.join(BASE, p)

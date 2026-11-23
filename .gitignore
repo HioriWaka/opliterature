@@ -1,9 +1,13 @@
 # Python
 __pycache__/
 *.pyc
+*.pyo
 
-# 运行时密钥与本地标记（服务器上生成，不进仓库）
+# ── 运行时密钥与本地标记（服务器上生成，绝不进仓库）──
+# .secret_key 曾经被提交过，内容至今留在 git 历史里；下面这些规则只是防止它
+# 再出现在工作区索引里（清历史要另用 git filter-repo）。
 opt/novel-reader/.secret_key
+opt/novel-reader/.secret_key.tmp
 opt/novel-reader/.enroll
 opt/*/.secret_key
 opt/*/.sr_secret
@@ -11,10 +15,14 @@ opt/*/.sr_secret
 .env.*
 !.env.example
 
-# 运行时数据：生产账号表、访问开关、数据库、日志、上传
-var/lib/novel-reader/accounts.json
-var/lib/novel-reader/comments.json
+# ── 运行时数据：账号表、评论、修改记录、协议、上下文、数据库、日志、上传 ──
+# 这些是「线上才有唯一真相」的东西，进仓库只会让 clone 出来的人以为那是现役数据。
 var/lib/novel-reader/*.json
+var/lib/novel-reader/*.json.bak*
+var/lib/novel-reader/content-backups/
+var/lib/novel-reader/perm-probe-backup/
+var/lib/novel-reader/remove-work-t-backup/
+var/lib/novel-reader/allworks-verify-backup/
 opt/novel-reader/shared_data.json
 opt/ai-qa-assistant/access.json
 opt/ai-qa-assistant/contexts.json
@@ -30,13 +38,21 @@ opt/*/logs/
 opt/*/server.log
 opt/*/static/uploads/
 
-# 依赖与构建产物
+# ── 依赖与构建产物 ──
 node_modules/
 *.zip
 *.log
 
-# 本地临时/调试
+# ── 本地临时/调试 ──
 _*.py
 _*test*.*
 _tmp_test/
 .workbuddy/
+
+# ── 服务器上手工留下的备份与调试残留（曾在 /opt/novel-reader 积到 21 MB）──
+*.bak
+*.bak-*
+*.bak.*
+.backup-*
+.backup*
+__pycache__/

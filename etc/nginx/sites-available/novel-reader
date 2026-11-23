@@ -98,17 +98,6 @@ server {
         proxy_set_header X-Forwarded-Prefix "/tagbattle";
     }
 
-    # ── DTC game：原本 /dtc/ 反代到 127.0.0.1:8090，但线上从来没有这个服务，
-    # 8090 也没有任何进程监听——访问 /dtc/ 只会稳定返回 502，却让 nginx 配置
-    # 多出一段「看着像有功能、其实是坑」的内容。2026-11 部署时已在线上删除，
-    # 这里同步注释掉，等真有了 DTC 服务再放开。
-    # location = /dtc { return 301 /dtc/; }
-    # location /dtc/ {
-    #     proxy_pass http://127.0.0.1:8090/;
-    #     include /etc/nginx/snippets/op-proxy.conf;
-    #     proxy_set_header X-Forwarded-Prefix "/dtc";
-    # }
-
     # ── story-relay 写作接龙：/storyrelay/ 前缀反代到本机 127.0.0.1:8088 ──
     location = /storyrelay {
         return 301 /storyrelay/;

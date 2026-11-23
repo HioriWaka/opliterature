@@ -1,0 +1,12 @@
+# /var/log 目录对组可写（历史遗留），logrotate 会拒绝轮转并报
+# "parent directory has insecure permissions"，因此显式声明切换到的用户组。
+/var/log/novel-reader-watchdog.log {
+    su root root
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0644 root root
+}

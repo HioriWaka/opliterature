@@ -1,0 +1,7 @@
+[Unit]
+Description=Novel Reader watchdog (oneshot self-heal)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/novel-reader-watchdog.sh

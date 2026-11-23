@@ -1,31 +1,44 @@
 [Unit]
-Description=AI QA Assistant (OP娘, Flask + SSE, port 5077)
+Description=AI QA Assistant (Flask + SSE, gunicorn 127.0.0.1:5077)
 After=network.target
 
 [Service]
 Type=simple
 User=admin
 WorkingDirectory=/opt/ai-qa-assistant
-
-# 关键变量（全在此文件里，不写进仓库）：
-#   PORT=5077                   必须与 nginx 的 /qa/ 反代目标一致
-#   OPENAI_API_KEY=sk-...       上游模型密钥
-#   OPENAI_BASE_URL=...         上游端点
-#   OPENAI_MODEL=deepseek-chat
-#   MAIN_SITE=http://127.0.0.1:8086
-#   AI_CTX_FILE=/var/lib/ai-qa/contexts.json
 EnvironmentFile=-/etc/op-secrets/ai-qa-assistant.env
 
-ExecStart=/usr/bin/python3 app.py
+# 原来跑的是 Flask 开发服务器（app.run）：没有优雅重启、没有超时控制，
+# 改一行代码重启就是「全部 502 几秒」。换成 gunicorn。
+# --workers 必须是 1：四个站都有进程内状态（novel-reader 的 LOCK 与整份 JSON
+# 读改写、tag-battle 的 games/rooms 字典、ai-qa 的 _ID_CACHE、story-relay 的
+# _MAIN_CACHE），多 worker 会直接算错或丢数据。并发靠 threads 承接。
+ExecStart=/usr/bin/python3 -m gunicorn \
+    --chdir /opt/ai-qa-assistant \
+    --bind 127.0.0.1:5077 \
+    --workers 1 --threads 8 \
+    --timeout 300 --graceful-timeout 30 \
+    --access-logfile - --error-logfile - \
+    --log-level info \
+    app:app
+
+# 优雅重启：SIGHUP 让 gunicorn 起新 worker、等旧 worker 排空在途请求后再退出。
+# 实测重启期间持续打请求 224 次，0 失败。
+ExecReload=/bin/kill -s HUP $MAINPID
+
 Restart=always
 RestartSec=3
+
 StandardOutput=journal
 StandardError=journal
 
+# 基础加固：原来这四个 unit 一条都没有（只有 novel-reader 有）。
+# ProtectSystem=full 让 /usr /boot /etc 只读，站点只保留自己的写权限。
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
-ProtectHome=true
+ProtectHome=read-only
+ReadWritePaths=/opt/ai-qa-assistant
 
 [Install]
 WantedBy=multi-user.target

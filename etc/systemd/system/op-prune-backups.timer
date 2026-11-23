@@ -1,0 +1,10 @@
+[Unit]
+Description=每周执行一次 OP 站点备份保留策略
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=1800
+
+[Install]
+WantedBy=timers.target

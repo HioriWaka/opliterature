@@ -44,9 +44,13 @@ node_modules/
 *.log
 
 # ── 本地临时/调试 ──
+# 本地 OP娘 的运行时目录（PID、日志、本地上下文、会话 cookie 值）
+.local-opgirl/
 _*.py
 _*test*.*
 _tmp_test/
+_local-test/
+_pytmp/
 .workbuddy/
 
 # ── 服务器上手工留下的备份与调试残留（曾在 /opt/novel-reader 积到 21 MB）──

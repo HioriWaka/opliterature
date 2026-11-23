@@ -19,9 +19,14 @@
   --opnav-sans:    var(--sans, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
-/* ---------- 遮罩 ---------- */
+/* ---------- 遮罩 ----------
+   层级刻意压在弹窗之下（见文件末尾「层级约定」）：
+   .modal-mask 全站是 200，抽屉如果写 9000 就会把弹窗整个埋掉，
+   用户从抽屉点「账号管理 / 授权 / 认证笔名」后只会看到一层灰，
+   页面还变成点不动的。150/160 仍然盖得住顶栏(50)、搜索浮窗(120)、
+   阅读设置(80) 这些「页面内的浮层」。 */
 .opnav-mask {
-  position: fixed; inset: 0; z-index: 9000;
+  position: fixed; inset: 0; z-index: 150;
   background: rgba(18, 24, 32, .42);
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
@@ -32,7 +37,7 @@
 
 /* ---------- 侧边栏本体 ---------- */
 .opnav {
-  position: fixed; top: 0; left: 0; bottom: 0; z-index: 9001;
+  position: fixed; top: 0; left: 0; bottom: 0; z-index: 160;
   width: 284px; max-width: 86vw;
   display: flex; flex-direction: column;
   background: var(--opnav-bg);
@@ -152,7 +157,7 @@
    ============================================================ */
 .opnav-actions-btn { display: none; }        /* 桌面端不出现 */
 .opnav-acts {
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 9001;
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 160;
   width: 260px; max-width: 80vw;
   display: flex; flex-direction: column;
   background: var(--opnav-bg);
@@ -277,3 +282,29 @@
 @media (max-width: 760px) {
   .opnav-actions-btn { display: grid; }
 }
+
+/* ============================================================
+   层级约定（四站共用这一份，改之前先读这里）
+   ------------------------------------------------------------
+   本站所有浮层按「谁在谁的上面」分四档，同一档之内不要互相压：
+
+     600  toast（app.js / edit.js 里的脚本内联样式）
+     200  .modal-mask / .modal-overlay / .mask —— 各处「弹窗」基线
+     160  .opnav（站点侧边栏）、.opnav-acts（右侧操作抽屉）
+     150  .opnav-mask（它们的遮罩）
+     120  .search-panel（搜索浮窗）· 110 .search-veil
+      90  .drawer-mask / 91 .drawer（阅读器目录）· 80 .settings-pop
+      60  .ann-widget / .progress-track / .site-nav-menu
+      50  .topbar · 40 .reader-topbar
+
+   两条硬规则：
+   1) 抽屉一律低于弹窗。抽屉曾经写 9000/9001，结果从抽屉里点开
+      「账号管理 / 授权 / 认证笔名」，弹窗整个被埋在下面，看起来就是
+      「点了没反应、页面还点不动」。
+   2) 弹窗一律用 .modal-mask 的基线 200，不要自己写小数字。
+      index.html 的创作后台写过 70、协议写过 80、编辑作品罗列写过 78，
+      edit.html 的协议也写过 80 —— 每一个都比账号管理（200）低，
+      从账号管理里再弹一层就被压在下面了。
+   个别需要压在别的弹窗之上的（例如「授权 / 撤销」的二次确认），
+   才在行内写 210，并在那一个标签上注释说明理由。
+   ============================================================ */

@@ -14,7 +14,7 @@
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/edit.css?v=20261118c">
-<link rel="stylesheet" href="/assets/sitenav.css?v=2">
+<link rel="stylesheet" href="/assets/sitenav.css?v=3">
 </head>
 <body>
 
@@ -206,7 +206,9 @@
 </div>
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
-<div class="modal-mask" id="agreementMask" style="display:none;z-index:80">
+<!-- 协议弹窗走 .modal-mask 基线 200：原来写 80，低于编辑页其它弹窗（200），
+     从「尚未关联作者身份」提示里点开协议时会被压在下面。 -->
+<div class="modal-mask" id="agreementMask" style="display:none">
   <div class="modal agreement-modal">
     <div class="modal-title" id="agreementTitle">创作者内容责任协议</div>
     <div class="modal-sub" id="agreementSub"></div>
@@ -222,6 +224,6 @@
 <script src="/assets/api.js?v=20261123c"></script>
 <script src="/assets/edit.js?v=20261118b"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
-<script src="/assets/sitenav.js?v=2" defer></script>
+<script src="/assets/sitenav.js?v=3" defer></script>
 </body>
 </html>

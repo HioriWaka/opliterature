@@ -417,11 +417,14 @@ input[type=range] { width: 100%; accent-color: var(--pink); cursor: pointer; }
 }
 .mode-badge.show { display: inline-block; }
 
-/* ── 弹窗 ── */
+/* ── 弹窗 ──
+   z-index 与其它三站的 .modal-mask / .mask 统一成 200（原先本站是 100）。
+   站内所有弹窗都走这一层：帮助、结算、房间码等等，只要有一个写低了，
+   就会和别的浮层打架。侧边导航用 150/160，永远在弹窗之下。 */
 .modal-overlay {
   display: none; position: fixed; inset: 0;
   background: rgba(200,200,220,0.55); backdrop-filter: blur(4px);
-  flex-direction: column; align-items: center; justify-content: center; z-index: 100;
+  flex-direction: column; align-items: center; justify-content: center; z-index: 200;
 }
 .modal-overlay.show { display: flex; }
 .gameover-box, .help-box {

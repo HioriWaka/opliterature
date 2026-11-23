@@ -358,10 +358,27 @@
   }
 
   actsMask.addEventListener("click", closeActs);
+
+  /* 点了某条操作就收抽屉。
+     这些条目是真身节点，它们自己的 onclick 已经在冒泡到这里的路上
+     跑完了（打开账号管理、切主题、跳个人主页……）。抽屉要是还开着，
+     它 160 的层级就会盖住刚弹出来的浮层（搜索浮窗 120、.modal-mask 200
+     之类的同样会被 160 压住），用户看到的是「点了没反应、页面还点不动」。
+
+     用捕获阶段而不是冒泡：条目的监听里有 e.stopPropagation() 的
+     （主站 #searchToggle 就是——它要拦掉文档级的「点外面关浮窗」），
+     冒泡阶段根本收不到这个点击，抽屉就一直挂着、把刚开的搜索浮窗盖死。
+     捕获阶段在目标之前跑，stopPropagation 拦不住。 */
   actsPanel.addEventListener("click", function (e) {
     var el = e.target.closest ? e.target.closest("[data-opnav-acts-close]") : null;
-    if (el) closeActs();
-  });
+    if (el) { closeActs(); return; }
+    for (var i = 0; i < moved.length; i++) {
+      if (moved[i].node === e.target || (moved[i].node.contains && moved[i].node.contains(e.target))) {
+        closeActs();
+        return;
+      }
+    }
+  }, true);
 
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;

@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/assets/style.css?v=20261123c">
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
-<link rel="stylesheet" href="/assets/sitenav.css?v=2">
+<link rel="stylesheet" href="/assets/sitenav.css?v=3">
 </head>
 <body>
 
@@ -132,8 +132,10 @@
   </div>
 </div>
 
-<!-- 创作后台：作品评分明细 + 修改记录（初始管理员看全部作品与修改记录，作者只看本部作品的评分明细） -->
-<div class="modal-mask" id="dashMask" style="display:none;z-index:70" onclick="Reader.closeDashboard(event)">
+<!-- 创作后台：作品评分明细 + 修改记录（初始管理员看全部作品与修改记录，作者只看本部作品的评分明细）
+     不再自定 z-index：改用 .modal-mask 的基线 200。此前写 70，比「账号管理」的 200 低，
+     从账号管理点进后台、或后台里再弹确认框时就会互相盖住。 -->
+<div class="modal-mask" id="dashMask" style="display:none" onclick="Reader.closeDashboard(event)">
   <div class="modal dash-modal" onclick="event.stopPropagation()">
     <div class="modal-title">创作后台</div>
     <div class="modal-sub" id="dashSub">评分与修改记录</div>
@@ -159,7 +161,9 @@
   </div>
 </div>
 
-<div class="modal-mask" id="agreementMask" style="display:none;z-index:80">
+<!-- 创作者协议 / 编辑作品罗列：同样走 .modal-mask 基线 200。
+     原来分别写 80 / 78，低于账号管理（200），从账号管理或后台里再弹这两层就会被压在下面。 -->
+<div class="modal-mask" id="agreementMask" style="display:none">
   <div class="modal agreement-modal">
     <div class="modal-title" id="agreementTitle">创作者内容责任协议</div>
     <div class="modal-sub" id="agreementSub"></div>
@@ -173,7 +177,7 @@
 </div>
 
 <!-- 作者主页：编辑「作品罗列」（作者自选最多 3 部优先展示，顺序即展示顺序） -->
-<div class="modal-mask" id="pfPickMask" style="display:none;z-index:78" onclick="Reader.closePfPick(event)">
+<div class="modal-mask" id="pfPickMask" style="display:none" onclick="Reader.closePfPick(event)">
   <div class="modal pf-pick-modal" onclick="event.stopPropagation()">
     <div class="modal-title">编辑作品罗列</div>
     <div class="modal-sub">最多选 3 部放在作者主页最前面；顺序即展示顺序，其余作品会以书页层叠的方式收在下方。</div>
@@ -481,6 +485,6 @@
 <script src="/assets/api.js?v=20261123c"></script>
 <script src="/assets/app.js?v=20261123c"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
-<script src="/assets/sitenav.js?v=2" defer></script>
+<script src="/assets/sitenav.js?v=3" defer></script>
 </body>
 </html>

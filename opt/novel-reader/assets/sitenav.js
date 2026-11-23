@@ -106,11 +106,22 @@
     '<nav class="opnav-list" role="menu">' + items + "</nav>" +
     '<div class="opnav-foot">本站为 OP文学社 旗下站点<br>同域共用一套账号与主题</div>';
 
+  /* 两个抽屉（左侧站点栏、右侧操作栏）共用同一把滚动锁。
+     各自 close 时不能无脑删类 —— 另一个还开着就会被一起解锁，
+     于是出现「抽屉开着、页面却能滚」的半开状态。
+     统一由 setLock() 按两边真实状态决定要不要锁。 */
+  function setLock() {
+    var any = aside.classList.contains("open") ||
+              (actsPanel && actsPanel.classList.contains("open"));
+    document.documentElement.classList.toggle("opnav-lock", any);
+  }
+
   function open() {
+    closeActs();          // 两个抽屉互斥：右边开着时先收右边
     mask.classList.add("open");
     aside.classList.add("open");
     aside.setAttribute("aria-hidden", "false");
-    document.documentElement.classList.add("opnav-lock");
+    setLock();
     document.querySelectorAll("[data-opnav-open]").forEach(function (t) {
       t.setAttribute("aria-expanded", "true");
     });
@@ -120,7 +131,7 @@
     mask.classList.remove("open");
     aside.classList.remove("open");
     aside.setAttribute("aria-hidden", "true");
-    document.documentElement.classList.remove("opnav-lock");
+    setLock();
     document.querySelectorAll("[data-opnav-open]").forEach(function (t) {
       t.setAttribute("aria-expanded", "false");
     });
@@ -342,10 +353,11 @@
   function openActs() {
     refresh();
     if (!moved.length) return;   // 桌面端没有可收的东西，别开空抽屉
+    close();                     // 两个抽屉互斥：左边开着时先收左边
     actsMask.classList.add("open");
     actsPanel.classList.add("open");
     actsPanel.setAttribute("aria-hidden", "false");
-    document.documentElement.classList.add("opnav-lock");
+    setLock();
     if (actsBtn) actsBtn.setAttribute("aria-expanded", "true");
   }
 
@@ -353,7 +365,7 @@
     actsMask.classList.remove("open");
     actsPanel.classList.remove("open");
     actsPanel.setAttribute("aria-hidden", "true");
-    document.documentElement.classList.remove("opnav-lock");
+    setLock();
     if (actsBtn) actsBtn.setAttribute("aria-expanded", "false");
   }
 

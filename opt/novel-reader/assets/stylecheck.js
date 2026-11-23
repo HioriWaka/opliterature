@@ -76,6 +76,9 @@
 
   // ── 渲染结果 ────────────────────────────────────────────────────────
   var STRENGTH_LABEL = { strong: "很接近", medium: "有些接近", faint: "勉强像" };
+  // 文风分的条长上限。stylematch.py 的校准表里，2000 字以上输入的 p75 也只到 0.49，
+  // 所以按 0.5 画满，条长才有区分度；数字本身照实显示，不做任何缩放。
+  var STYLE_BAR_CEIL = 0.5;
 
   function el(tag, cls, text) {
     var d = document.createElement(tag);
@@ -152,8 +155,38 @@
     elVerdict.appendChild(body);
   }
 
-  // 作品卡片：封面 + 书名 + 篇名 + 作者 + 接近程度。
+  // 作品卡片：封面 + 书名 + 篇名 + 作者 + 文风/重合度指数。
   // 用的是 style.css 里搜索浮窗那套 .sr-* 类名，视觉与搜索结果一致。
+  function fmtStyle(v) {
+    return (typeof v === "number" && isFinite(v)) ? v.toFixed(3) : "—";
+  }
+
+  function fmtOverlap(v) {
+    if (typeof v !== "number" || !isFinite(v)) return "—";
+    return (v * 100).toFixed(1) + "%";
+  }
+
+  // 一条指标：标签 + 细条 + 数值
+  // ceiling 是这条指标「画满」对应的数值。文风分实测极少超过 0.5（校准表的
+  // p75 上限才 0.49），若按 0~1 直接画，凡是 0.1 出头的卡都会是一条空条，
+  // 三张卡之间反而看不出差别；重合度本来就是 0~1 的比例，ceiling 取 1。
+  function metricRow(label, value, shown, cls, ceiling) {
+    var row = el("div", "sr-metric");
+    row.appendChild(el("span", "sr-mk-label", label));
+
+    var bar = el("span", "sr-mk-bar");
+    var fill = el("i", "sr-mk-fill" + (cls ? " " + cls : ""));
+    var v = isFinite(value) ? Math.max(0, value) : 0;
+    var ratio = ceiling > 0 ? v / ceiling : 0;
+    // 真的 0 就别画：留一个最小值反而会让「重合 0.0%」看起来像有一点重合
+    fill.style.width = (v <= 0 ? 0 : Math.max(3, Math.min(100, Math.round(ratio * 100)))) + "%";
+    bar.appendChild(fill);
+    row.appendChild(bar);
+
+    row.appendChild(el("span", "sr-mk-val", shown));
+    return row;
+  }
+
   function renderList(res) {
     elList.textContent = "";
     (res.matches || []).forEach(function (m, i) {
@@ -162,6 +195,9 @@
       // url 由服务端拼（/work/<id>），这里只做一次协议/前缀校验再赋 href
       var u = String(m.url || "");
       item.href = /^\/work\/[^<>"'\\\s]+$/.test(u) ? u : "/";
+      // 确认弹窗里要写清「去哪」，用和卡片上一致的称呼
+      item.setAttribute("data-label",
+        "《" + (m.title || "无题") + "》" + (m.part ? " · " + m.part : ""));
 
       item.appendChild(buildCover(m.cover, m.title));
 
@@ -170,15 +206,19 @@
       var top = el("div", "sr-top");
       top.appendChild(el("span", "sr-title", m.title || "无题"));
       if (m.part) top.appendChild(el("span", "sr-kind", "篇"));
+      top.appendChild(el("span", "sr-badge " + (m.strength || "faint"),
+        STRENGTH_LABEL[m.strength] || "接近程度未知"));
       body.appendChild(top);
 
       if (m.part) body.appendChild(el("div", "sr-part", m.part));
 
-      var meta = el("div", "sr-author");
-      var bits = [];
-      if (m.author) bits.push(m.author);
-      bits.push(STRENGTH_LABEL[m.strength] || "接近程度未知");
-      meta.textContent = bits.join(" · ");
+      // 文风相似度与语句重合度：这两个数是这个功能的核心，卡片上不能只有「很接近」这种形容词
+      var metrics = el("div", "sr-metrics");
+      metrics.appendChild(metricRow("文风", m.style, fmtStyle(m.style), m.strength || "", STYLE_BAR_CEIL));
+      metrics.appendChild(metricRow("重合", m.overlap, fmtOverlap(m.overlap), "", 1));
+      body.appendChild(metrics);
+
+      var meta = el("div", "sr-author", m.author || "佚名");
       body.appendChild(meta);
 
       item.appendChild(body);
@@ -277,6 +317,67 @@
     }
   }
 
+  /* ---------- 跳转二次确认 ----------
+     卡片是 <a href>，一点就离开本页。而「OP娘想对你说」是一次性生成的、
+     没有缓存，离开就真的没了——所以拦截普通左键点击，先问一句。
+     按住 Ctrl/Cmd/Shift 或中键（新标签打开）不拦：那种情况本页还在，
+     OP娘 那段话没丢，没必要多问一遍。 */
+  var leaveHref = "", leaveLabel = "";
+
+  function openLeaveConfirm(card) {
+    var mask = $("scLeaveMask");
+    if (!mask) return;
+    leaveHref = card.getAttribute("href") || "/";
+    leaveLabel = card.getAttribute("data-label") || "";
+
+    var sub = $("scLeaveTo");
+    if (sub) {
+      sub.textContent = leaveLabel ? "即将前往：" + leaveLabel : "即将离开文风鉴定";
+    }
+    mask.style.display = "flex";
+    var okBtn = $("scLeaveOk");
+    if (okBtn) okBtn.focus();
+  }
+
+  function closeLeaveConfirm() {
+    var mask = $("scLeaveMask");
+    if (mask) mask.style.display = "none";
+    leaveHref = "";
+    leaveLabel = "";
+  }
+
+  // 卡片点击：拦下普通左键，改成弹确认框
+  elList.addEventListener("click", function (e) {
+    var a = e.target.closest ? e.target.closest("a.sc-card") : null;
+    if (!a) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    openLeaveConfirm(a);
+  });
+
+  var leaveOkBtn = $("scLeaveOk");
+  var leaveCancelBtn = $("scLeaveCancel");
+  var leaveMaskEl = $("scLeaveMask");
+  if (leaveOkBtn) {
+    leaveOkBtn.addEventListener("click", function () {
+      var href = leaveHref;
+      closeLeaveConfirm();
+      if (href) window.location.href = href;
+    });
+  }
+  if (leaveCancelBtn) {
+    leaveCancelBtn.addEventListener("click", function () { closeLeaveConfirm(); });
+  }
+  if (leaveMaskEl) {
+    // 点遮罩空白处 = 放弃跳转
+    leaveMaskEl.addEventListener("click", function (e) {
+      if (e.target === leaveMaskEl) closeLeaveConfirm();
+    });
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && leaveHref) closeLeaveConfirm();
+  });
+
   btnRun.addEventListener("click", run);
   btnClear.addEventListener("click", function () {
     ta.value = "";
@@ -285,6 +386,7 @@
     elResult.hidden = true;
     ogSeq++;                 // 让还在路上的 OP娘 回复作废，别落到已清空的页面上
     hideOpgirl();
+    closeLeaveConfirm();
     ta.focus();
   });
   ta.addEventListener("keydown", function (e) {

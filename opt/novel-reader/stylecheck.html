@@ -14,7 +14,7 @@
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
 <link rel="stylesheet" href="/assets/sitenav.css?v=1">
-<link rel="stylesheet" href="/assets/stylecheck.css?v=4">
+<link rel="stylesheet" href="/assets/stylecheck.css?v=5">
 </head>
 <body class="sc-body">
 
@@ -83,12 +83,26 @@
 
 </main>
 
+<!-- 跳转二次确认：作品卡片一点就离开本页，而「OP娘想对你说」是一次性生成的、
+     离开就没了，所以在跳之前明确告知并让用户自己决定。 -->
+<div class="modal-mask" id="scLeaveMask" style="display:none">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="scLeaveTitle">
+    <div class="modal-title" id="scLeaveTitle">确认跳转</div>
+    <div class="modal-sub" id="scLeaveTo"></div>
+    <div class="modal-body">跳转后，这次生成的「OP娘想对你说」将不会保留，也无法找回。是否确认跳转？</div>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" id="scLeaveCancel">留在此页</button>
+      <button class="btn primary" type="button" id="scLeaveOk">确认跳转</button>
+    </div>
+  </div>
+</div>
+
 <footer class="sc-foot">
   <span>OP文学社 · 文风鉴定</span>
   <span class="sc-stat" id="scStat"></span>
 </footer>
 
 <script src="/assets/sitenav.js?v=1"></script>
-<script src="/assets/stylecheck.js?v=3"></script>
+<script src="/assets/stylecheck.js?v=4"></script>
 </body>
 </html>

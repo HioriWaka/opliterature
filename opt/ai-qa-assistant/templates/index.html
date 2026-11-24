@@ -462,6 +462,21 @@
     }
     .mode-switch button .dot-pro { opacity: .5; transition: opacity .22s; }
     .mode-switch button[aria-pressed="true"] .dot-pro { opacity: 1; }
+    /* pro 不可用（本地那台没开机 / 隧道断了）：按钮压暗并加一道斜线，
+       但**不隐藏**——藏起来用户会以为这个功能被删了，不知道是自己机器没开。 */
+    .mode-switch button.is-off {
+      opacity: .45; cursor: not-allowed; text-decoration: line-through;
+      text-decoration-thickness: 1px; text-decoration-color: var(--ink-3);
+    }
+    .mode-switch button.is-off:hover { color: var(--ink-3); }
+    /* 模式变动提示条：只告知，不锁输入（区别于 .deny-bar 的权限拒绝） */
+    .mode-notice {
+      display: none; max-width: var(--prose-max); margin: 0 auto 8px;
+      padding: 8px 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.5;
+      background: color-mix(in srgb, #C9A96E 16%, transparent);
+      border: 1px solid color-mix(in srgb, #C9A96E 38%, transparent);
+      color: var(--ink-2);
+    }
     /* 模式附注：一句话说清当前模式能做什么（读图 / 省 token） */
     .mode-hint {
       font-size: 12px; color: var(--ink-3); opacity: .85;
@@ -906,22 +921,38 @@
        选择存在 localStorage，刷新/换设备会回到该实例的默认模式——
        之所以不跟账号走：本地实例和云端实例是两台机器，同一个账号在两边
        适合的模式本来就不一样。 */
+    /* pro 与 flash 现在是**两个后端**，不是同一份程序的两套额度：
+         pro  —— 请求被云端整包转发到「你自己电脑上跑的那台」，数据（80 条
+                 上下文、图库、封面索引）全在本地；
+         flash —— 就是这个云端程序自己，任何时候都在。
+       所以 pro 有一个额外状态：available。你那台机器没开机 / 隧道没连上时，
+       云端探不到它，前端必须明确说「pro 不可用」，而不是让用户发出去等超时。 */
     const MODES = {{ modes|tojson }};
     const MODE_KEY = "opgirl_mode";
     let curMode = null;
+    let modesState = MODES;      // 会被 /api/modes 轮询刷新（pro 的可用性会变）
 
     function modeList() {
-      return (MODES && MODES.list) || [];
+      return (modesState && modesState.list) || [];
     }
     function modeInfo(key) {
       return modeList().find((m) => m.key === key) || modeList()[0] || null;
     }
+    function proAvailable() {
+      const pro = modeInfo("pro");
+      return !!(pro && pro.available !== false);
+    }
     function savedMode() {
       try {
         const v = localStorage.getItem(MODE_KEY);
-        if (v && modeInfo(v)) return v;
+        if (v && modeInfo(v)) {
+          // 上次停在 pro、但这次打开时本地那台没开：落到 flash，
+          // 宁可少给能力，也不要让人对着一个发不出去的界面打字。
+          if (v === "pro" && !proAvailable()) return "flash";
+          return v;
+        }
       } catch (e) {}
-      return (MODES && MODES.default) || (modeList()[0] || {}).key || "flash";
+      return (modesState && modesState.default) || (modeList()[0] || {}).key || "flash";
     }
 
     function applyMode(key, opts) {
@@ -931,12 +962,23 @@
       try { localStorage.setItem(MODE_KEY, curMode); } catch (e) {}
       document.body.classList.toggle("mode-flash", !info.vision);
       document.querySelectorAll(".mode-switch button").forEach((b) => {
-        b.setAttribute("aria-pressed", b.dataset.mode === curMode ? "true" : "false");
+        const k = b.dataset.mode;
+        b.setAttribute("aria-pressed", k === curMode ? "true" : "false");
+        // pro 不可用时把按钮做成"看起来不能点"的样子，但**不要**用原生 disabled：
+        // 原生 disabled 的按钮连 click 事件都不发，用户点上去毫无反应，
+        // 只会以为页面坏了。这里用 aria-disabled + 样式，点击仍然能弹提示说明原因。
+        const m = modeInfo(k);
+        const off = !!(m && m.available === false);
+        b.setAttribute("aria-disabled", off ? "true" : "false");
+        b.classList.toggle("is-off", off);
+        b.title = off ? "本地那台没开机，或隧道没连上" : "";
       });
       const hint = document.getElementById("modeHint");
       if (hint) {
         let t;
-        if (info.vision) {
+        if (info.available === false) {
+          t = "这台电脑没开机 / 隧道没连上 —— 切 flash 继续用";
+        } else if (info.vision) {
           t = info.visionReady
             ? ("能读图" + (info.covers ? " · 记得 " + info.covers + " 张封面" : "")
                + " · 上下文 " + info.maxMessages + " 条")
@@ -958,8 +1000,63 @@
       }
     }
 
+    /* 定时问一次 /api/modes：pro 的可用性会随「你那台电脑开没开机」变，
+       不刷新就永远停在打开页面那一刻的状态。只在 availability 变化时才动
+       界面，否则每 20 秒会把用户正在看的额度条重画一遍。 */
+    async function refreshModes(silent) {
+      try {
+        const r = await fetch("{{ app_base }}/api/modes", { cache: "no-store" });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d || !d.ok) return;
+        const before = proAvailable();
+        modesState = d;
+        const after = proAvailable();
+        if (!silent || before !== after) {
+          // pro 掉了且正停在 pro：自动落到 flash，并说明原因
+          if (curMode === "pro" && !after) {
+            applyMode("flash");
+            showModeNotice("OP娘-pro 断开了（本地那台没开机或隧道断了），已切到 flash。");
+          } else if (curMode === "flash" && after && before === false && !silent) {
+            // 恢复了但用户没手动切：不擅自跳回 pro，只更新按钮可用性
+            applyMode("flash", { silent: true });
+            refreshCtxAvailability();
+          } else {
+            applyMode(curMode || savedMode(), { silent: true });
+          }
+        }
+        if (typeof syncSendState === "function") syncSendState();
+      } catch (e) {}
+    }
+
+    /* 顶部一句轻提示（复用 denyBar 那套样式不合适——denyBar 是权限拒绝，
+       会把输入框整体锁死；这里只是告知，不锁输入）。 */
+    function showModeNotice(msg) {
+      let el = document.getElementById("modeNotice");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "modeNotice";
+        el.className = "mode-notice";
+        const area = document.querySelector(".input-area");
+        if (area && area.parentNode) area.parentNode.insertBefore(el, area);
+        else document.body.appendChild(el);
+      }
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(showModeNotice._t);
+      showModeNotice._t = setTimeout(() => { el.style.display = "none"; }, 6000);
+    }
+
+    function refreshCtxAvailability() {
+      if (typeof refreshCtxInfo === "function") refreshCtxInfo();
+    }
+
     document.querySelectorAll(".mode-switch button").forEach((b) => {
       b.addEventListener("click", () => {
+        if (b.getAttribute("aria-disabled") === "true") {
+          showModeNotice("OP娘-pro 现在连不上：你本地那台没开机，或隧道没连上。");
+          return;
+        }
         if (b.dataset.mode === curMode) return;
         applyMode(b.dataset.mode);
       });
@@ -1303,8 +1400,15 @@
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({}));
           bubble.classList.remove("cursor");
-          bubble.textContent = (err.code === "context_full" ? "⚠️ " : "请求失败：")
-            + (err.error || resp.status);
+          // pro 断开与「额度满了」都不是「请求写错了」，不能都显示成「请求失败」：
+          // 前者要告诉用户「去开电脑 / 切 flash」，后者要告诉用户「清上下文」。
+          if (err.code === "pro_unavailable") {
+            bubble.textContent = "⚠️ " + (err.error || "OP娘-pro 连不上");
+            await refreshModes(true);
+          } else {
+            bubble.textContent = (err.code === "context_full" ? "⚠️ " : "请求失败：")
+              + (err.error || resp.status);
+          }
           refreshCtxInfo();   // 以服务端为准刷新额度（429 时会顺带禁言输入区）
           return;
         }
@@ -1461,6 +1565,11 @@
     applyAccessUI();
     applyMode(savedMode(), { silent: true });   // 先定模式，额度条与贴图入口按它渲染
     loadContext();     // 拉回该用户已保存的上下文（刷新/换设备后接着聊）
+    // 进页面先对一次真实状态（服务端渲染的 MODES 可能已经过时几十秒），
+    // 之后每 20 秒再对一次：pro 的可用性取决于「用户自己那台电脑」，
+    // 它随时会掉，界面不轮询就会一直显示成可用。
+    refreshModes(true);
+    setInterval(() => refreshModes(false), 20000);
 
     // 页面加载时：探测服务健康状态
     // 注意：/health 现在只回 {status, service}，不再公开上游模型名

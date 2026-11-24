@@ -203,6 +203,15 @@ $env:AI_IMAGE_MAX_BYTES = "4194304"
 $env:AI_IMAGE_TTL_HOURS = "48"
 # 4MB image + multipart overhead; the cloud nginx allows 50m so this is the only limit
 $env:MAX_BODY_BYTES = "6291456"
+# --- pro backend role ---
+# the cloud forwards every "pro" request here, and it has already verified who the
+# user is (it sits next to the main site). it passes that name in this header.
+# trusting it is safe ONLY because this port is bound to 127.0.0.1 and reached
+# through an SSH tunnel -- never expose 5099 to the internet.
+$env:AI_PROXY_TRUST_HEADER = "X-Opgirl-User"
+# this instance does not need a chat window: it is the pro backend + a small
+# admin console. the chat UI is served by the cloud.
+$env:LOCAL_CONSOLE = "1"
 
 $serve = Join-Path $here "serve_opgirl.py"
 $appOut = Join-Path $LogDir "app.out.log"
@@ -246,10 +255,11 @@ if (-not (Wait-Http ($base + "/__switch/status") 20)) {
 
 Write-Host ""
 Write-Host "READY ------------------------------------------------------------"
-Write-Host ("  open:    " + $base + "/qa/")
+Write-Host ("  console: " + $base + "/qa/        (local admin panel, not a chat window)")
+Write-Host ("  app:     http://127.0.0.1:" + $Port + "/   (direct, no /qa prefix)")
 Write-Host ("  status:  " + $base + "/__switch/status")
 Write-Host ("  logs:    " + $LogDir)
 Write-Host ("  stop:    powershell -ExecutionPolicy Bypass -File " + (Qq $PSCommandPath) + " -Stop")
-Write-Host ("  cookie:  " + $CookieFile + "  (optional, see LIMITS in the plan doc)")
+Write-Host "  chat with OP girl at https://www.opliterature.com/qa/ (pro routes back here)"
 Write-Host "-----------------------------------------------------------------"
 if ($Open) { Start-Process ($base + "/qa/") }

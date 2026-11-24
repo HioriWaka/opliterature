@@ -30,6 +30,7 @@ from opgirl_prompt import build_opgirl_system  # OP娘 提示词库（独立文�
 from context_store import ContextStore          # 按用户持久化的对话上下文
 from booklinks import BookLinker, norm as norm_book   # 书名 → 主站子页链接
 from images import ImageStore                          # 图片旁路存储（多模态）
+import prolink                                         # pro 模式到本地实例的链路探测
 
 # python-dotenv 只用来读可选的 .env；缺了它不该让整个服务起不来
 # （原来是一行 from dotenv import load_dotenv，环境里没装就 ImportError 直接崩）。
@@ -71,6 +72,15 @@ MAIN_SITE = os.environ.get("MAIN_SITE", "http://127.0.0.1:8086")
 #   设了用户名后，该实例的所有提问都记在这个用户名下。
 # ──────────────────────────────────────────────────────────────
 LOCAL_TRUST_USER = os.environ.get("LOCAL_TRUST_USER", "").strip()
+# ──────────────────────────────────────────────────────────────
+# 代理信任头（默认关闭）：云端把 pro 请求转给本地实例时，本地实例是
+# 「另一台机器上的 127.0.0.1」，它看不到浏览器那段 session cookie 的归属，
+# 也没法回环去主站验（主站在云端，本地回环打不到）。
+#   所以云端先在**自己这边**验完身份（它本来就要对 flash 做这件事），
+#   再把结论用 X-Opgirl-User 带过来；本地实例只在这条私密隧道里认这个头。
+#   云端实例自己不设此变量（否则任何人都能伪造头冒充别人）。
+# ──────────────────────────────────────────────────────────────
+PROXY_TRUST_HEADER = os.environ.get("AI_PROXY_TRUST_HEADER", "").strip()
 # 注意：本段位于文件中段，_BASE_DIR 在其后定义，故这里直接算一次
 ACCESS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "access.json")
 DEFAULT_ACCESS_MODE = os.environ.get("ACCESS_MODE", "registered")
@@ -112,6 +122,13 @@ def current_identity():
       - 主站 5xx / 超时：返回 {"username": None, "role": None, "down": True}
         调用方据此回 503「登录服务暂时不可用」，而不是骗用户去重新登录。
     """
+    # 先看代理头：本地实例同时是 pro 的转发目标，被转发进来的请求带的是
+    # 「云端验过的真实用户」；而 LOCAL_TRUST_USER 是「本机自己浏览时用的身份」。
+    # 两者都在，必须让代理头优先，否则云端所有用户都会挤进同一个账号。
+    if PROXY_TRUST_HEADER:
+        _u = (request.headers.get(PROXY_TRUST_HEADER) or "").strip()
+        if _u:
+            return {"username": _u, "role": "initial", "proxied": True}
     if LOCAL_TRUST_USER:
         # 本机实例：不问主站，直接用配置里的身份（见上方 LOCAL_TRUST_USER 说明）。
         return {"username": LOCAL_TRUST_USER, "role": "initial", "local": True}
@@ -283,6 +300,29 @@ VISION_COVER_MAX_TOKENS = int(os.environ.get("AI_COVER_MAX_TOKENS", "160"))
 #   注意：两种模式共用同一份 contexts.json —— 切换模式不会丢记忆，
 #   只是下一次提问时喂给上游的历史条数不同。
 # ──────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────
+# pro / flash 其实是**两个后端**，不是同一份实例的两套额度：
+#   flash —— 就是你正在访问的这台实例（云端那台，原来那个网页 OP娘）
+#   pro   —— 用户自己电脑上跑的那份（上下文大、能读图、图库也在本机）
+# 云端把 pro 的请求整包转给隧道对面的本地实例（AI_PRO_URL）。
+# 本地实例不设这个变量 —— 它自己就是 pro 本体，转发逻辑自动关闭。
+# 网络方向：本地起一条 SSH 反向隧道（-R 5099:127.0.0.1:5099）连到云端，
+# 云端于是能访问 127.0.0.1:5099；云端不需要 nginx 改动、不需要域名、不需要证书。
+# ──────────────────────────────────────────────────────────────
+PRO_URL = os.environ.get("AI_PRO_URL", "").strip().rstrip("/")
+PRO_FORWARD = bool(PRO_URL)          # True = 本实例是云端，pro 要转给对面
+PRO_TIMEOUT = int(os.environ.get("AI_PRO_TIMEOUT", "180"))
+PRO = None
+if PRO_FORWARD:
+    PRO = prolink.ProLink(
+        PRO_URL,
+        interval=float(os.environ.get("AI_PRO_INTERVAL", "10")),
+        threshold=int(os.environ.get("AI_PRO_FAILS", "2")),
+        recover=int(os.environ.get("AI_PRO_RECOVER", "1")),
+        timeout=float(os.environ.get("AI_PRO_PROBE_TIMEOUT", "3")),
+    )
+    PRO.start()
+
 _DEFAULT_MODE = os.environ.get("AI_DEFAULT_MODE", "pro").strip().lower()
 MODES = {
     "pro": {
@@ -354,18 +394,45 @@ def _ctx_used(username, limits):
             "mode": None}
 
 
+def _remote_pro():
+    """云端视角下 pro 的真实画像：额度从对面自报里取，取不到才用本机默认。
+
+    本地实例（PRO 为 None）走不到这里 —— 它自己就是 pro 本体。
+    """
+    if not PRO:
+        return {}
+    r = PRO.snapshot().get("remote") or {}
+    for m in (r.get("list") or []):
+        if m.get("key") == "pro":
+            return m
+    return {}
+
+
 def _mode_public(mode):
     """给前端的模式描述（不含 env 细节，只够画切换器）。"""
-    m = MODES[_norm_mode(mode)]
-    # tag 第二段按真实额度拼：同一份代码在本地是 40 条、在云端是 12 条，
-    # 写死会让用户以为切到 pro 就有 40 条。
-    tag = "%s · 上下文 %d 条" % (m["tag"], m["maxMessages"])
+    key = _norm_mode(mode)
+    m = MODES[key]
+    remote = _remote_pro() if key == "pro" else {}
+    _mm = int(remote.get("maxMessages") or m["maxMessages"])
+    _mc = int(remote.get("maxChars") or m["maxChars"])
+    _vr = remote.get("visionReady")
+    if _vr is None:
+        _vr = vision_enabled()
+    # tag 第二段按真实额度拼：本地是 80 条、云端是 12 条，pro 在云端要显示
+    # 对面那台的真实数字，否则切过去额度条会骗人。
+    tag = "%s · 上下文 %d 条" % (m["tag"], _mm)
     return {
         "key": m["key"], "name": m["name"], "tag": tag,
         "vision": bool(m["vision"]),
-        "visionReady": bool(m["vision"]) and vision_enabled(),
-        "maxMessages": m["maxMessages"], "maxChars": m["maxChars"],
-        "covers": COVER_SEEN,
+        "visionReady": bool(m["vision"]) and bool(_vr),
+        "maxMessages": _mm, "maxChars": _mc,
+        "covers": int(remote.get("covers") or COVER_SEEN),
+        # 前端据此画「pro 不可用」。只有 pro 会依赖对面那台机器：
+        # flash 就是本进程自己，永远可用（否则本地一关机，整个入口都变灰了，
+        # 用户连「兜底」都没有）。
+        "available": (True if (key != "pro" or not PRO_FORWARD)
+                      else bool(PRO and PRO.ok())),
+        "remote": bool(PRO_FORWARD and key == "pro"),
     }
 
 
@@ -847,10 +914,27 @@ def build_opgirl_system_local(user_message):
 
 @app.route("/")
 def index():
-    """聊天界面（带上当前访客身份与权限状态，供前端决定输入区与设置入口）"""
+    """聊天界面（带上当前访客身份与权限状态，供前端决定输入区与设置入口）
+
+    本地实例（LOCAL_CONSOLE=1）渲染的是管理台：它只负责把 pro 的数据跑起来，
+    对外由云端转发请求进来，人不需要在本地再看一遍聊天窗口。
+    """
     me = current_identity()
     allowed, why = access_allowed(me)
     a = load_access()
+    if LOCAL_CONSOLE:
+        return render_template(
+            "console.html",
+            app_base=APP_BASE,
+            me=me,
+            stats=CTX.stats(),
+            users=CTX.users(),
+            images=IMGS.stats(),
+            covers={"indexed": COVER_SEEN, "total": len(READER_BOOKS)},
+            modes=modes_payload(),
+            pro_forward=PRO_FORWARD,
+            pro_url=PRO_URL,
+        )
     return render_template(
         "index.html",
         app_base=APP_BASE,
@@ -864,6 +948,76 @@ def index():
         max_image_bytes=IMGS.max_bytes,
         modes=modes_payload(),
     )
+
+
+# ──────────────────────────────────────────────────────────────
+# 本地管理台：本机实例不用聊天界面，改用一块「后台面板」
+#   本地那份的价值是「大上下文 + 图库 + 封面索引」，这些是要人管的（看占用、
+#   清某个用户的记录、清过期图片），而不是拿来当第二个聊天窗口。
+#   设 LOCAL_CONSOLE=1 后，「/」渲染 console.html；云端不设，行为完全不变。
+# ──────────────────────────────────────────────────────────────
+LOCAL_CONSOLE = os.environ.get("LOCAL_CONSOLE", "").strip() not in ("", "0", "false")
+
+
+def _is_loopback():
+    """管理接口只认本机回环：隧道只放开了 /api/chat 这类业务路径，
+    但万一哪天多开一个端口映射，也不该让外网碰到管理台。"""
+    return (request.remote_addr or "") in ("127.0.0.1", "::1", "localhost")
+
+
+def _console_guard():
+    """管理接口的守卫：本地实例 + 本机回环，两个条件都要。
+
+    返回 None 表示放行，否则返回可直接 return 的响应。
+    """
+    if not LOCAL_CONSOLE:
+        return jsonify({"ok": False, "error": "not a console instance"}), 404
+    if not _is_loopback():
+        return jsonify({"ok": False, "error": "管理接口只允许本机访问"}), 403
+    return None
+
+
+@app.route("/api/console", methods=["GET"])
+def console_get():
+    """管理台数据：占用、用户列表、图片库、封面索引、隧道状态。"""
+    bad = _console_guard()
+    if bad is not None:
+        return bad
+    return jsonify({
+        "ok": True,
+        "contexts": CTX.stats(),
+        "users": CTX.users()[:50],
+        "images": IMGS.stats(),
+        "covers": {"indexed": COVER_SEEN, "total": len(READER_BOOKS)},
+        "modes": modes_payload(),
+        "pro": (PRO.snapshot() if PRO else None),
+        "proUrl": PRO_URL,
+        "paths": {"contexts": CTX.path, "images": IMGS.root,
+                  "coverIndex": COVER_INDEX_FILE},
+    })
+
+
+@app.route("/api/console/clear-user", methods=["POST"])
+def console_clear_user():
+    """清掉某个用户的对话记录（管理台点「清空」时用）。"""
+    bad = _console_guard()
+    if bad is not None:
+        return bad
+    who = ((request.get_json(silent=True) or {}).get("username") or "").strip()
+    if not who:
+        return jsonify({"ok": False, "error": "缺少 username"}), 400
+    n = CTX.clear(who)
+    return jsonify({"ok": True, "cleared": n})
+
+
+@app.route("/api/console/purge-images", methods=["POST"])
+def console_purge_images():
+    """清一次过期图片（TTL 到了但还没被顺手删掉的那些）。"""
+    bad = _console_guard()
+    if bad is not None:
+        return bad
+    n = IMGS.purge()
+    return jsonify({"ok": True, "removed": n})
 
 
 @app.route("/api/access", methods=["GET"])
@@ -899,12 +1053,123 @@ def modes_get():
     return jsonify({"ok": True, **modes_payload()})
 
 
+# ──────────────────────────────────────────────────────────────
+# pro 转发：云端把「pro 模式」的请求整包交给隧道对面的本地实例
+#
+# 为什么不是「同一份实例改额度」：pro 的数据（80 条上下文、图库、封面索引）
+# 全在用户自己电脑上，云端根本没有这些文件。要真的用上它们，只能把请求送过去。
+#
+# 转发哪些路径：凡是「带用户数据」的都要走对面，否则会出现
+# 「图传到云端、聊天发到本地，本地找不到这张图」这种半截状态。
+#   /api/chat  /api/context  /api/context/clear  /api/upload  /api/image/<id>
+# 不转发：/（页面外壳由云端渲染，前端才知道 pro 现在可不可用）、
+#         /api/modes（云端要自己回答「pro 现在通不通」，转发过去就永远说通）、
+#         /assets/*、/static/*（静态资源云端有）。
+# 每个被转发的路由都在函数第一行自己做判断，不用 before_request 统一拦：
+# 它们对同一个请求要做的清理/校验不一样（例如 /api/image 不能只看 mode）。
+# ──────────────────────────────────────────────────────────────
+
+
+def _local_path():
+    """当前请求的路径 + 查询串（转给本地实例时原样带上）。"""
+    qs = request.query_string.decode("utf-8", "replace")
+    return request.path + (("?" + qs) if qs else "")
+
+
+def _wants_pro():
+    """这次请求是不是要交给本地实例。
+
+    只看显式声明：查询串 mode=pro（GET）或 JSON 体 mode=pro（POST）。
+    不猜、不看 UA，避免把 flash 的请求误送出去。
+    """
+    if not PRO_FORWARD:
+        return False
+    m = (request.args.get("mode") or "").strip().lower()
+    if m:
+        return m == "pro"
+    data = request.get_json(silent=True) or {}
+    return str(data.get("mode") or "").strip().lower() == "pro"
+
+
+def _pro_down_response():
+    return jsonify({"ok": False, "code": "pro_unavailable",
+                    "error": "OP娘-pro 现在连不上——你本地那台没开机，或隧道没连上。"
+                             "可以先切到 flash 继续聊，本地起来后这边会自动恢复。"}), 503
+
+
+def _proxy_to_local(path, stream=False):
+    """把当前请求原样转给本地实例，并把它的响应原样吐回来。
+
+    stream=True 时按块转发（SSE 不能攒完再发，否则用户要等整段回答结束）。
+    """
+    if not PRO:
+        return _pro_down_response()
+    # 权限在**云端**判：本地那台在用户家里，不该由它去问主站「这个人是谁」。
+    # 判不过就不转发，也不给对面添麻烦。
+    _me = current_identity()
+    _ok, _why = access_allowed(_me)
+    if not _ok:
+        return jsonify({"ok": False, "error": _why}), 403
+    if not PRO.ok():
+        # 后台探测 10 秒一轮，用户刚把本地开机就点 pro 时会撞上「还判死」。
+        # 这种情况同步补探一次（最多等 3 秒），别让人白等一轮超时。
+        PRO.probe_now()
+        if not PRO.ok():
+            return _pro_down_response()
+    url = PRO.base + path
+    # 浏览器带来的 Origin/Referer 指向 www.opliterature.com，本地实例的
+    # _same_origin() 会拿它跟自己的 Host（127.0.0.1:5099）比，必然 403。
+    # 这里只发服务端之间该有的头，不当成浏览器请求。
+    headers = {"Accept": request.headers.get("Accept", "*/*"),
+               "User-Agent": "opgirl-cloud-proxy/1.0",
+               "X-Opgirl-User": _me.get("username") or ""}
+    ctype = request.headers.get("Content-Type")
+    if ctype:
+        headers["Content-Type"] = ctype
+    body = request.get_data() if request.method in ("POST", "PUT", "PATCH") else None
+    try:
+        upstream = requests.request(
+            request.method, url, headers=headers, data=body,
+            stream=stream, timeout=(5, PRO_TIMEOUT),
+        )
+    except requests.exceptions.RequestException as e:
+        PRO.mark_failure("%s: %s" % (type(e).__name__, e))
+        app.logger.warning("pro proxy failed: %s", e)
+        return _pro_down_response()
+    PRO.touch()
+
+    if stream:
+        def _gen():
+            try:
+                for chunk in upstream.iter_content(4096):
+                    if chunk:
+                        yield chunk
+            except Exception:                 # noqa: BLE001
+                app.logger.warning("pro stream interrupted")
+            finally:
+                upstream.close()
+        resp = Response(_gen(), status=upstream.status_code,
+                        mimetype=upstream.headers.get("Content-Type",
+                                                     "text/event-stream"))
+        resp.headers["X-Accel-Buffering"] = "no"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    resp = Response(upstream.content, status=upstream.status_code,
+                    mimetype=upstream.headers.get("Content-Type", "application/json"))
+    return resp
+
+
 @app.route("/api/context", methods=["GET"])
 def context_get():
     """本人与 OP娘 的对话上下文（刷新 / 换设备后可接着聊）。
 
     返回 messages 里 assistant 条目额外带 html（书名已变成主站链接）与 recs。
     """
+    if _wants_pro():
+        # pro 的历史在本机，云端那份是空的。必须去对面取，否则一切到 pro
+        # 就显示「0 条 / 已满」，用户以为记录丢了。
+        return _proxy_to_local(_local_path())
     me = current_identity()
     username = me.get("username")
     if not username:
@@ -938,6 +1203,8 @@ def context_get():
 @app.route("/api/context/clear", methods=["POST"])
 def context_clear():
     """清空本人上下文（仅能清自己的）。"""
+    if _wants_pro():
+        return _proxy_to_local(_local_path())
     if not _same_origin():
         return jsonify({"ok": False, "error": "跨站请求被拒绝"}), 403
     me = current_identity()
@@ -1172,6 +1439,10 @@ def build_image_block(username, img_ids):
 @app.route("/api/upload", methods=["POST"])
 def api_upload():
     """收一张图，落盘，返回 img_id。图片不写进任何对话上下文。"""
+    if _wants_pro():
+        # 图必须落在「能看见它的那台机器」上：pro 的对话在本地跑，
+        # 图留在云端就会出现「描述时找不到文件」。
+        return _proxy_to_local(_local_path())
     if not _same_origin():
         return jsonify({"ok": False, "error": "跨站请求被拒绝"}), 403
     me = current_identity()
@@ -1194,7 +1465,16 @@ def api_upload():
 
 @app.route("/api/image/<img_id>")
 def api_image(img_id):
-    """按 img_id 回原图。只有图的主人能取到（归属靠目录隔离）。"""
+    """按 img_id 回原图。只有图的主人能取到（归属靠目录隔离）。
+
+    注意这里不能用 _wants_pro()：<img src> 是浏览器自己发的，带不上 mode，
+    所以云端收到的永远是没有 mode 的那条。pro 的图在本地，flash 的图在云端，
+    只能「先问本地、本地说没有（404）再回落到自己」。
+    """
+    if PRO_FORWARD and PRO and PRO.ok():
+        resp = _proxy_to_local(_local_path())
+        if getattr(resp, "status_code", 200) != 404:
+            return resp
     me = current_identity()
     username = me.get("username")
     if not username:
@@ -1231,6 +1511,10 @@ def chat():
     返回：text/event-stream，每条数据为
           {"content": "增量文本"} / {"html": "...", "recs": [...]} / {"error": "..."}
     """
+    if _wants_pro():
+        # 整个对话（含上下文、图库、封面索引）都在对面那台机器上，
+        # 云端只做「判权限 + 搬运」，不碰任何用户数据。
+        return _proxy_to_local(_local_path(), stream=True)
     # 使用权限校验：未登录 / 不在开放范围内一律拒绝，不消耗上游额度
     _ident = current_identity()
     _ok, _why = access_allowed(_ident)

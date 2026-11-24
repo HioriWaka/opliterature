@@ -297,6 +297,24 @@ class ContextStore:
             },
         }
 
+    def users(self):
+        """所有用户的概览（本地管理面板用；不含 html，避免把整份对话搬上页面）。"""
+        with self._flock:
+            with self._lock:
+                users = self._current()
+                out = []
+                for u, v in users.items():
+                    msgs = v.get("messages") or []
+                    last = ""
+                    if msgs:
+                        last = (msgs[-1].get("content") or "").replace("\n", " ")[:110]
+                    out.append({"username": u, "count": len(msgs),
+                                "chars": sum(len(m.get("content") or "") for m in msgs),
+                                "updatedAt": int(float(v.get("updatedAt") or 0)),
+                                "last": last})
+                out.sort(key=lambda x: -x["updatedAt"])
+                return out
+
     def stats(self):
         """全局统计（运维观测用；注意 /health 已不再对外暴露）。"""
         with self._flock:

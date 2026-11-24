@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#F4F2EC">
+  <meta name="robots" content="noindex,nofollow">
+  <title>OP娘 · 本地管理台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/palette.css?v=3">
+  <script src="/assets/theme.js?v=3"></script>
+  <style>
+    /* 配色全部来自 /assets/palette.css（根路径，不是 /qa/assets/）：
+       这一页由本地网关 :5080 提供，网关把 /assets/* 直接读 opt/novel-reader/assets/，
+       和线上 nginx 的 location / 一个道理。这里只写这一页独有的版式。
+       这一页不是给人聊天用的，所以信息密度比聊天页高：一眼看到占用、谁在用、
+       机器还剩多少空间，而不是对话气泡。 */
+    * { box-sizing: border-box; }
+    html { height: 100%; }
+    body {
+      margin: 0; min-height: 100%;
+      font-family: var(--sans); background: var(--bg); color: var(--ink);
+      line-height: 1.6; -webkit-font-smoothing: antialiased;
+      transition: background .5s ease, color .5s ease;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 34px 22px 64px; }
+    header.top {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 18px; flex-wrap: wrap; margin-bottom: 24px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand img { width: 46px; height: 46px; border-radius: 50%; object-fit: cover;
+      border: 1px solid var(--line); }
+    h1 { font-family: var(--serif); font-size: 21px; font-weight: 500; margin: 0;
+      letter-spacing: .5px; }
+    .sub { font-size: 12px; color: var(--ink-3); letter-spacing: 1px; margin-top: 3px; }
+    .pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px;
+      border-radius: 999px; font-size: 12px; letter-spacing: .4px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
+    .pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3);
+      display: inline-block; }
+    .pill.ok i { background: #2E9E5B; box-shadow: 0 0 0 3px rgba(46,158,91,.14); }
+    .pill.bad i { background: #C9503F; box-shadow: 0 0 0 3px rgba(201,80,63,.14); }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(228px, 1fr));
+      gap: 14px; margin-bottom: 22px; }
+    .card { background: var(--surface); border: 1px solid var(--line);
+      border-radius: 14px; padding: 16px 18px; }
+    .card h2 { margin: 0 0 10px; font-family: var(--sans); font-size: 11px;
+      letter-spacing: 1.6px; text-transform: uppercase; color: var(--ink-3);
+      font-weight: 600; }
+    .big { font-family: var(--serif); font-size: 27px; line-height: 1.15;
+      font-weight: 500; }
+    .big small { font-size: 12px; color: var(--ink-3); font-family: var(--sans);
+      margin-left: 4px; letter-spacing: .5px; }
+    .kv { font-size: 12.5px; color: var(--ink-2); margin-top: 8px; line-height: 1.85; }
+    .kv b { font-weight: 600; color: var(--ink); }
+    .bar { height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 9%, transparent);
+      overflow: hidden; margin-top: 10px; }
+    .bar > span { display: block; height: 100%; width: 0; border-radius: 99px;
+      background: var(--accent); transition: width .5s ease; }
+
+    section.panel { background: var(--surface); border: 1px solid var(--line);
+      border-radius: 14px; padding: 18px 20px; margin-bottom: 18px; }
+    section.panel > h3 { margin: 0 0 4px; font-family: var(--serif); font-size: 16px;
+      font-weight: 500; }
+    section.panel > p.hint { margin: 0 0 14px; font-size: 12.5px; color: var(--ink-3); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line);
+      vertical-align: top; }
+    th { font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase;
+      color: var(--ink-3); font-weight: 600; white-space: nowrap; }
+    td.num { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
+    td .last { color: var(--ink-3); font-size: 12px; display: block; margin-top: 2px;
+      max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .empty { color: var(--ink-3); font-size: 13px; padding: 14px 8px; }
+
+    button.act { font-family: var(--sans); font-size: 12px; letter-spacing: .4px;
+      padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line);
+      background: transparent; color: var(--ink-2); cursor: pointer;
+      transition: border-color .2s, color .2s, background .2s; }
+    button.act:hover { border-color: var(--accent); color: var(--accent); }
+    button.act:disabled { opacity: .5; cursor: default; }
+    button.act.danger:hover { border-color: #C9503F; color: #C9503F; }
+
+    .paths { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; color: var(--ink-2); line-height: 2; }
+    .paths span { color: var(--ink-3); }
+    .paths code { background: color-mix(in srgb, var(--ink) 5%, transparent);
+      padding: 1px 6px; border-radius: 5px; word-break: break-all; }
+
+    .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(12px);
+      background: var(--ink); color: var(--bg); font-size: 12.5px; padding: 9px 16px;
+      border-radius: 999px; opacity: 0; pointer-events: none;
+      transition: opacity .25s, transform .25s; }
+    .toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
+    @media (max-width: 640px) {
+      .wrap { padding: 22px 14px 48px; }
+      td .last { max-width: 200px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <img src="{{ app_base }}/static/opgirl.jpg" alt="">
+      <div>
+        <h1>OP娘 · 本地管理台</h1>
+        <div class="sub">LOCAL INSTANCE / PRO BACKEND</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="pill" id="tunnelPill"><i></i><span id="tunnelText">隧道检测中…</span></span>
+      <a class="pill" href="https://www.opliterature.com/qa/" target="_blank" rel="noopener"
+         style="text-decoration:none">打开聊天页 ↗</a>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>对话上下文</h2>
+      <div class="big" id="ctxUsers">–<small>位用户</small></div>
+      <div class="kv">
+        <div><b id="ctxMsgs">–</b> 条消息 · <b id="ctxChars">–</b> 字</div>
+        <div>上限 <b id="ctxLimit">–</b> 条 · <b id="ctxCharLimit">–</b> 字</div>
+      </div>
+      <div class="bar"><span id="ctxBar"></span></div>
+    </div>
+    <div class="card">
+      <h2>图片库</h2>
+      <div class="big" id="imgFiles">–<small>张</small></div>
+      <div class="kv">
+        <div><b id="imgBytes">–</b> 占用 · <b id="imgUsers">–</b> 位用户</div>
+        <div>单张 ≤ <b id="imgMax">–</b> · 每人 ≤ <b id="imgPer">–</b> 张 · <b id="imgTtl">–</b> 小时</div>
+      </div>
+      <div style="margin-top:12px">
+        <button class="act danger" id="purgeBtn">清理过期图片</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>封面视觉索引</h2>
+      <div class="big" id="coverCount">–<small> / <span id="coverTotal">–</span> 本</small></div>
+      <div class="kv">
+        <div id="coverNote">pro 模式靠它「记得」每本书的封面</div>
+      </div>
+      <div class="bar"><span id="coverBar"></span></div>
+    </div>
+    <div class="card">
+      <h2>本机额度</h2>
+      <div class="kv" id="modeList">–</div>
+    </div>
+  </div>
+
+  <section class="panel">
+    <h3>谁在用这台机器</h3>
+    <p class="hint">云端的 pro 请求会被转发到这里，记录存在本机 contexts.json。清空只影响这一位用户。</p>
+    <table>
+      <thead>
+        <tr><th>用户</th><th>条数</th><th>字数</th><th>最后活跃</th><th></th></tr>
+      </thead>
+      <tbody id="userRows">
+        <tr><td colspan="5" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h3>文件位置</h3>
+    <p class="hint">出问题时先去这几个地方看。备份直接拷走对应文件即可。</p>
+    <div class="paths" id="paths">–</div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  // 本地也可能挂在网关的 /qa 前缀下（start-local.ps1 起的 switcher），
+  // 所以接口路径一律走 app_base，不能写死根路径。
+  var BASE = {{ app_base|tojson }};
+  var toastTimer = null;
+
+  function toast(msg) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2200);
+  }
+
+  function fmt(n) {
+    n = Number(n) || 0;
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+    if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k";
+    return String(n);
+  }
+
+  function ago(ts) {
+    if (!ts) return "—";
+    var d = Math.max(0, Date.now() / 1000 - Number(ts));
+    if (d < 60) return "刚刚";
+    if (d < 3600) return Math.floor(d / 60) + " 分钟前";
+    if (d < 86400) return Math.floor(d / 3600) + " 小时前";
+    return Math.floor(d / 86400) + " 天前";
+  }
+
+  function pct(a, b) {
+    b = Number(b) || 0;
+    if (!b) return 0;
+    return Math.min(100, Math.round((Number(a) || 0) / b * 100));
+  }
+
+  function renderUsers(users) {
+    var tb = $("userRows");
+    if (!users || !users.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="empty">还没有人用过。云端切到 OP娘-pro 聊一句，这里就会出现。</td></tr>';
+      return;
+    }
+    tb.innerHTML = "";
+    users.forEach(function (u) {
+      var tr = document.createElement("tr");
+      var td1 = document.createElement("td");
+      td1.textContent = u.username;
+      var last = document.createElement("span");
+      last.className = "last";
+      last.textContent = u.last || "";
+      td1.appendChild(last);
+      var td2 = document.createElement("td"); td2.className = "num"; td2.textContent = u.count;
+      var td3 = document.createElement("td"); td3.className = "num"; td3.textContent = fmt(u.chars);
+      var td4 = document.createElement("td"); td4.className = "num"; td4.textContent = ago(u.updatedAt);
+      var td5 = document.createElement("td");
+      var b = document.createElement("button");
+      b.className = "act danger";
+      b.textContent = "清空记录";
+      b.onclick = function () {
+        if (!confirm("清空 " + u.username + " 的全部对话记录？不可恢复。")) return;
+        b.disabled = true;
+        fetch(BASE + "/api/console/clear-user", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: u.username })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d.ok) { toast("已清空 " + u.username + " 的 " + d.cleared + " 条记录"); load(); }
+          else { toast(d.error || "清空失败"); b.disabled = false; }
+        }).catch(function () { toast("网络错误"); b.disabled = false; });
+      };
+      td5.appendChild(b);
+      tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+      tr.appendChild(td4); tr.appendChild(td5);
+      tb.appendChild(tr);
+    });
+  }
+
+  function load() {
+    fetch(BASE + "/api/console").then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (d) {
+      var c = d.contexts || {};
+      $("ctxUsers").innerHTML = (c.users || 0) + "<small>位用户</small>";
+      $("ctxMsgs").textContent = c.messages || 0;
+      $("ctxChars").textContent = fmt(c.chars);
+      $("ctxLimit").textContent = c.maxMessages || "—";
+      $("ctxCharLimit").textContent = fmt(c.maxChars);
+      $("ctxBar").style.width = pct(c.chars, c.maxChars) + "%";
+
+      var im = d.images || {};
+      $("imgFiles").innerHTML = (im.files || 0) + "<small>张</small>";
+      $("imgBytes").textContent = ((im.bytes || 0) / 1048576).toFixed(1) + " MB";
+      $("imgUsers").textContent = im.users || 0;
+      $("imgMax").textContent = ((im.maxBytes || 0) / 1048576).toFixed(0) + " MB";
+      $("imgPer").textContent = im.perUser || "—";
+      $("imgTtl").textContent = im.ttlHours || "—";
+
+      var cv = d.covers || {};
+      $("coverCount").innerHTML = (cv.indexed || 0) + '<small> / <span id="coverTotal">' +
+        (cv.total || 0) + "</span> 本</small>";
+      $("coverBar").style.width = pct(cv.indexed, cv.total) + "%";
+      $("coverNote").textContent = (cv.indexed >= (cv.total || 1))
+        ? "所有藏书封面都已建好索引"
+        : "还有 " + Math.max(0, (cv.total || 0) - (cv.indexed || 0)) + " 本没建索引，跑 scripts/build-cover-index.py 补";
+
+      var ms = d.modes || {};
+      var list = ms.list || [];
+      var rows = list.map(function (m) {
+        return "<div>" + m.name + " · " + m.maxMessages + " 条 / " + fmt(m.maxChars) + " 字" +
+          (m.vision ? " · 能读图" : " · 只认文字") + "</div>";
+      });
+      rows.push("<div>默认模式 <b>" + (ms.default || "—") + "</b></div>");
+      if (d.proUrl) rows.push('<div style="color:var(--ink-3)">本实例是被转发的目标，不反向代理</div>');
+      $("modeList").innerHTML = rows.join("");
+
+      renderUsers(d.users || []);
+
+      var p = d.paths || {};
+      $("paths").innerHTML = [
+        '<div><span>对话记录</span> <code>' + (p.contexts || "") + "</code></div>",
+        '<div><span>图片目录</span> <code>' + (p.images || "") + "</code></div>",
+        '<div><span>封面索引</span> <code>' + (p.coverIndex || "") + "</code></div>"
+      ].join("");
+    }).catch(function (e) {
+      $("userRows").innerHTML = '<tr><td colspan="5" class="empty">读取失败：' + e.message + "</td></tr>";
+    });
+
+    // 隧道状态：这台机器有没有被云端连上，看的是「云端那次探测」——
+    // 本地这份看不到对面，只能反过来靠 /__switch 或自己的 pro 状态。
+    // 注意：/__switch/status 的形状是 {backend, local, cloud, cookie_loaded,
+    // health:{local_ok, probes, fails, ...}}，健康位在 health 里，不在顶层。
+    fetch("/__switch/status").then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var pill = $("tunnelPill"), txt = $("tunnelText");
+        if (!d) {
+          pill.className = "pill";
+          txt.textContent = "本地直连（经网关时才有隧道状态）";
+          return;
+        }
+        var h = d.health || {};
+        var ok = h.local_ok === true;
+        pill.className = "pill " + (ok ? "ok" : "bad");
+        txt.textContent = ok
+          ? "本地服务在线 · 探测 " + (h.probes || 0) + " 次 / 失败 " + (h.fails || 0)
+          : "本地服务异常 · " + (h.last_err || "探测失败");
+      }).catch(function () {
+        $("tunnelPill").className = "pill";
+        $("tunnelText").textContent = "直连模式";
+      });
+  }
+
+  $("purgeBtn").onclick = function () {
+    var b = this;
+    b.disabled = true;
+    fetch(BASE + "/api/console/purge-images", { method: "POST" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        toast(d.ok ? ("清掉 " + d.removed + " 张过期图片") : (d.error || "清理失败"));
+        b.disabled = false;
+        load();
+      }).catch(function () { toast("网络错误"); b.disabled = false; });
+  };
+
+  load();
+  setInterval(load, 10000);
+})();
+</script>
+</body>
+</html>

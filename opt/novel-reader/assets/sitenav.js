@@ -312,18 +312,22 @@
     actsList.appendChild(node);
   }
 
+  /* 把一个条目还原回它原来的位置：先摘掉为抽屉补的标签/占位，
+     再按移动前记下的 nextSibling 插回去（那个兄弟节点要是也被搬走或
+     已经不在原处了，就直接追加到父节点末尾，不至于丢掉这个按钮）。 */
+  function putBack(m) {
+    var sp = m.node.querySelector ? m.node.querySelector(".opnav-acts-label") : null;
+    if (sp && sp.parentNode) sp.parentNode.removeChild(sp);
+    var gap = m.node.querySelector ? m.node.querySelector(".opnav-acts-gap") : null;
+    if (gap && gap.parentNode) gap.parentNode.removeChild(gap);
+    if (m.next && m.next.parentNode === m.parent) m.parent.insertBefore(m.node, m.next);
+    else m.parent.appendChild(m.node);
+  }
+
   function expand() {
     if (!moved.length) return;
     closeActs();
-    moved.forEach(function (m) {
-      // 补进去的标签要摘掉，否则顶栏上的圆按钮会多出一行字、撑变形
-      var sp = m.node.querySelector ? m.node.querySelector(".opnav-acts-label") : null;
-      if (sp && sp.parentNode) sp.parentNode.removeChild(sp);
-      var gap = m.node.querySelector ? m.node.querySelector(".opnav-acts-gap") : null;
-      if (gap && gap.parentNode) gap.parentNode.removeChild(gap);
-      if (m.next && m.next.parentNode === m.parent) m.parent.insertBefore(m.node, m.next);
-      else m.parent.appendChild(m.node);
-    });
+    moved.forEach(putBack);
     moved = [];
     if (actsBtn) {
       actsBtn.hidden = true;
@@ -338,9 +342,21 @@
 
   /* 登录之后才出现的控件（AI 问答的「使用权限设置」、主站的「账号管理」）
      在 collapse() 那一刻还不存在或还藏着，等用户点开抽屉时再补收一次，
-     免得抽屉里永远是打开页面那一瞬间的快照。 */
+     免得抽屉里永远是打开页面那一瞬间的快照。
+
+     反过来也要处理：collapse() 那一刻还看得见的控件，可能随后被各站自己的
+     逻辑藏起来（接龙的 #authBtn 在登录成功后就 display:none、问答的 #whoTag
+     在未登录时也是）。这些必须从抽屉里退回去，否则抽屉里会同时挂着
+     「登录 / 注册」和「我」，用户点前者就被要求登录 —— 看起来就是
+     「明明登录了还一直提示登录」。退回去而不是留在抽屉里，是为了让它
+     回到原来的位置，各站的显隐逻辑照常管它。 */
   function refresh() {
     if (!moved.length) return;
+    for (var i = moved.length - 1; i >= 0; i--) {
+      if (visible(moved[i].node)) continue;
+      putBack(moved[i]);
+      moved.splice(i, 1);
+    }
     collectSources().forEach(function (s) {
       var known = false;
       for (var i = 0; i < moved.length; i++) {

@@ -201,7 +201,12 @@
   position: static !important;
   width: 100% !important; height: 44px !important; min-height: 44px;
   padding: 0 14px !important; border-radius: 12px !important;
-  display: flex !important; align-items: center; justify-content: flex-start !important;
+  /* display 故意不加 !important：各站靠内联 style.display 控制显隐
+     （接龙登录后给 #authBtn 写 display:none、问答未登录给 #whoTag 写
+     display:none）。加了 !important 就会把它们强行点亮，抽屉里于是同时
+     出现「登录 / 注册」和「我」——用户点了前者就被要求登录，看起来就是
+     「一直提示登录」。这里只把默认排布改成条目状，可见性仍旧由各站说了算。 */
+  display: flex; align-items: center; justify-content: flex-start !important;
   gap: 10px;
   background: transparent !important; border: 1px solid transparent !important;
   font-size: 14px !important; letter-spacing: .5px;

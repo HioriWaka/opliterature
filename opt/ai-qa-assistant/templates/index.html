@@ -431,27 +431,24 @@
       max-width: var(--prose-max); margin: 0 auto 8px; padding: 0 12px;
       font-family: var(--sans);
     }
+    /* 无框设计：两个名字并排，只靠字色和光谱点区分当前模式。
+       原先的胶囊底 + 选中色块在暗色主题下像一颗按钮压在输入框上，视觉噪音太大。 */
     .mode-switch {
-      display: inline-flex; align-items: center; gap: 2px;
-      padding: 3px; border-radius: 999px;
-      background: color-mix(in srgb, var(--ink) 6%, transparent);
-      border: 1px solid var(--line);
+      display: inline-flex; align-items: baseline; gap: 14px;
+      padding: 0; border: none; background: none;
     }
     .mode-switch button {
       position: relative; display: inline-flex; align-items: center; gap: 5px;
       border: none; background: none; cursor: pointer;
-      padding: 4px 12px; border-radius: 999px;
+      padding: 2px 0; border-radius: 0;
       font-family: var(--sans); font-size: 12px; letter-spacing: .5px;
-      color: var(--ink-3); transition: background .22s, color .22s, box-shadow .22s;
+      color: var(--ink-3); opacity: .75; transition: color .22s, opacity .22s;
       white-space: nowrap;
     }
-    .mode-switch button:hover { color: var(--ink-2); }
+    .mode-switch button:hover { color: var(--ink-2); opacity: 1; }
     .mode-switch button[aria-pressed="true"] {
-      background: var(--surface); color: var(--accent); font-weight: 600;
-      box-shadow: 0 1px 4px rgba(0,0,0,.08);
-    }
-    :root[data-theme="dark"] .mode-switch button[aria-pressed="true"] {
-      background: color-mix(in srgb, var(--accent) 20%, transparent);
+      background: none; box-shadow: none;
+      color: var(--accent); opacity: 1; font-weight: 600;
     }
     .mode-switch .dot-pro {
       width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
@@ -941,10 +938,8 @@
         } else {
           t = "只认文字 · 上下文 " + info.maxMessages + " 条 · 更省额度";
         }
-        hint.innerHTML = "";
-        const b = document.createElement("b");
-        b.textContent = info.name;
-        hint.append(b, document.createTextNode("　" + t));
+        // 模式名已经在左边的切换按钮上了，这里只留能力描述，避免同一行重复两遍 OP娘-pro
+        hint.textContent = t;
       }
       if (!opts || !opts.silent) {
         // flash 模式下把待发的图清掉，避免「选好了图却发不出去」
@@ -1150,10 +1145,17 @@
       return pendingImgs.filter((o) => o.state === "ok" && o.id).map((o) => o.id);
     }
     function syncSendState() {
-      if (sendBtn.disabled && !window.__opSending) return;  // 正在回复时不抢
+      // 唯一的判据是「能不能发出去」：有字或有就绪的图、没有图在传、服务端没禁言。
+      // 旧版第一行是 `if (sendBtn.disabled && !window.__opSending) return;`，本意是
+      // 「正在回复时不要抢按钮」，但它的副作用是：只要按钮因为任何原因变成 disabled
+      // （上一轮回复结束前、applyCtxLock 的满额保护、发送后立刻禁用以防连点），
+      // 后续所有的 input/粘贴/删图事件都会被这一行直接 return 掉，按钮再也回不来——
+      // 表现就是「打完字也点不动发送」。改成用 __opSending 做幂等守卫，不再看 disabled。
+      if (window.__opSending) return;
       const anyBusy = pendingImgs.some((o) => o.state === "busy");
       const hasText = !!inputEl.value.trim();
-      sendBtn.disabled = anyBusy || (!hasText && readyImgIds().length === 0);
+      const full = ALLOWED && ctxIsFull();
+      sendBtn.disabled = full || anyBusy || (!hasText && readyImgIds().length === 0);
     }
 
     async function uploadOne(file) {

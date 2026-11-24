@@ -1018,7 +1018,9 @@ def console_get():
     return jsonify({
         "ok": True,
         "contexts": CTX.stats(),
-        "users": CTX.users()[:50],
+        # 每位用户再带上他自己的图片数：清空是「上下文 + 图」一起清，
+        # 管理台上要能看见清完了没有。
+        "users": [dict(u, images=IMGS.count(u["username"])) for u in CTX.users()[:50]],
         "images": IMGS.stats(),
         "covers": {"indexed": COVER_SEEN, "total": len(READER_BOOKS)},
         "modes": modes_payload(),
@@ -1038,8 +1040,8 @@ def console_clear_user():
     who = ((request.get_json(silent=True) or {}).get("username") or "").strip()
     if not who:
         return jsonify({"ok": False, "error": "缺少 username"}), 400
-    n = CTX.clear(who)
-    return jsonify({"ok": True, "cleared": n})
+    n, n_imgs = _clear_user_data(who)
+    return jsonify({"ok": True, "cleared": n, "clearedImages": n_imgs})
 
 
 @app.route("/api/console/purge-images", methods=["POST"])
@@ -1232,9 +1234,26 @@ def context_get():
     return jsonify(payload)
 
 
+def _clear_user_data(username):
+    """忘掉一个用户的全部东西：对话上下文 + 他上传的图片。
+
+    以前只清 contexts.json，图片字节还留在 data/images/<sha1>/ 里等着 48 小时
+    TTL 收走。用户点的是「清空」，管理台看到的却是图片还在，两边对不上。
+    这个函数是全站唯一的清空入口：/api/context/clear（用户自己点）与
+    /api/console/clear-user（管理台点）都走它，避免两条路径行为不一致。
+    """
+    n_msgs = CTX.clear(username)
+    try:
+        n_imgs = IMGS.clear_user(username)
+    except Exception:                    # noqa: BLE001
+        app.logger.warning("clear images failed for %s", username)
+        n_imgs = 0
+    return n_msgs, n_imgs
+
+
 @app.route("/api/context/clear", methods=["POST"])
 def context_clear():
-    """清空本人上下文（仅能清自己的）。"""
+    """清空本人上下文（仅能清自己的）。图片一并删掉。"""
     if _wants_pro():
         return _proxy_to_local(_local_path())
     if not _same_origin():
@@ -1243,8 +1262,8 @@ def context_clear():
     username = me.get("username")
     if not username:
         return jsonify({"ok": False, "error": "请先在主站登录"}), 403
-    n = CTX.clear(username)
-    payload = {"ok": True, "cleared": n}
+    n, n_imgs = _clear_user_data(username)
+    payload = {"ok": True, "cleared": n, "clearedImages": n_imgs}
     payload.update(CTX.info(username))
     return jsonify(payload)
 

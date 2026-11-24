@@ -249,6 +249,28 @@ class ImageStore:
             except OSError:
                 pass
 
+    def count(self, username):
+        """该用户目录下的图片数（管理台列表用）。"""
+        return len(self._files(username))
+
+    def clear_user(self, username):
+        """删掉某个用户的整个图片目录，返回删掉的文件数。
+
+        用户点「清空上下文」时要连图一起清——否则 contexts.json 里那句
+        「（发了 1 张图片）」没了，图片字节却还躺在盘上，48 小时后才被 TTL 收走。
+        清空是用户明确要求的动作，不该留尾巴。
+        """
+        u = (username or "").strip()
+        if not u:
+            return 0
+        d = self._user_dir(u)
+        n = len(self._files(u))
+        try:
+            shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            return 0
+        return n
+
     def purge(self, now=None):
         """清掉过期文件；顺带删掉空目录。返回删除数量。"""
         now = time.time() if now is None else now

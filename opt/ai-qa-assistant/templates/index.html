@@ -1182,11 +1182,15 @@
 
     async function clearContext() {
       if (!ctxInfo.count) return;
-      if (!confirm("确定清空你与 OP娘 的全部对话上下文吗？清空后她就记不得之前聊过什么了，且无法恢复。")) return;
+      if (!confirm("确定清空你与 OP娘 的全部对话上下文吗？清空后她就记不得之前聊过什么了，且无法恢复。\n\n（这一轮里传过的图片也会一起删掉。）")) return;
       const btn = document.getElementById("ctxClearBtn");
       if (btn) btn.disabled = true;
       try {
-        const r = await fetch("{{ app_base }}/api/context/clear", { method: "POST" });
+        // 必须带上 mode：pro 的历史在本机那份 contexts.json 里，
+        // 不带 mode 云端会去清自己那份（空的），用户看着窗口清了、
+        // 一刷新历史又全回来，后台也还留着记录。
+        const r = await fetch("{{ app_base }}/api/context/clear?mode=" + encodeURIComponent(curMode || ""),
+                              { method: "POST" });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.ok) { alert("清空失败：" + (d.error || r.status)); return; }
         messagesEl.querySelectorAll(".msg").forEach((n) => n.remove());

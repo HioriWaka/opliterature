@@ -115,7 +115,7 @@
       font-weight: 500; letter-spacing: .4px; }
     section.panel > p.hint { margin: 0 0 16px; font-size: 12.5px; color: var(--ink-3); }
 
-    /* 表格在小屏上必然放不下（五列 + 中文），硬挤会把「清空记录」压成竖排。
+    /* 表格在小屏上必然放不下（六列 + 中文），硬挤会把「清空记录」压成竖排。
        宁可让表格自己横向滚动，也不要让整页横向滚动——后者会把页头也推出屏幕。 */
     .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch;
       margin: 0 -4px; padding: 0 4px; }
@@ -190,7 +190,7 @@
       section.panel { padding: 16px 14px; }
       th, td { padding: 9px 6px; }
       td .last { max-width: 150px; }
-      table { min-width: 480px; }
+      table { min-width: 560px; }
       .paths .row > span:first-child { flex-basis: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -255,10 +255,10 @@
     <div class="table-scroll">
       <table>
         <thead>
-          <tr><th>用户</th><th>条数</th><th>字数</th><th>最后活跃</th><th></th></tr>
+          <tr><th>用户</th><th>条数</th><th>字数</th><th>图片</th><th>最后活跃</th><th></th></tr>
         </thead>
         <tbody id="userRows">
-          <tr><td colspan="5" class="empty">加载中…</td></tr>
+          <tr><td colspan="6" class="empty">加载中…</td></tr>
         </tbody>
       </table>
     </div>
@@ -328,7 +328,7 @@
   function renderUsers(users) {
     var tb = $("userRows");
     if (!users || !users.length) {
-      tb.innerHTML = '<tr><td colspan="5" class="empty">还没有人用过。云端切到 OP娘-pro 聊一句，这里就会出现。</td></tr>';
+      tb.innerHTML = '<tr><td colspan="6" class="empty">还没有人用过。云端切到 OP娘-pro 聊一句，这里就会出现。</td></tr>';
       return;
     }
     tb.innerHTML = "";
@@ -344,26 +344,37 @@
       td1.appendChild(last);
       var td2 = document.createElement("td"); td2.className = "num"; td2.textContent = u.count;
       var td3 = document.createElement("td"); td3.className = "num"; td3.textContent = fmt(u.chars);
+      // 图片数和对话条数分开列：清空是「记录 + 图」一起清，两个数字都该归零
+      var tdImg = document.createElement("td");
+      tdImg.className = "num";
+      tdImg.textContent = (u.images || 0) ? u.images : "—";
       var td4 = document.createElement("td"); td4.className = "num"; td4.textContent = ago(u.updatedAt);
       var td5 = document.createElement("td");
       var b = document.createElement("button");
       b.className = "act danger";
       b.textContent = "清空记录";
+      var nothing = !u.count && !u.images;
+      if (nothing) { b.disabled = true; b.title = "这位用户没有留下任何记录或图片"; }
       b.onclick = function () {
-        if (!confirm("清空 " + u.username + " 的全部对话记录？不可恢复。")) return;
+        var what = u.count + " 条对话记录" + ((u.images || 0) ? (" + " + u.images + " 张图片") : "");
+        if (!confirm("清空 " + u.username + " 的 " + what + "？不可恢复。")) return;
         b.disabled = true;
         fetch(BASE + "/api/console/clear-user", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username: u.username })
         }).then(function (r) { return r.json(); }).then(function (d) {
-          if (d.ok) { toast("已清空 " + u.username + " 的 " + d.cleared + " 条记录"); load(); }
-          else { toast(d.error || "清空失败"); b.disabled = false; }
+          if (d.ok) {
+            var msg = "已清空 " + u.username + " 的 " + d.cleared + " 条记录";
+            if (d.clearedImages) msg += " 和 " + d.clearedImages + " 张图片";
+            toast(msg);
+            load();
+          } else { toast(d.error || "清空失败"); b.disabled = false; }
         }).catch(function () { toast("网络错误"); b.disabled = false; });
       };
       td5.appendChild(b);
       tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
-      tr.appendChild(td4); tr.appendChild(td5);
+      tr.appendChild(tdImg); tr.appendChild(td4); tr.appendChild(td5);
       tb.appendChild(tr);
     });
   }
@@ -428,7 +439,7 @@
         el.onclick = function () { copyText(el.textContent); };
       });
     }).catch(function (e) {
-      $("userRows").innerHTML = '<tr><td colspan="5" class="empty">读取失败：' + e.message + "</td></tr>";
+      $("userRows").innerHTML = '<tr><td colspan="6" class="empty">读取失败：' + e.message + "</td></tr>";
     });
 
     // 链路状态：这台机器有没有被云端连上，看的是「云端那次探测」——

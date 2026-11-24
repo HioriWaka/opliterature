@@ -41,11 +41,16 @@ v2 新增的代码在 `opt/ai-qa-assistant/`：`prolink.py`（探活 + 缓存对
 
 ## 用法
 
-最省事：
+最省事：**双击桌面 `OP girl (tunnel)` 就够了。**这一个动作会
 
-1. 双击桌面 **OP girl (tunnel)**（或跑 `start-tunnel.ps1`）——建立隧道；
-2. 双击 **OP girl (local)** ——启动本机 OP娘；
-3. 浏览器开 <https://www.opliterature.com/qa/>，选 **pro**。
+1. 本机 5099 上没服务就先把本机 OP娘 拉起来（等 `/health` 200）；
+2. 清掉云端那个可能还挂着的僵尸 5099 转发口；
+3. 建隧道，并从云端侧 `curl 127.0.0.1:5099/health` 确认真的通了；
+4. 弹一个「已接通」的框。失败会弹框说明原因（原来是最小化窗口一闪而过，什么都看不到）。
+
+然后浏览器开 <https://www.opliterature.com/qa/>，选 **pro** 即可。
+
+`OP girl (tunnel) - stop` 只关隧道；要连本机实例一起关，再双击 `OP girl (local) - stop`。
 
 只想要本机自用、不碰云端：双击 **OP girl (local)**，开 <http://127.0.0.1:5080/qa/>，
 这套走 `switcher.py`，与 v1 行为一致。
@@ -269,6 +274,20 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 15. **`start-local.ps1 -Stop` 只停本机 Flask，不动隧道**。所以测「pro 不可用」这个
     状态时不需要动隧道；但本机 Flask 停了而隧道还活着，云端探活会先拿到
     `ConnectionRefused`，2 次失败后 `pro.available=false`（约 20 秒）。
+16. **`start-tunnel.ps1` 现在自己处理坑 14**，不用再手工 `pkill`。做法是先问云端谁占着
+    `127.0.0.1:5099`：`ss -lntnp | grep -F ":5099 "` 取 `pid=`，`kill` 掉再确认 `FREE`，最多试 3 次。
+    ssh 秒退且 stderr 里出现 `listen port` 时，它会再清一次再重试。
+17. **消息框是模态的，不要在启动流程中间弹**。第一版在启动本地实例前弹了个
+    「稍等一下…」，结果进程就停在那个框上等点击：窗口标题 `OP girl (tunnel)`、
+    `Responding=True`、CPU 0.5 秒，但 ssh 一直没起、`tunnel.pid` 一直是空的。
+    规则：中途只用 `Write-Host` 写日志，只有最终成败才弹框。
+18. **`Start-Process -Wait` 会连孙子进程一起等**。`start-local.ps1` 起完 python 就退出，
+    可 `-Wait` 等的是 python 那两个常在进程，于是快捷方式会永远挂着（现象：双击后
+    一个控制台窗口一直开着，隧道始终没建）。改成不 `-Wait`，然后轮询 5099 端口最多 60 秒。
+19. **`start-tunnel.ps1` 是全仓库唯一带 UTF-8 BOM 的脚本**，因为它要显示中文。
+    用会重写文件的编辑器改它（包括本仓库里的一些自动化工具）容易把 BOM 掉丢，
+    掉了之后 PowerShell 5.1 按 ANSI 解析，会报二十来条莫名其妙的 parse error，
+    行号还都指向无害的行。改完务必确认前三个字节是 `239 187 191`。
 
 ## 桌面快捷方式
 
@@ -276,8 +295,12 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1
 ```
 
-生成 `.lnk` 指向 `start-local.ps1`（`-Port 5099 -SwitchPort 5080 -Open`），窗口最小化，
-双击后只看得到浏览器。图标 `opgirl.ico` 由 `opt/ai-qa-assistant/static/opgirl.jpg` 转出。
+四个快捷方式，都最小化到任务栏：`OP girl (local)` / `OP girl (local) - stop` /
+`OP girl (tunnel)` / `OP girl (tunnel) - stop`。日常只需要 `OP girl (tunnel)` 一个——
+它会把本机实例和隧道都带起来。图标 `opgirl.ico` 由 `opt/ai-qa-assistant/static/opgirl.jpg` 转出。
+
+因为窗口是最小化的，脚本里所有结果都靠 `WScript.Shell` 的 `Popup()` 弹框表达；
+`-Quiet` 可以关掉弹框（给计划任务或命令行用）。
 
 > 写桌面需要工作区外的权限。受限沙箱里 `$lnk.Save()` 会报 `UnauthorizedAccessException`，
 > 需要放开到 full-access 再跑一次。
@@ -310,8 +333,10 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1
 
 ## 注意
 
-- `start-local.ps1` 与 `start-tunnel.ps1` 都是**纯 ASCII**。PowerShell 5.1 按 ANSI 读无 BOM
-  的 .ps1，加中文会乱码甚至解析失败。改脚本时保持 ASCII，中文注释放到本 README。
-- 脚本内**没有反引号**（续行用字符串拼接或 `+ ` 拼接），因为反引号在部分调用链里会被吞。
+- `start-local.ps1`、`switcher.py`、`make-shortcut.ps1` 是**纯 ASCII**。PowerShell 5.1 按 ANSI
+  读无 BOM 的 .ps1，加中文会乱码甚至解析失败。中文说明放本 README。
+- **例外：`start-tunnel.ps1` 是带 UTF-8 BOM 的**，因为它要在弹框里显示中文（见坑 19）。
+  改它之后必须确认前三字节是 `239 187 191`，掉了 BOM 会炸出一堆假 parse error。
+- 脚本里不用反引号做续行（用字符串拼接），弹框文案里的 `` `n `` 换行是安全的。
 - 云端明文凭证只在 `/etc/op-secrets/ai-qa-assistant.env`（root:root 600）。
 - 隧道断了不影响 flash，也不影响站点其它三个服务（novel-reader / tag-battle / story-relay）。

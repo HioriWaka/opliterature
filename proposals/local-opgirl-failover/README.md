@@ -83,6 +83,37 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -Stop
 全部过了 `_console_guard()`：只有 `LOCAL_CONSOLE=1` **且** 请求来自回环地址才放行，
 云端实例不设这个变量，访问一律 404。
 
+### 两种打开方式都要能用
+
+直连 <http://127.0.0.1:5099/> 时 Flask 挂在根上，接口是 `/api/console`；
+经网关 <http://127.0.0.1:5080/qa/> 时网关会把 `/qa` 剥掉再转给 Flask。
+所以页面里的接口前缀**不能写死**：
+
+```js
+var APP_BASE = {{ app_base|tojson }};
+var BASE = (APP_BASE && location.pathname.indexOf(APP_BASE) === 0) ? APP_BASE : "";
+```
+
+写死 `APP_BASE` 会让直连方式 404（表格显示「读取失败：HTTP 404」、四张卡片全是 `–`）；
+写死根路径会让网关方式 404。同理 `/assets/*` 与 `/qa/static/*` 这两类静态路径在直连时
+也必须能命中，靠的是 `app.py` 里新增的两条路由（`site_assets` / `static_prefixed`），
+它们由 `AI_ASSETS_DIR` 指向 `opt/novel-reader/assets`（默认已经是对的）。
+
+### 样式上的几个坑
+
+- **兜底配色**：`console.html` 在 `palette.css` 之前先声明一份近似的 `:root` 变量。
+  `palette.css` 正常时这些被覆盖、完全无效；万一 `/assets/palette.css` 取不到，
+  页面退回这套值而不是变成白纸（变量全空 = 背景透明 = 白底黑字全糊在一起）。
+- **不引外部字体**：这一页会在隧道里、甚至离线时打开，`fonts.googleapis.com` 只会
+  拖慢首屏，所以字体一律走系统栈 + `palette.css` 里的 `--serif` / `--sans`。
+- **模式行固定两行**：模式名 + 能力标签在上，「80 条 · 60k 字」在下。
+  早先写成左右分栏，卡片一窄数值就被挤到第二行右对齐孤零零一行，
+  而且 `OP娘-flash` 会被从单词中间断开成「OP娘-fla / h」。两个字都治了：
+  `.mode-row .name { white-space: nowrap }` + 固定两行结构。
+- **表格自己横滚**：五列表格在 390px 屏上必然放不下，硬挤会把「清空记录」压成竖排。
+  用 `.table-scroll { overflow-x: auto }` 包住表格，让表格内部滚动，
+  而不是让整页横向滚动（后者会把页头也推出屏幕）。
+
 ## 身份：本机免登录（LOCAL_TRUST_USER）
 
 原来的做法是「转发 `session` cookie 给云端问 `/api/me` 我是谁」，这条路在本地会死两次：
@@ -227,6 +258,17 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 13. **会读 `contexts.json` 的调试脚本必须以 `runuser -u admin` 跑**。用 root 跑会把
     线上上下文文件写成 `root` 所有、`admin` 读不了，服务会把它当损坏隔离成
     `.corrupt`（真发生过一次，11:13，21276B）。
+14. **本机 ssh 进程死掉时，云端那个 5099 转发口不会自己释放**。现场表现：
+    `ss -lntp | grep 5099` 还显示 `LISTEN ... sshd`，但 `curl 127.0.0.1:5099/health`
+    返回 `000`——一个还挂着但已经没人接的僵尸转发。这时再跑 `start-tunnel.ps1` 会报
+    `Error: remote port forwarding failed for listen port 5099`（`ExitOnForwardFailure`
+    生效，见坑 12）。修法是先在云端杀掉那个 sshd：
+    `pkill -f 'sshd.*5099'`，确认 `ss -lntp | grep 5099` 无输出（或先 `kill <pid>`），
+    再在本机重新起隧道。`systemctl restart sshd` 在这台机器上没用（单元名不是
+    `sshd.service`），别在那上面浪费时间。
+15. **`start-local.ps1 -Stop` 只停本机 Flask，不动隧道**。所以测「pro 不可用」这个
+    状态时不需要动隧道；但本机 Flask 停了而隧道还活着，云端探活会先拿到
+    `ConnectionRefused`，2 次失败后 `pro.available=false`（约 20 秒）。
 
 ## 桌面快捷方式
 

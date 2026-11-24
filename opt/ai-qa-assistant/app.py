@@ -25,7 +25,7 @@ import datetime
 import threading
 
 import requests
-from flask import Flask, request, Response, render_template, jsonify
+from flask import Flask, request, Response, render_template, jsonify, send_from_directory
 from opgirl_prompt import build_opgirl_system  # OP娘 提示词库（独立文件）
 from context_store import ContextStore          # 按用户持久化的对话上下文
 from booklinks import BookLinker, norm as norm_book   # 书名 → 主站子页链接
@@ -912,6 +912,38 @@ def build_opgirl_system_local(user_message):
 
 
 
+# ──────────────────────────────────────────────────────────────
+# 静态资源兜底（只对本机直连有意义；线上由 nginx 的 location / 交给主站）
+#   模板里引用的是根路径 /assets/palette.css、/assets/theme.js：线上 nginx
+#   把 /assets/* 分给 8086 那台阅读器，请求根本到不了 Flask。但本机直连
+#   127.0.0.1:5099 时没人接，palette.css 一 404，整套 CSS 变量全空，
+#   页面直接变成白纸（管理台「没样式」就是这个原因）。
+#   另外本地实例设了 APP_BASE=/qa，模板会拼出 /qa/static/opgirl.jpg，
+#   而 Flask 自带的静态路由只有 /static/，直连时同样 404 —— 一并补上。
+# ──────────────────────────────────────────────────────────────
+ASSETS_DIR = os.environ.get(
+    "AI_ASSETS_DIR",
+    os.path.normpath(os.path.join(_BASE_DIR, "..", "novel-reader", "assets")),
+)
+
+
+@app.route("/assets/<path:filename>")
+def site_assets(filename):
+    """把 /assets/* 落到主站静态目录（palette.css / theme.js / favicon / 封面…）。"""
+    if not os.path.isdir(ASSETS_DIR):
+        return jsonify({"ok": False, "error": "assets dir not found"}), 404
+    resp = send_from_directory(ASSETS_DIR, filename, max_age=300)
+    resp.headers["X-Opgirl-Backend"] = "local-assets"
+    return resp
+
+
+if APP_BASE:
+    @app.route(APP_BASE + "/static/<path:filename>", endpoint="static_prefixed")
+    def static_prefixed(filename):
+        """子路径部署时的静态别名：{{ app_base }}/static/xxx 直连也能取到。"""
+        return send_from_directory(app.static_folder, filename, max_age=300)
+
+
 @app.route("/")
 def index():
     """聊天界面（带上当前访客身份与权限状态，供前端决定输入区与设置入口）
@@ -1093,8 +1125,8 @@ def _wants_pro():
 
 def _pro_down_response():
     return jsonify({"ok": False, "code": "pro_unavailable",
-                    "error": "OP娘-pro 现在连不上——你本地那台没开机，或隧道没连上。"
-                             "可以先切到 flash 继续聊，本地起来后这边会自动恢复。"}), 503
+                    "error": "OP娘-pro 现在还没睡醒——本地那台没开机，或隧道没连上。"
+                             "可以先切到 flash 继续聊，她醒了这边会自动恢复。"}), 503
 
 
 def _proxy_to_local(path, stream=False):

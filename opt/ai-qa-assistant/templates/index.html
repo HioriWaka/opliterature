@@ -971,13 +971,13 @@
         const off = !!(m && m.available === false);
         b.setAttribute("aria-disabled", off ? "true" : "false");
         b.classList.toggle("is-off", off);
-        b.title = off ? "本地那台没开机，或隧道没连上" : "";
+        b.title = off ? "OP娘-pro 现在还没睡醒（本地那台没开机，或隧道没连上）" : "";
       });
       const hint = document.getElementById("modeHint");
       if (hint) {
         let t;
         if (info.available === false) {
-          t = "这台电脑没开机 / 隧道没连上 —— 切 flash 继续用";
+          t = "OP娘-pro 现在还没睡醒 —— 先切 flash 继续用";
         } else if (info.vision) {
           t = info.visionReady
             ? ("能读图" + (info.covers ? " · 记得 " + info.covers + " 张封面" : "")
@@ -1016,7 +1016,7 @@
           // pro 掉了且正停在 pro：自动落到 flash，并说明原因
           if (curMode === "pro" && !after) {
             applyMode("flash");
-            showModeNotice("OP娘-pro 断开了（本地那台没开机或隧道断了），已切到 flash。");
+            showModeNotice("OP娘-pro 现在还没睡醒（本地那台没开机，或隧道没连上），先切到 flash 了。");
           } else if (curMode === "flash" && after && before === false && !silent) {
             // 恢复了但用户没手动切：不擅自跳回 pro，只更新按钮可用性
             applyMode("flash", { silent: true });
@@ -1054,7 +1054,7 @@
     document.querySelectorAll(".mode-switch button").forEach((b) => {
       b.addEventListener("click", () => {
         if (b.getAttribute("aria-disabled") === "true") {
-          showModeNotice("OP娘-pro 现在连不上：你本地那台没开机，或隧道没连上。");
+          showModeNotice("OP娘-pro 现在还没睡醒。");
           return;
         }
         if (b.dataset.mode === curMode) return;

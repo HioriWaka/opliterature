@@ -102,9 +102,9 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 | `MAIN_SITE` | `https://www.opliterature.com` | 登录态校验的转发目标（`app.py:113`） |
 | `AI_CTX_FILE` | `.local-opgirl/contexts.json` | 本地上下文存储 |
 | `READER_DATA_PATH` | `opt/novel-reader/assets/novel-data.js` | 书库数据源 |
-| `AI_CTX_MAX_MESSAGES` | `40` | **本地放宽**（云端是 12） |
-| `AI_CTX_MAX_CHARS` | `20000` | **本地放宽**（云端是 6000） |
-| `AI_CTX_MSG_CHARS` | `1500` | 单条上限（云端是 900） |
+| `AI_CTX_MAX_MESSAGES` | `80` | **本地放宽**（云端是 24） |
+| `AI_CTX_MAX_CHARS` | `60000` | **本地放宽**（云端是 12000） |
+| `AI_CTX_MSG_CHARS` | `2000` | 单条上限（云端是 1200） |
 | `AI_IMAGE_DIR` | `.local-opgirl/images` | 本地上传的图片 |
 | `AI_IMAGE_PER_MSG` | `2` | 一条消息最多带几张图 |
 | `AI_IMAGE_MAX_BYTES` | `4194304` | 单张 4 MB |
@@ -112,7 +112,7 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 | `MAX_BODY_BYTES` | `6291456` | 请求体上限 6 MB（容纳 multipart 开销） |
 | `LOCAL_TRUST_USER` | 解析出的用户名 | 本机免登录身份，见上一节 |
 | `AI_DEFAULT_MODE` | `pro` | 本机默认 pro（云端默认 flash） |
-| `AI_FLASH_MAX_MESSAGES` / `AI_FLASH_MAX_CHARS` / `AI_FLASH_MSG_CHARS` | 12 / 6000 / 900 | flash 额度（本地 pro 是 40/20000/1500，云端 pro 是 12/6000/900） |
+| `AI_FLASH_MAX_MESSAGES` / `AI_FLASH_MAX_CHARS` / `AI_FLASH_MSG_CHARS` | 12 / 6000 / 900 | flash 额度（本地 pro 是 80/60000/2000，云端 pro 是 24/12000/1200） |
 | `AI_COVERS_DIR` | `opt/novel-reader/assets/covers` | 封面图目录 |
 | `AI_COVER_INDEX_FILE` | `.local-opgirl/cover-index.json` | 封面视觉索引（20 条，从云端拷来，省重跑 token） |
 | `AI_COVER_MAX_TOKENS` | `160` | 单张封面描述的字数上限 |
@@ -125,8 +125,8 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 | | pro | flash |
 |---|---|---|
 | 能不能看图 | 能 | 不能（`img_ids` 直接清空） |
-| 本地额度 | 40 条 / 20000 字 / 单条 1500 | 12 条 / 6000 字 / 单条 900 |
-| 云端额度 | 12 条 / 6000 字 / 单条 900 | 8 条 / 4000 字 / 单条 800 |
+| 本地额度 | 80 条 / 60000 字 / 单条 2000 | 12 条 / 6000 字 / 单条 900 |
+| 云端额度 | 24 条 / 12000 字 / 单条 1200 | 8 条 / 4000 字 / 单条 800 |
 | 封面记忆注入 | 是 | 否（省 token） |
 
 **两种模式共用同一个 `contexts.json`**：切模式只改「这一轮带多少历史、能不能看图」，
@@ -134,12 +134,16 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 
 ### 本地比云端多出来的东西
 
-云端 OP娘 是**兜底**，故意保持便宜：上下文 12 条 / 6000 字，没有视觉模型配额。
+云端 OP娘 是**兜底**，故意保持便宜：上下文 24 条 / 12000 字，没有视觉模型配额。
 本地这份才是主场，两处放宽：
 
-- **上下文 40 条 / 20000 字 / 单条 1500 字**。实测：12 条在第 6 轮就锁死，
-  40 条能撑满 20 轮。代价是每轮重发 history 的 prompt token 涨约 58% —— 值得，
-  因为本地不占云端内存，也不和别人抢那 8 个线程。
+- **上下文 80 条 / 60000 字 / 单条 2000 字**。实测：12 条在第 6 轮就锁死，
+  40 条撑满 20 轮，80 条能撑到 60 轮上下。注意 **`条数 × 单条字数` 必须 ≥ `总字数`**，
+  否则字数额度先满、条数额度是死重（原来的 40×1500=60000 配 20000 字
+  实际平均每条只剩 500 字可用）。
+  成本见下表（真 key，system 已带 4 万字整本注入）：64 轮 23k token/1.0s，
+  320 轮 55k token/1.2s，640 轮 93k token/4.3s —— 前缀缓存命中 87–99%，
+  所以放宽的边际成本远低于直觉。
 - **多模态**（云端也有，但本地不担心配额）：能粘贴/拖拽图片，OP娘 会真看图。
   实现方式是「视觉模型当翻译官」——图片在流式请求开始前先由视觉模型转成一段
   中文描述，再拼进 system prompt。**图片字节不进 `contexts.json`**，
@@ -202,8 +206,12 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1
 - 走网关的带图问答（`.local-opgirl/probe-gateway-image.py`，全程 http://127.0.0.1:5080/qa/）：
   upload 200 → `id=d1302db496e2150d` 366×483/119755B；chat 首字节 **3.0 秒**、总 3.4 秒，
   回答「两名少女背向镜头、手牵着手往前走……」并认出是哪本书的封面
-- 分模式额度实测（`/api/context?mode=`）：pro `40/20000/1500`，flash `12/6000/900`，
-  未知 mode 回落 pro；云端 pro `12/6000/900`、flash `8/4000/800`
+- 分模式额度实测（`/api/context?mode=`）：本地 pro `80/60000/2000`，flash `12/6000/900`，
+  未知 mode 回落 pro；云端 pro `24/12000/1200`、flash `8/4000/800`
+- 上下文天花板实测（真 key）：埋针 5 万字 / 34,894 token、15 万字 / 104,593、
+  30 万字 / 209,139 全部答对且 `finish=stop`；灌到 **prompt=725,009 token** 仍 200 ——
+  模型侧不是瓶颈，卡住的只有应用层三个 env。延迟拐点：80 轮 1.26s、320 轮 1.15s、
+  **640 轮 4.26s**（prompt 92,666）
 - 历史长度对 prompt 的实测成本（deepseek-chat，system 1 条 + 每轮一问一答）：
   10 轮 → 2,053 字符 / **1,560 token**；40 轮 → 6,973 / 5,340；80 轮 → 13,533 / 10,380；
   160 轮 → 26,713 / 20,460；320 轮 → 53,113 / 40,620。

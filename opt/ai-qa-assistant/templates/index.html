@@ -431,24 +431,30 @@
       max-width: var(--prose-max); margin: 0 auto 8px; padding: 0 12px;
       font-family: var(--sans);
     }
-    /* 无框设计：两个名字并排，只靠字色和光谱点区分当前模式。
-       原先的胶囊底 + 选中色块在暗色主题下像一颗按钮压在输入框上，视觉噪音太大。 */
+    /* 胶囊底 + 选中色块：两段式分段控件，当前模式有实心块，一眼能看出选的是哪个。
+       注意选中态必须同时给背景与字色：只改字色在浅色主题下对比度太低，
+       用户会以为没选中。 */
     .mode-switch {
-      display: inline-flex; align-items: baseline; gap: 14px;
-      padding: 0; border: none; background: none;
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: 3px; border-radius: 999px;
+      background: color-mix(in srgb, var(--ink) 6%, transparent);
+      border: 1px solid var(--line);
     }
     .mode-switch button {
       position: relative; display: inline-flex; align-items: center; gap: 5px;
       border: none; background: none; cursor: pointer;
-      padding: 2px 0; border-radius: 0;
+      padding: 4px 12px; border-radius: 999px;
       font-family: var(--sans); font-size: 12px; letter-spacing: .5px;
-      color: var(--ink-3); opacity: .75; transition: color .22s, opacity .22s;
+      color: var(--ink-3); transition: background .22s, color .22s, box-shadow .22s;
       white-space: nowrap;
     }
-    .mode-switch button:hover { color: var(--ink-2); opacity: 1; }
+    .mode-switch button:hover { color: var(--ink-2); }
     .mode-switch button[aria-pressed="true"] {
-      background: none; box-shadow: none;
-      color: var(--accent); opacity: 1; font-weight: 600;
+      background: var(--surface); color: var(--accent); font-weight: 600;
+      box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    }
+    :root[data-theme="dark"] .mode-switch button[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--accent) 22%, transparent);
     }
     .mode-switch .dot-pro {
       width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;

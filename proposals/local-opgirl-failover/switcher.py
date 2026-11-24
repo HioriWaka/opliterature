@@ -29,6 +29,7 @@
 import argparse
 import http.client
 import json
+import mimetypes
 import os
 import ssl
 import sys
@@ -175,6 +176,7 @@ class Handler(BaseHTTPRequestHandler):
     cookie_name = "session"
     connect_timeout = 5
     read_timeout = 300
+    assets_dir = None   # 本地 /assets/* 的磁盘目录（None = 不提供）
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[switch] %s - %s\n" % (self.address_string(), fmt % args))
@@ -199,6 +201,14 @@ class Handler(BaseHTTPRequestHandler):
                                "cloud": self.cloud[1], "local": self.local[1],
                                "cookie_loaded": bool(self.cookies.value()),
                                "health": self.health.snapshot()})
+
+        # /assets/* 是「根路径」静态资源（palette.css / sitenav.css / theme.js / covers）。
+        # 模板里写的是 /assets/... 而不是 /qa/assets/...，因为线上由 nginx 根 location
+        # 交给 novel-reader:8086 提供。本地网关不代理站点根，只有 /qa 一条路，
+        # 不在这里补一手，本地页面就会丢全部配色变量（--surface/--ink/--line 全空），
+        # 看起来像 CSS 写错，其实是文件根本没加载到。
+        if self.assets_dir and (path == "/assets" or path.startswith("/assets/")):
+            return self._serve_asset(path)
 
         if path == self.prefix:
             return self._redirect(self.prefix + "/" + (("?" + query) if query else ""))
@@ -315,6 +325,39 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     # ------------------------------------------------------------------
+    def _serve_asset(self, path):
+        """本地直出 /assets/*。找不到就回落到云端（线上站点根有这份资源）。"""
+        rel = path[len("/assets"):].lstrip("/")
+        full = os.path.normpath(os.path.join(self.assets_dir, rel.replace("/", os.sep)))
+        root = os.path.normpath(self.assets_dir)
+        # 目录穿越防御：解析后的绝对路径必须还在 assets 目录下
+        if rel and (full == root or full.startswith(root + os.sep)) and os.path.isfile(full):
+            try:
+                with open(full, "rb") as fh:
+                    data = fh.read()
+            except OSError as e:
+                self.log_message("asset read failed %s: %s", full, e)
+            else:
+                ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+                if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
+                    ctype += "; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=300")
+                self.send_header("X-Opgirl-Backend", "local-static")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+        # 本地没有这份资源（例如线上才有的封面）：交给云端，别让页面整片 404
+        if self._forward(self.cloud, self.cloud[3] + path, None, inject_cookie=False):
+            return
+        self._text(404, "not found: %s\n" % path)
+
+    # ------------------------------------------------------------------
     def _json(self, obj):
         data = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
         self.send_response(200)
@@ -359,6 +402,8 @@ def main():
     ap.add_argument("--local", default="http://127.0.0.1:5099")
     ap.add_argument("--cloud", default="https://www.opliterature.com")
     ap.add_argument("--prefix", default="/qa")
+    ap.add_argument("--assets-dir", default=None,
+                    help="本地静态资源目录（默认取仓库 opt/novel-reader/assets；传空串则不提供）")
     ap.add_argument("--cookie-file", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), ".session-cookie"))
     ap.add_argument("--cookie-name", default="session")
@@ -376,13 +421,25 @@ def main():
     Handler.cloud = _split(args.cloud)
     Handler.cookie_name = args.cookie_name
 
+    # 默认目录：<仓库根>/opt/novel-reader/assets
+    # 本文件在 <仓库根>/proposals/local-opgirl-failover/ 下，往上三层就是仓库根。
+    ad = args.assets_dir
+    if ad is None:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        ad = os.path.join(root, "opt", "novel-reader", "assets")
+    Handler.assets_dir = os.path.abspath(ad) if ad else None
+    if Handler.assets_dir and not os.path.isdir(Handler.assets_dir):
+        sys.stderr.write("[switch] assets dir not found, /assets/* will go to cloud: %s\n"
+                         % Handler.assets_dir)
+        Handler.assets_dir = None
+
     health.start()
     httpd = ThreadingHTTPServer((args.listen_host, args.listen_port), Handler)
     httpd.daemon_threads = True
-    sys.stdout.write("SWITCHER_READY http://%s:%d%s/  local=%s  cloud=%s  local_ok=%s cookie=%s\n"
+    sys.stdout.write("SWITCHER_READY http://%s:%d%s/  local=%s  cloud=%s  local_ok=%s cookie=%s assets=%s\n"
                      % (args.listen_host, args.listen_port, Handler.prefix,
                         args.local, args.cloud, health.is_local(),
-                        bool(Handler.cookies.value())))
+                        bool(Handler.cookies.value()), Handler.assets_dir or "-"))
     sys.stdout.flush()
     try:
         httpd.serve_forever()

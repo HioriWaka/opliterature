@@ -15,7 +15,7 @@
 |---|---|
 | `start-local.ps1` | 一键启动/停止。拉起 `serve_opgirl.py` + `switcher.py`，等就绪，打印访问地址。**幂等**：已经在跑时不报错，直接打印地址 |
 | `serve_opgirl.py` | 本地 OP娘 运行外壳。用 `werkzeug.make_server(threaded=True)`，不依赖 gunicorn/waitress |
-| `switcher.py` | 故障切换网关。单一入口 `127.0.0.1:5080/qa/`，本地活转本地、本地死转云端 |
+| `switcher.py` | 故障切换网关。单一入口 `127.0.0.1:5080/qa/`，本地活转本地、本地死转云端；另外把站点根的 `/assets/*`（palette.css / sitenav.css / theme.js / covers）直接由本地 `opt/novel-reader/assets` 供出，本地缺这份文件时才回落到云端 |
 | `make-shortcut.ps1` | 在桌面生成「OP girl (local)」与「OP girl (local) - stop」两个快捷方式 |
 | `opgirl.ico` | 快捷方式图标，从 `opt/ai-qa-assistant/static/opgirl.jpg` 缩放生成，内含 256/128/64/48/32/16 六档 |
 | `nginx-failover-snippet.conf` | 云侧 nginx 改造**提案**（未启用）。只在你要让「别人也能用」时才需要 |
@@ -163,6 +163,14 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
    `PermissionError: [WinError 5]`，改写到仓库内 `.local-opgirl/imgtest` 才通过。
 7. **看图会让首字节变慢但仍是干净的 200**。视觉描述在 SSE 流开始**之前**同步跑完
    （否则中途失败只能吐半句），所以带图提问首字节实测 3.3 秒，之后照常流式。
+8. **网关必须自己供 `/assets/*`，否则本地页面没有配色**。模板里写的是根路径
+   `/assets/palette.css?v=3`、`/assets/sitenav.css`、`/assets/theme.js`——线上由 nginx
+   的根 location 交给 novel-reader:8086。网关只有 `/qa` 一条路，这些请求全 404，
+   于是 `--surface`/`--line`/`--ink`/`--accent` 取到空串，body 背景变成透明，
+   看起来像「CSS 改坏了」，其实文件根本没加载。现在 `switcher.py` 用
+   `--assets-dir`（默认 `<仓库根>/opt/novel-reader/assets`）直出本地文件，
+   带防目录穿越检查；本地没有的资源（例如线上才有的封面）才回落到云端。
+   响应头 `X-Opgirl-Backend: local-static` 表示这是本地静态直出。
 
 ## 桌面快捷方式
 
@@ -196,6 +204,13 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1
   回答「两名少女背向镜头、手牵着手往前走……」并认出是哪本书的封面
 - 分模式额度实测（`/api/context?mode=`）：pro `40/20000/1500`，flash `12/6000/900`，
   未知 mode 回落 pro；云端 pro `12/6000/900`、flash `8/4000/800`
+- 历史长度对 prompt 的实测成本（deepseek-chat，system 1 条 + 每轮一问一答）：
+  10 轮 → 2,053 字符 / **1,560 token**；40 轮 → 6,973 / 5,340；80 轮 → 13,533 / 10,380；
+  160 轮 → 26,713 / 20,460；320 轮 → 53,113 / 40,620。
+  换算约 **1.3 字符 = 1 token**（中文正文），`hit` 稳定占大头（80 轮那档 10,240/10,380）
+- 本地 `/assets/*` 修好后实测：palette.css 8,463B、sitenav.css 16,721B、theme.js 4,399B
+  全部 200 + `local-static`；`--surface`=`#FFFFFF`、`--line`=`#E3DFD4`、`--accent`=`#556F8C`；
+  模式条 `border-radius: 999px`、选中键 `rgb(255,255,255)` + `0 1px 4px`
 
 ## 注意
 

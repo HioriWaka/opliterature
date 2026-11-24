@@ -179,12 +179,17 @@ $env:AI_CTX_FILE = (Join-Path $DataDir "contexts.json")
 $env:READER_DATA_PATH = (Join-Path $Root "opt\novel-reader\assets\novel-data.js")
 $env:PYTHONUNBUFFERED = "1"
 # --- context window: bigger here than in the cloud on purpose ---
-# cloud runs 12 messages / 6000 chars because it is the fallback that must stay cheap;
+# cloud runs 24 messages / 12000 chars because it is the fallback that must stay cheap;
 # this machine is the primary, so allow a longer memory (still bounded -- every turn
 # resends the whole history, so the prompt grows linearly with these numbers).
-$env:AI_CTX_MAX_MESSAGES = "40"
-$env:AI_CTX_MAX_CHARS = "20000"
-$env:AI_CTX_MSG_CHARS = "1500"
+# measured (real key, 40k-char full-text system prompt): 80 turns -> 27.7k prompt
+# tokens / 1.3s; 160 -> 37.0k / 1.3s; 320 -> 55.5k / 1.2s; 640 -> 92.7k / 4.3s.
+# keep messages * msg_chars >= max_chars, otherwise the char budget fills up first
+# and the message budget is dead weight (40*1500=60k was fine, 40*500 effective was not;
+# 80*2000=160k >= 60k so both gates actually get used).
+$env:AI_CTX_MAX_MESSAGES = "80"
+$env:AI_CTX_MAX_CHARS = "60000"
+$env:AI_CTX_MSG_CHARS = "2000"
 # --- answer mode: pro (vision + big context) here, flash in the cloud ---
 # the mode can still be switched in the UI; this is only the first-run default.
 $env:AI_DEFAULT_MODE = "pro"

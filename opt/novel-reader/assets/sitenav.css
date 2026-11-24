@@ -281,6 +281,14 @@
    占位，否则它们的文字会顶到最左边，和上下几条对不齐。 */
 .opnav-acts-list .opnav-acts-gap { width: 18px; flex: 0 0 18px; }
 
+/* 图标是纯符号文本的（小游戏站的 ⚙ / ?）：包进固定 18px 的图标位，
+   符号居中，后面的文字才能落回和其它站一样的 x 位置。 */
+.opnav-acts-list .opnav-acts-glyph {
+  width: 18px; flex: 0 0 18px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; line-height: 1; opacity: .82;
+}
+
 /* 顶栏为了省地方做的收缩，进了抽屉要全部放开 —— 否则会看到
    「账号管理」整条被 display:none 吃掉、「官网」只剩地球图标、
    「初始管理员」被截成「初始...」。 */

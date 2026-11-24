@@ -218,7 +218,12 @@
   function visible(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.hidden) return false;
-    var cs = window.getComputedStyle(el);
+    /* 收进抽屉的条目被我们写了行内 display:flex（见 adopt），所以不能再靠
+       计算样式判断显隐 —— 会永远显示为可见。各站若要把它藏起来，只能改写
+       行内 display:none（CSS 规则压不过行内样式），于是这一个判断就够。 */
+    if (el.__opnavMoved) {
+      return el.style.display !== "none" && el.getClientRects().length > 0;
+    }    var cs = window.getComputedStyle(el);
     if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
     return el.getClientRects().length > 0;
   }
@@ -288,8 +293,44 @@
     return t.replace(/\s+/g, " ").trim();
   }
 
+  /* 把条目摆成统一的一行：图标在左、文字在右、整行撑满。
+     为什么必须写行内样式而不是改 CSS：
+       - AI 问答的 .icon-btn 是 display:grid（图标与文字上下两行），
+         接龙的 #dmBtn 也是 grid —— 截图里「私信」就是图标压在字上面；
+       - 问答的 #whoTag 带 max-width:160px + overflow:hidden + ellipsis，
+         塞进 239px 宽的条目里只占左边 160px，文字被裁成「HiroiWaka · 初…」。
+     这些规则来自各站页面内的 <style>，特异性与 .opnav-acts-list > * 相同
+     (0,1,0)，而它们的样式块在 sitenav.css 之后，同特异性下后写者胜 ——
+     在 CSS 里加选择器权重又得堆 !important，会连带压掉各站的显隐控制
+     （3.9.3 就是被 display:flex !important 反向点亮隐藏按钮坑过）。
+     行内样式天然压过任何 CSS 规则，且各站要隐藏时写 style.display='none'
+     也照样能生效，正好和 visible() 的判断对上。 */
+  function styleAsItem(node) {
+    /* 站点把它设成 display:none 就是要它消失（接龙登录后 auth.style.display='none'），
+       这时候一个字都不能改 —— refresh() 每轮都会调这里，改回去就等于把站点
+       刚藏起来的「登录 / 注册」又翻出来，正是 3.9.3 修过的那个 bug。 */
+    if (node.style.display === "none") return;
+    node.style.display = "flex";
+    node.style.flexDirection = "row";
+    node.style.flexWrap = "nowrap";
+    node.style.alignItems = "center";
+    node.style.justifyContent = "flex-start";
+    node.style.width = "auto";
+    node.style.maxWidth = "none";
+    node.style.minWidth = "0";
+    node.style.overflow = "visible";
+    node.style.textOverflow = "clip";
+    node.style.whiteSpace = "normal";
+  }
+
   function adopt(node, parent) {
-    moved.push({ node: node, parent: parent, next: node.nextSibling });
+    moved.push({
+      node: node, parent: parent, next: node.nextSibling,
+      style: node.getAttribute("style")   // 原内联样式，还原时按原样写回
+    });
+    node.__opnavMoved = true;
+    styleAsItem(node);
+    var addedLabel = false;
     if (!node.querySelector(".opnav-acts-label")) {
       var txt = (node.textContent || "").trim();
       if (!HAS_WORD.test(txt)) {
@@ -299,12 +340,18 @@
           sp.className = "opnav-acts-label";
           sp.textContent = label;
           node.appendChild(sp);
+          addedLabel = true;
         }
       }
     }
+    /* 补了标签但本身没有 svg 的，说明它的「图标」是一个纯符号文本
+       （小游戏站的 ⚙ 管理后台 / ? 玩法说明）。那个符号直接排在流里宽度
+       随字体变，会把后面的文字推到 x=210，比其它站的 186 靠右一截。
+       把它包进固定 18px 的图标位，既留着符号又能和别站对齐。 */
+    if (addedLabel && !node.querySelector("svg, img")) wrapGlyph(node);
     /* 抽屉里每条都是「图标 + 文字」左对齐。像接龙的「登录 / 注册」这种纯文字
        按钮没有图标，文字会顶到最左边、跟上下几条对不齐，补一个等宽占位。 */
-    if (!node.querySelector("svg, img") && !node.querySelector(".opnav-acts-gap")) {
+    if (!node.querySelector("svg, img, .opnav-acts-glyph") && !node.querySelector(".opnav-acts-gap")) {
       var gap = document.createElement("span");
       gap.className = "opnav-acts-gap";
       node.insertBefore(gap, node.firstChild);
@@ -312,14 +359,46 @@
     actsList.appendChild(node);
   }
 
+  /* 把一个开头的纯符号文本节点包成 <span class="opnav-acts-glyph">，
+     还原时由 unwrapGlyph() 换回原样的文本节点。 */
+  function wrapGlyph(node) {
+    for (var i = 0; i < node.childNodes.length; i++) {
+      var c = node.childNodes[i];
+      if (c.nodeType === 3 && c.textContent.trim()) {
+        var sp = document.createElement("span");
+        sp.className = "opnav-acts-glyph";
+        sp.textContent = c.textContent.trim();
+        node.replaceChild(sp, c);
+        return;
+      }
+    }
+  }
+
+  function unwrapGlyph(node) {
+    var g = node.querySelector ? node.querySelector(".opnav-acts-glyph") : null;
+    if (!g || !g.parentNode) return;
+    g.parentNode.replaceChild(document.createTextNode(g.textContent), g);
+  }
+
   /* 把一个条目还原回它原来的位置：先摘掉为抽屉补的标签/占位，
      再按移动前记下的 nextSibling 插回去（那个兄弟节点要是也被搬走或
      已经不在原处了，就直接追加到父节点末尾，不至于丢掉这个按钮）。 */
   function putBack(m) {
+    var hid = m.node.style.display === "none";   // 站点最新的隐藏意图
+    unwrapGlyph(m.node);
     var sp = m.node.querySelector ? m.node.querySelector(".opnav-acts-label") : null;
     if (sp && sp.parentNode) sp.parentNode.removeChild(sp);
     var gap = m.node.querySelector ? m.node.querySelector(".opnav-acts-gap") : null;
     if (gap && gap.parentNode) gap.parentNode.removeChild(gap);
+    /* 行内样式按搬进来之前的样子原样写回（原来是 null 就整个删掉，
+       不能留空 style 属性 —— 有些站的 JS 用 hasAttribute('style') 判断）。 */
+    m.node.__opnavMoved = false;
+    if (m.style === null) m.node.removeAttribute("style");
+    else m.node.setAttribute("style", m.style);
+    /* 站点在我们搬走之后才把它设成 display:none（比如登录成功后藏掉
+       「登录 / 注册」）。还原时不能把这条最新的意图用旧快照盖掉，
+       否则按钮会重新出现在顶栏上。 */
+    if (hid) m.node.style.display = "none";
     if (m.next && m.next.parentNode === m.parent) m.parent.insertBefore(m.node, m.next);
     else m.parent.appendChild(m.node);
   }
@@ -357,6 +436,12 @@
       putBack(moved[i]);
       moved.splice(i, 1);
     }
+    /* 各站的 JS 会把内联 display 写成 ""（AI 问答给 #whoTag 写
+       style.display = who ? "" : "none"），这会把我们加的行内 flex 清掉，
+       条目立刻退回 grid、图标又压到字上面。每次刷新都重铺一遍即可 ——
+       写的是同样的值，没有副作用，也不会和「写成 none 要它藏起来」打架，
+       因为那种情况上面的循环已经把它退回去了。 */
+    moved.forEach(function (m) { styleAsItem(m.node); });
     collectSources().forEach(function (s) {
       var known = false;
       for (var i = 0; i < moved.length; i++) {

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/palette.css?v=3">
-  <link rel="stylesheet" href="/assets/sitenav.css?v=6">
+  <link rel="stylesheet" href="/assets/sitenav.css?v=7">
   <!-- 全站主题：必须同步执行（不加 defer），在解析 body 前就把 data-theme 定好，
        否则会先按浅色绘制一帧再跳成深色。四站共用 localStorage['skd_theme']。 -->
   <script src="/assets/theme.js?v=3"></script>
@@ -357,6 +357,70 @@
     .send-btn:active:not(:disabled) { transform: scale(.94); }
     .send-btn:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
 
+    /* ---------- 多模态：贴图按钮、待发缩略图条、消息里的图 ---------- */
+    .attach-btn {
+      flex: 0 0 auto; width: 38px; height: 46px; border: none; background: none;
+      display: grid; place-items: center; cursor: pointer; color: var(--ink-3);
+      border-radius: 18px; transition: color .2s, background .2s;
+    }
+    .attach-btn:hover:not(:disabled) { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+    .attach-btn:disabled { opacity: .4; cursor: not-allowed; }
+    .attach-btn svg { display: block; }
+
+    /* 待发送的图片：贴在输入框正上方 */
+    .img-strip {
+      display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+      max-width: var(--prose-max); margin: 0 auto 6px; padding: 0 12px;
+    }
+    .img-chip {
+      position: relative; width: 62px; height: 62px; border-radius: 12px; overflow: hidden;
+      border: 1px solid var(--line-strong); background: var(--surface-2, var(--surface));
+      box-shadow: var(--shadow); flex: 0 0 auto;
+    }
+    .img-chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .img-chip.is-busy::after {
+      content: ""; position: absolute; inset: 0; border-radius: 12px;
+      background: rgba(0,0,0,.42) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'><circle cx='25' cy='25' r='18' fill='none' stroke='%23fff' stroke-width='4' stroke-dasharray='80 30' stroke-linecap='round'><animateTransform attributeName='transform' type='rotate' from='0 25 25' to='360 25 25' dur='0.9s' repeatCount='indefinite'/></circle></svg>") center/28px no-repeat;
+    }
+    .img-chip .x {
+      position: absolute; top: 2px; right: 2px; width: 18px; height: 18px;
+      border: none; border-radius: 50%; cursor: pointer; padding: 0;
+      background: rgba(10,14,20,.68); color: #fff; font-size: 12px; line-height: 18px;
+      font-family: var(--sans); text-align: center;
+    }
+    .img-chip .x:hover { background: var(--danger); }
+    .img-chip.is-error { border-color: var(--danger); }
+    .img-chip .err {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      font-size: 10px; color: var(--danger); text-align: center; padding: 2px;
+      font-family: var(--sans); background: color-mix(in srgb, var(--danger) 12%, transparent);
+    }
+
+    /* 已发出消息里的图片 */
+    .msg-imgs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .msg-imgs img {
+      width: 108px; height: 108px; object-fit: cover; border-radius: 10px;
+      border: 1px solid var(--line-strong); cursor: zoom-in; display: block;
+    }
+    /* 点击放大：全屏遮罩里看原图 */
+    .img-viewer {
+      position: fixed; inset: 0; z-index: 300; background: rgba(8,11,16,.86);
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+      cursor: zoom-out; backdrop-filter: blur(4px);
+    }
+    .img-viewer img { max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+    /* 图片提示条（读图失败等） */
+    .img-note {
+      max-width: var(--prose-max); margin: 0 auto 8px; padding: 6px 12px;
+      border-radius: 10px; font-size: 12px; font-family: var(--sans); line-height: 1.6;
+      color: var(--ink-2); background: color-mix(in srgb, var(--accent) 10%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    }
+    .img-note.is-warn {
+      color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent);
+      border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+    }
+
     /* ---------- 上下文额度条：显示剩余条数/字数，满额时禁言 ---------- */
     .ctx-quota {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -533,8 +597,17 @@
         <span id="ctxQuotaText"></span>
         <button class="q-clear" id="ctxQuotaClear" type="button" onclick="clearContext()">清空上下文</button>
       </div>
+      <div class="img-strip" id="imgStrip" style="display:none"></div>
       <div class="composer">
-        <textarea id="input" rows="1" placeholder="和 OP娘 聊聊店里的书吧（Shift+Enter 换行）"></textarea>
+        <button class="attach-btn" id="attachBtn" type="button" title="贴图或上传图片（Ctrl+V 粘贴 / 拖进来也行）" aria-label="添加图片">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="3"/>
+            <circle cx="8.5" cy="9.5" r="1.6"/>
+            <path d="M21 16l-4.5-4.5L7 21"/>
+          </svg>
+        </button>
+        <input type="file" id="fileInput" accept="image/png,image/jpeg,image/gif,image/webp" multiple style="display:none">
+        <textarea id="input" rows="1" placeholder="和 OP娘 聊聊店里的书吧（Shift+Enter 换行，可粘贴图片）"></textarea>
         <button class="send-btn" id="send" title="发送（Enter）" aria-label="发送">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 2 L11 13"/>
@@ -578,7 +651,7 @@
   </div>
 
   <!-- 全站共用侧边栏导航（由主站托管） -->
-  <script src="/assets/sitenav.js?v=6" defer></script>
+  <script src="/assets/sitenav.js?v=7" defer></script>
   <script>
     const messagesEl = document.getElementById("messages");
     const inputEl = document.getElementById("input");
@@ -614,6 +687,8 @@
     inputEl.addEventListener("input", () => {
       inputEl.style.height = "auto";
       inputEl.style.height = Math.min(inputEl.scrollHeight, 140) + "px";
+      // 输入框空且没有待发图片时，发送键应该是灰的
+      if (typeof syncSendState === "function") syncSendState();
     });
 
     // ── OP娘：唯一人格（书店少女，深谙店里每本书的世界）──
@@ -777,8 +852,10 @@
         inputEl.placeholder = "上下文已满，请先点上方「清空上下文」再继续提问";
         sendBtn.disabled = true;
       } else if (ALLOWED) {
-        inputEl.placeholder = "和 OP娘 聊聊店里的书吧（Shift+Enter 换行）";
-        sendBtn.disabled = false;
+        inputEl.placeholder = "和 OP娘 聊聊店里的书吧（Shift+Enter 换行，可粘贴图片）";
+        // 不无条件放开：没字也没图时发送键应该是灰的
+        if (typeof syncSendState === "function") syncSendState();
+        else sendBtn.disabled = false;
       }
     }
 
@@ -888,15 +965,179 @@
       }
     }
 
+    /* ── 多模态：待发图片 ──────────────────────────────────────────
+       图片先传到 /api/upload 换成 img_id 存着，发送时只带 img_id 列表。
+       这样上下文里只有一句「（发了 N 张图片）」，不会被图片字节顶爆。 */
+    const attachBtn = document.getElementById("attachBtn");
+    const fileInput = document.getElementById("fileInput");
+    const imgStrip  = document.getElementById("imgStrip");
+    const scene      = {{ (me.username and 'true') or 'false' }};
+    const IMG_MAX    = {{ max_images or 2 }};
+    const IMG_MAX_B  = {{ max_image_bytes or 4194304 }};
+    let pendingImgs  = [];   // [{uid, name, preview, state:'busy'|'ok'|'error', id, error}]
+    let imgSeq       = 0;
+
+    function renderStrip() {
+      imgStrip.innerHTML = "";
+      if (!pendingImgs.length) { imgStrip.style.display = "none"; return; }
+      imgStrip.style.display = "flex";
+      pendingImgs.forEach((it) => {
+        const box = document.createElement("div");
+        box.className = "img-chip" + (it.state === "busy" ? " is-busy" : "")
+                      + (it.state === "error" ? " is-error" : "");
+        box.title = it.name || "";
+        if (it.preview) {
+          const im = document.createElement("img");
+          im.src = it.preview; im.alt = it.name || "图片";
+          box.appendChild(im);
+        }
+        if (it.state === "error") {
+          const e = document.createElement("div");
+          e.className = "err"; e.textContent = it.error || "上传失败";
+          box.appendChild(e);
+        }
+        const x = document.createElement("button");
+        x.type = "button"; x.className = "x"; x.textContent = "×";
+        x.title = "移除";
+        x.addEventListener("click", () => {
+          pendingImgs = pendingImgs.filter((o) => o !== it);
+          renderStrip(); syncSendState();
+        });
+        box.appendChild(x);
+        imgStrip.appendChild(box);
+      });
+    }
+
+    // 图片就绪（都传完、至少一张可用）才允许发送
+    function readyImgIds() {
+      return pendingImgs.filter((o) => o.state === "ok" && o.id).map((o) => o.id);
+    }
+    function syncSendState() {
+      if (sendBtn.disabled && !window.__opSending) return;  // 正在回复时不抢
+      const anyBusy = pendingImgs.some((o) => o.state === "busy");
+      const hasText = !!inputEl.value.trim();
+      sendBtn.disabled = anyBusy || (!hasText && readyImgIds().length === 0);
+    }
+
+    async function uploadOne(file) {
+      const it = {
+        uid: ++imgSeq, name: file.name || "粘贴的图片",
+        preview: URL.createObjectURL(file), state: "busy", id: null, error: "",
+      };
+      pendingImgs.push(it);
+      if (pendingImgs.length > IMG_MAX) {
+        // 超出本轮上限：挤掉最早那张（含正在传的），避免白传
+        const drop = pendingImgs.find((o) => o !== it);
+        if (drop) pendingImgs = pendingImgs.filter((o) => o !== drop);
+      }
+      renderStrip(); syncSendState();
+      const fd = new FormData();
+      fd.append("image", file, file.name || "paste.png");
+      try {
+        const r = await fetch("{{ app_base }}/api/upload", { method: "POST", body: fd });
+        const obj = await r.json().catch(() => ({}));
+        if (!r.ok || !obj.ok) throw new Error(obj.error || ("HTTP " + r.status));
+        it.state = "ok";
+        it.id = (obj.image && obj.image.id) || obj.id;
+      } catch (e) {
+        it.state = "error";
+        it.error = e.message || "上传失败";
+      }
+      renderStrip(); syncSendState();
+    }
+
+    function acceptFiles(files) {
+      if (!scene) return;
+      Array.prototype.forEach.call(files || [], (f) => {
+        if (!f || !/^image\//.test(f.type)) return;
+        if (f.size > IMG_MAX_B) {
+          const mb = Math.round(IMG_MAX_B / 1048576 * 10) / 10;
+          const it = { uid: ++imgSeq, name: f.name, preview: "", state: "error",
+                       id: null, error: "超过 " + mb + "MB" };
+          pendingImgs.push(it); renderStrip(); syncSendState();
+          return;
+        }
+        uploadOne(f);
+      });
+    }
+
+    attachBtn.addEventListener("click", () => { if (scene) fileInput.click(); });
+    fileInput.addEventListener("change", () => {
+      acceptFiles(fileInput.files);
+      fileInput.value = "";   // 同一张图能连续选
+    });
+    // 粘贴：微信截图 / 系统截图直接 Ctrl+V
+    inputEl.addEventListener("paste", (e) => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      const files = [];
+      for (const it of items) {
+        if (it.kind === "file" && /^image\//.test(it.type)) {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length) { e.preventDefault(); acceptFiles(files); }
+    });
+    // 拖拽：拖到输入区松手即可
+    ["dragenter", "dragover"].forEach((ev) => {
+      inputEl.addEventListener(ev, (e) => {
+        if (scene && e.dataTransfer && Array.prototype.some.call(
+              e.dataTransfer.items || [], (i) => i.kind === "file")) {
+          e.preventDefault();
+          inputEl.style.borderColor = "var(--accent)";
+        }
+      });
+    });
+    inputEl.addEventListener("dragleave", () => { inputEl.style.borderColor = ""; });
+    inputEl.addEventListener("drop", (e) => {
+      inputEl.style.borderColor = "";
+      if (!e.dataTransfer) return;
+      const files = Array.prototype.filter.call(
+        e.dataTransfer.files || [], (f) => /^image\//.test(f.type));
+      if (files.length) { e.preventDefault(); acceptFiles(files); }
+    });
+
+    // 点缩略图看大图
+    function openViewer(src) {
+      const v = document.createElement("div");
+      v.className = "img-viewer";
+      const im = document.createElement("img");
+      im.src = src; im.alt = "图片";
+      v.appendChild(im);
+      v.addEventListener("click", () => v.remove());
+      document.body.appendChild(v);
+    }
+
     async function send() {
       const text = inputEl.value.trim();
-      if (!text || sendBtn.disabled) return;
+      if (sendBtn.disabled) return;
+      const imgIds = readyImgIds();
+      if (!text && !imgIds.length) return;
+      if (pendingImgs.some((o) => o.state === "busy")) return;  // 还在传，等它
+
+      const sentPreviews = pendingImgs
+        .filter((o) => o.state === "ok" && o.id)
+        .map((o) => o.preview);
 
       inputEl.value = "";
       inputEl.style.height = "auto";
       sendBtn.disabled = true;
+      window.__opSending = true;
+      pendingImgs = [];          // 立刻清空待发区
+      renderStrip();
 
-      addMessage("user", text);
+      const userBubble = addMessage("user", text || "（发了图片）");
+      if (sentPreviews.length) {
+        const box = document.createElement("div");
+        box.className = "msg-imgs";
+        sentPreviews.forEach((src) => {
+          const im = document.createElement("img");
+          im.src = src; im.alt = "图片"; im.loading = "lazy";
+          im.addEventListener("click", () => openViewer(src));
+          box.appendChild(im);
+        });
+        userBubble.appendChild(box);
+      }
 
       const bubble = addMessage("assistant", "");
       bubble.innerHTML = TYPING_HTML; // 呼吸圆点“思考中”
@@ -911,7 +1152,7 @@
         const resp = await fetch("{{ app_base }}/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text }),
+          body: JSON.stringify({ message: text, images: imgIds }),
         });
 
         if (!resp.ok) {
@@ -944,6 +1185,13 @@
                 bubble.classList.remove("cursor");
                 bubble.textContent = (firstChunk ? "" : full) + "\n⚠️ " + obj.error;
                 full = bubble.textContent;
+              } else if (obj.notice) {
+                // 图片没读到之类的提示：单独一条，不混进 OP娘 的回答里
+                const n = document.createElement("div");
+                n.className = "img-note is-warn";
+                n.textContent = "🖼️ " + obj.notice;
+                messagesEl.appendChild(n);
+                messagesEl.scrollTop = messagesEl.scrollHeight;
               } else if (obj.html !== undefined) {
                 finalHtml = obj.html;          // 服务端已消毒并插入书名链接
                 recList = obj.recs || [];
@@ -985,6 +1233,8 @@
       } finally {
         applyCtxLock();     // 满额时保持禁言，避免 finally 把发送按钮无条件打开
         if (!inputEl.disabled) inputEl.focus();
+        window.__opSending = false;
+        syncSendState();
       }
     }
 

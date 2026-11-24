@@ -17,6 +17,14 @@
   --opnav-accent:  var(--accent, var(--pink, #5B7A99));
   --opnav-serif:   var(--serif, "Noto Serif SC", "Songti SC", STSong, serif);
   --opnav-sans:    var(--sans, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif);
+
+  /* 右侧操作抽屉里每一条的底色与描边。
+     各站的「面」变量名不统一（OP 系是 --surface，小游戏站是 --bg/--panel），
+     所以这里不接宿主变量，直接用 color-mix 从 --opnav-ink 兑出来：
+     深色主题下 --opnav-ink 是浅色，兑出来自动变成「比抽屉底稍亮一点」的面，
+     浅色主题下则稍暗一点 —— 两种主题都不用单独写一遍。 */
+  --opnav-acts-bg:   color-mix(in srgb, var(--opnav-ink) 5%, var(--opnav-bg));
+  --opnav-acts-line: color-mix(in srgb, var(--opnav-ink) 14%, var(--opnav-bg));
 }
 
 /* ---------- 遮罩 ----------
@@ -82,16 +90,21 @@
 }
 .opnav-close:hover { border-color: var(--opnav-accent); color: var(--opnav-accent); }
 
-/* 菜单项 */
+/* 菜单项
+   与右侧「页面操作」抽屉的条目统一：同样的圆角、同样的 1px 描边、同样的
+   浅底。两个抽屉在同一个页面里交替打开，一边有边界一边没有会显得是两个
+   不同人做的。间距也从 gap:2px 提到 8px —— 有了描边之后贴太近会糊成一片。 */
 .opnav-list {
   flex: 1; min-height: 0; overflow-y: auto;
-  padding: 12px 10px; display: flex; flex-direction: column; gap: 2px;
+  padding: 12px 10px; display: flex; flex-direction: column; gap: 8px;
 }
 .opnav-item {
   display: flex; align-items: center; gap: 12px;
-  padding: 11px 12px; border-radius: 12px;
+  padding: 11px 12px; border-radius: 10px;
+  border: 1px solid var(--opnav-acts-line);
+  background: var(--opnav-acts-bg);
   color: var(--opnav-ink); text-decoration: none;
-  transition: background .2s ease, color .2s ease;
+  transition: background .2s ease, color .2s ease, border-color .2s ease;
 }
 .opnav-item svg { width: 19px; height: 19px; flex: 0 0 auto; opacity: .92; }
 .opnav-item-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -194,51 +207,70 @@
    这种 id 选择器定义，特异性远高于这里的类选择器，不加就会被覆盖成
    浮在「页面操作」标题上的小圆钮；编辑页的「← 阅读器」还带内联
    style="border-radius:40px;padding:10px 22px"，内联样式同样只服 !important。 */
+/* position 必须是 relative 而不是 static。
+   页面顶部这些图标按钮在 palette.css 里挂了一个撑热区的透明伪元素：
+     .icon-btn::after { content:""; position:absolute; inset:-7px }
+   它是相对「最近的定位祖先」定位的。一旦把条目改成 position: static，
+   按钮自己不再是定位祖先，伪元素就跑到 .opnav-acts 上定位，
+   inset:-7px 等于铺满整个抽屉 —— 四个条目各铺一层，DOM 里靠后的
+   （账号管理）盖在最上面，把其余条目的点击全吞掉。用户看到的就是
+   「点搜索、点初始管理员都没反应」。 */
 .opnav-acts-list > .icon-btn,
 .opnav-acts-list > .admin-btn,
 .opnav-acts-list > .btn,
 .opnav-acts-list > * {
-  position: static !important;
+  position: relative !important;
   width: 100% !important; height: 44px !important; min-height: 44px;
-  padding: 0 14px !important; border-radius: 12px !important;
+  padding: 0 14px !important; border-radius: 10px !important;
   /* display 故意不加 !important：各站靠内联 style.display 控制显隐
      （接龙登录后给 #authBtn 写 display:none、问答未登录给 #whoTag 写
      display:none）。加了 !important 就会把它们强行点亮，抽屉里于是同时
      出现「登录 / 注册」和「我」——用户点了前者就被要求登录，看起来就是
      「一直提示登录」。这里只把默认排布改成条目状，可见性仍旧由各站说了算。 */
   display: flex; align-items: center; justify-content: flex-start !important;
-  gap: 10px;
-  background: transparent !important; border: 1px solid transparent !important;
+  gap: 12px;
+  /* 统一格式：每条都有可见边界，浅色底 + 1px 描边，一眼能看出是可点的行。
+     此前是 transparent 边框，四条纯文字堆在一起分不出边界。 */
+  background: var(--opnav-acts-bg) !important;
+  border: 1px solid var(--opnav-acts-line) !important;
   font-size: 14px !important; letter-spacing: .5px;
   color: var(--opnav-ink);
   box-shadow: none !important;
   top: auto !important; left: auto !important; right: auto !important; bottom: auto !important;
+  margin: 0 !important; text-align: left;
+}
+/* 抽屉里不需要那个撑热区的伪元素了 —— 每条本来就有 44px 高、整行宽。
+   留着它只会和相邻条目的热区互相重叠。 */
+.opnav-acts-list > *::after {
+  display: none !important;
+  content: none !important;
 }
 .opnav-acts-list > .icon-btn:hover,
 .opnav-acts-list > .admin-btn:hover,
-.opnav-acts-list > .btn:hover {
-  background: color-mix(in srgb, var(--opnav-accent) 10%, transparent);
-  border-color: color-mix(in srgb, var(--opnav-accent) 26%, transparent);
+.opnav-acts-list > .btn:hover,
+.opnav-acts-list > *:hover {
+  background: color-mix(in srgb, var(--opnav-accent) 10%, transparent) !important;
+  border-color: color-mix(in srgb, var(--opnav-accent) 45%, transparent) !important;
   color: var(--opnav-accent);
 }
 /* 主按钮（编辑页「← 阅读器」）也拉平：一列条目里只有它是实心蓝胶囊，
    会像「当前选中」。保留 accent 文字色做层级区分，底色交给列表统一。 */
 .opnav-acts-list > .btn.primary {
-  background: transparent;
-  border-color: transparent;
+  background: var(--opnav-acts-bg);
+  border-color: var(--opnav-acts-line);
   color: var(--opnav-accent);
 }
 .opnav-acts-list > .btn.primary:hover {
-  background: color-mix(in srgb, var(--opnav-accent) 10%, transparent);
-  border-color: color-mix(in srgb, var(--opnav-accent) 26%, transparent);
+  background: color-mix(in srgb, var(--opnav-accent) 10%, transparent) !important;
+  border-color: color-mix(in srgb, var(--opnav-accent) 45%, transparent) !important;
 }
-.opnav-acts-list > .icon-btn > svg,
-.opnav-acts-list > .admin-btn > svg { width: 19px; height: 19px; flex: 0 0 auto; }
+/* 图标统一尺寸与颜色，跟文字基线对齐 */
+.opnav-acts-list > * > svg,
+.opnav-acts-list > * > img {
+  width: 18px !important; height: 18px !important;
+  flex: 0 0 18px; opacity: .82;
+}
 .opnav-acts-list > * > span { font-size: 14px; }
-
-/* 只有图标的按钮在抽屉里没有文字标签，靠 title 气泡说明；这里不再额外加样式，
-   只保证图标不被拉伸 */
-.opnav-acts-list > .icon-btn > svg { flex: 0 0 auto; }
 
 /* 补进去的标签（sitenav.js 的 adopt()）：顶栏里是纯图标，抽屉里必须有字 */
 .opnav-acts-list .opnav-acts-label {
@@ -247,7 +279,7 @@
 
 /* 没有图标的纯文字按钮（接龙的「登录 / 注册」、「我」）补一个与图标等宽的
    占位，否则它们的文字会顶到最左边，和上下几条对不齐。 */
-.opnav-acts-list .opnav-acts-gap { width: 19px; flex: 0 0 19px; }
+.opnav-acts-list .opnav-acts-gap { width: 18px; flex: 0 0 18px; }
 
 /* 顶栏为了省地方做的收缩，进了抽屉要全部放开 —— 否则会看到
    「账号管理」整条被 display:none 吃掉、「官网」只剩地球图标、
@@ -258,18 +290,18 @@
 .opnav-acts-list #adminBtnText {
   max-width: none; overflow: visible; text-overflow: clip;
 }
-.opnav-acts-list .admin-btn { padding: 0 14px; }
 
 /* 角色态按钮（初始管理员=金 / 认证管理员=青 / 已登录=实心）在顶栏上是一块
-   彩色胶囊，进了抽屉如果照旧，会在纯文字列表里跳出一块高亮，看着像被选中。
-   这里统一成「透明底 + 角色色文字」，颜色信息保留，视觉噪声去掉。
+   彩色胶囊，进了抽屉如果照旧，会在条目列表里跳出一块高亮，看着像被选中。
+   这里只把「彩色底」换成条目统一的底色，边界沿用统一规则（不清 border，
+   否则这一条会比别的条目少一圈描边）；角色信息用文字色保留。
    .on 必须写在角色色之前：登录之后的按钮同时带 on + admin-initial，
    后写的那条才生效，否则会全部变成 accent 蓝。 */
 .opnav-acts-list .admin-btn.on,
 .opnav-acts-list .admin-btn.admin-initial,
 .opnav-acts-list .admin-btn.admin-certified {
-  background: transparent; box-shadow: none;
-  border-color: transparent;
+  background: var(--opnav-acts-bg) !important;
+  box-shadow: none !important;
 }
 .opnav-acts-list .admin-btn.on,
 .opnav-acts-list .admin-btn.on svg { color: var(--accent); stroke: currentColor; }

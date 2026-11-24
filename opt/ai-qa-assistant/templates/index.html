@@ -421,6 +421,59 @@
       border-color: color-mix(in srgb, var(--danger) 30%, transparent);
     }
 
+    /* ---------- 模式切换：OP娘-pro / OP娘-flash ----------
+       设计说明：这是「本次会话怎么答」的开关，不是「谁付钱」；所以放在输入框上方，
+       跟额度条同一水平线上，用 segmented control 的形态（两段胶囊），
+       不占用顶栏空间（顶栏已经有主题/清空/权限三个图标了）。
+       pro 段带一个极小的光谱点，暗示能看图；flash 段什么都不加，视觉上更轻。 */
+    .mode-bar {
+      display: flex; align-items: center; gap: 10px;
+      max-width: var(--prose-max); margin: 0 auto 8px; padding: 0 12px;
+      font-family: var(--sans);
+    }
+    .mode-switch {
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: 3px; border-radius: 999px;
+      background: color-mix(in srgb, var(--ink) 6%, transparent);
+      border: 1px solid var(--line);
+    }
+    .mode-switch button {
+      position: relative; display: inline-flex; align-items: center; gap: 5px;
+      border: none; background: none; cursor: pointer;
+      padding: 4px 12px; border-radius: 999px;
+      font-family: var(--sans); font-size: 12px; letter-spacing: .5px;
+      color: var(--ink-3); transition: background .22s, color .22s, box-shadow .22s;
+      white-space: nowrap;
+    }
+    .mode-switch button:hover { color: var(--ink-2); }
+    .mode-switch button[aria-pressed="true"] {
+      background: var(--surface); color: var(--accent); font-weight: 600;
+      box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    }
+    :root[data-theme="dark"] .mode-switch button[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--accent) 20%, transparent);
+    }
+    .mode-switch .dot-pro {
+      width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
+      background: conic-gradient(from 210deg, #7BA7C9, #C9A96E, #A88BB8, #7BA7C9);
+    }
+    .mode-switch button .dot-pro { opacity: .5; transition: opacity .22s; }
+    .mode-switch button[aria-pressed="true"] .dot-pro { opacity: 1; }
+    /* 模式附注：一句话说清当前模式能做什么（读图 / 省 token） */
+    .mode-hint {
+      font-size: 12px; color: var(--ink-3); opacity: .85;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      min-width: 0;
+    }
+    .mode-hint b { color: var(--ink-2); font-weight: 600; }
+    @media (max-width: 640px) {
+      .mode-hint { display: none; }
+      .mode-switch button { padding: 4px 10px; font-size: 11.5px; }
+    }
+    /* flash 模式：隐藏贴图入口（服务端也会拒收，这里只是别让人白点） */
+    body.mode-flash .attach-btn { display: none; }
+    body.mode-flash .img-strip { display: none !important; }
+
     /* ---------- 上下文额度条：显示剩余条数/字数，满额时禁言 ---------- */
     .ctx-quota {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -593,6 +646,17 @@
     <div class="deny-bar" id="denyBar" style="display:none"></div>
 
     <div class="input-area">
+      <div class="mode-bar" id="modeBar">
+        <div class="mode-switch" role="group" aria-label="回答模式">
+          <button type="button" data-mode="pro" aria-pressed="false" title="多模态：能读图、记得店里封面的样子，上下文更大">
+            <span class="dot-pro" aria-hidden="true"></span>OP娘-pro
+          </button>
+          <button type="button" data-mode="flash" aria-pressed="false" title="文字快答：只认文字，上下文更小，更省额度">
+            OP娘-flash
+          </button>
+        </div>
+        <span class="mode-hint" id="modeHint"></span>
+      </div>
       <div class="ctx-quota" id="ctxQuota" style="display:none">
         <span id="ctxQuotaText"></span>
         <button class="q-clear" id="ctxQuotaClear" type="button" onclick="clearContext()">清空上下文</button>
@@ -833,6 +897,73 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
+    /* ---------- 模式：OP娘-pro / OP娘-flash ----------
+       两种模式共用同一份服务端上下文（contexts.json），切模式不会丢记忆，
+       只是「这一轮带多少历史、能不能看图」不同。
+       选择存在 localStorage，刷新/换设备会回到该实例的默认模式——
+       之所以不跟账号走：本地实例和云端实例是两台机器，同一个账号在两边
+       适合的模式本来就不一样。 */
+    const MODES = {{ modes|tojson }};
+    const MODE_KEY = "opgirl_mode";
+    let curMode = null;
+
+    function modeList() {
+      return (MODES && MODES.list) || [];
+    }
+    function modeInfo(key) {
+      return modeList().find((m) => m.key === key) || modeList()[0] || null;
+    }
+    function savedMode() {
+      try {
+        const v = localStorage.getItem(MODE_KEY);
+        if (v && modeInfo(v)) return v;
+      } catch (e) {}
+      return (MODES && MODES.default) || (modeList()[0] || {}).key || "flash";
+    }
+
+    function applyMode(key, opts) {
+      const info = modeInfo(key);
+      if (!info) return;
+      curMode = info.key;
+      try { localStorage.setItem(MODE_KEY, curMode); } catch (e) {}
+      document.body.classList.toggle("mode-flash", !info.vision);
+      document.querySelectorAll(".mode-switch button").forEach((b) => {
+        b.setAttribute("aria-pressed", b.dataset.mode === curMode ? "true" : "false");
+      });
+      const hint = document.getElementById("modeHint");
+      if (hint) {
+        let t;
+        if (info.vision) {
+          t = info.visionReady
+            ? ("能读图" + (info.covers ? " · 记得 " + info.covers + " 张封面" : "")
+               + " · 上下文 " + info.maxMessages + " 条")
+            : "读图未启用（本机没配视觉模型） · 上下文 " + info.maxMessages + " 条";
+        } else {
+          t = "只认文字 · 上下文 " + info.maxMessages + " 条 · 更省额度";
+        }
+        hint.innerHTML = "";
+        const b = document.createElement("b");
+        b.textContent = info.name;
+        hint.append(b, document.createTextNode("　" + t));
+      }
+      if (!opts || !opts.silent) {
+        // flash 模式下把待发的图清掉，避免「选好了图却发不出去」
+        if (!info.vision && typeof pendingImgs !== "undefined" && pendingImgs.length) {
+          pendingImgs = [];
+          if (typeof renderStrip === "function") renderStrip();
+        }
+        if (typeof refreshCtxInfo === "function") refreshCtxInfo();
+        if (typeof syncSendState === "function") syncSendState();
+      }
+    }
+
+    document.querySelectorAll(".mode-switch button").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (b.dataset.mode === curMode) return;
+        applyMode(b.dataset.mode);
+      });
+    });
+
     /* ---------- 上下文：加载历史 / 用量提示 / 清空 ----------
        上下文按用户存在服务端（data/contexts.json），刷新、换设备都能接着聊；
        清空按钮只清自己的那一份。
@@ -845,6 +976,12 @@
       return (ctxInfo.count || 0) >= maxMsg || (ctxInfo.chars || 0) >= maxChars;
     }
 
+    function placeholderFor() {
+      const info = modeInfo(curMode);
+      if (info && !info.vision) return "和 OP娘 聊聊店里的书吧（Shift+Enter 换行；flash 模式不收图）";
+      return "和 OP娘 聊聊店里的书吧（Shift+Enter 换行，可粘贴图片）";
+    }
+
     function applyCtxLock() {
       const full = ALLOWED && ctxIsFull();
       inputEl.disabled = !ALLOWED || full;
@@ -852,7 +989,7 @@
         inputEl.placeholder = "上下文已满，请先点上方「清空上下文」再继续提问";
         sendBtn.disabled = true;
       } else if (ALLOWED) {
-        inputEl.placeholder = "和 OP娘 聊聊店里的书吧（Shift+Enter 换行，可粘贴图片）";
+        inputEl.placeholder = placeholderFor();
         // 不无条件放开：没字也没图时发送键应该是灰的
         if (typeof syncSendState === "function") syncSendState();
         else sendBtn.disabled = false;
@@ -861,7 +998,7 @@
 
     async function refreshCtxInfo() {
       try {
-        const r = await fetch("{{ app_base }}/api/context");
+        const r = await fetch("{{ app_base }}/api/context?mode=" + encodeURIComponent(curMode || ""));
         if (!r.ok) { updateCtxUI(); return; }
         const d = await r.json();
         if (!d.ok) { updateCtxUI(); return; }
@@ -923,7 +1060,7 @@
 
     async function loadContext() {
       try {
-        const r = await fetch("{{ app_base }}/api/context");
+        const r = await fetch("{{ app_base }}/api/context?mode=" + encodeURIComponent(curMode || ""));
         if (!r.ok) { updateCtxUI(); return; }
         const d = await r.json();
         if (!d.ok) { updateCtxUI(); return; }
@@ -1152,7 +1289,7 @@
         const resp = await fetch("{{ app_base }}/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text, images: imgIds }),
+          body: JSON.stringify({ message: text, images: imgIds, mode: curMode }),
         });
 
         if (!resp.ok) {
@@ -1314,6 +1451,7 @@
       }
     }
     applyAccessUI();
+    applyMode(savedMode(), { silent: true });   // 先定模式，额度条与贴图入口按它渲染
     loadContext();     // 拉回该用户已保存的上下文（刷新/换设备后接着聊）
 
     // 页面加载时：探测服务健康状态

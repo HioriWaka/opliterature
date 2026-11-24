@@ -6,6 +6,8 @@ AI 问答助手 - Flask 后端
   2. 调用 OpenAI 兼容的 Chat Completions API（支持流式输出）
   3. 预留 API 密钥 / 模型 / 地址 等配置途径（环境变量 或 .env 文件）
   4. 提供 /health 健康检查接口，返回 JSON
+  5. 多模态：用户可以粘贴 / 拖入图片，OP娘 能真的看图说话
+     （图片走 images.py 旁路存储，绝不进 contexts.json 的字符额度）
 
 运行：
   pip install -r requirements.txt
@@ -27,6 +29,7 @@ from flask import Flask, request, Response, render_template, jsonify
 from opgirl_prompt import build_opgirl_system  # OP娘 提示词库（独立文件）
 from context_store import ContextStore          # 按用户持久化的对话上下文
 from booklinks import BookLinker, norm as norm_book   # 书名 → 主站子页链接
+from images import ImageStore                          # 图片旁路存储（多模态）
 
 # python-dotenv 只用来读可选的 .env；缺了它不该让整个服务起不来
 # （原来是一行 from dotenv import load_dotenv，环境里没装就 ImportError 直接崩）。
@@ -39,10 +42,10 @@ except ImportError:
 load_dotenv()  # 从 .env 文件加载配置（如存在）
 
 app = Flask(__name__)
-# 请求体硬上限：nginx 侧是 50m（为覆盖主站封面上传而设），但问答接口只需要
-# 一段文本。原来没有任何上限，一个 50MB 的 JSON 会先被完整读进内存才在
-# 业务层被拒绝。这里按业务上限放宽 4 倍留出 JSON 包装开销。
-app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_BODY_BYTES", str(1024 * 1024)))
+# 请求体硬上限：nginx 侧是 50m（为覆盖主站封面上传而设）。
+# 原来没有上限时，一个 50MB 的 JSON 会先被完整读进内存才在业务层被拒绝。
+# 支持图片上传后按单张图上限（默认 4MB）留出 multipart 包装开销，取 6MB。
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_BODY_BYTES", str(6 * 1024 * 1024)))
 
 # ──────────────────────────────────────────────────────────────
 # 子路径部署支持：由 Nginx 在 /qa/ 前缀下反代时设 APP_BASE=/qa，
@@ -60,6 +63,14 @@ APP_BASE = os.environ.get("APP_BASE", "").rstrip("/")
 #   certified  —— 对所有认证管理员开放（初始管理员恒可用）
 # ──────────────────────────────────────────────────────────────
 MAIN_SITE = os.environ.get("MAIN_SITE", "http://127.0.0.1:8086")
+# ──────────────────────────────────────────────────────────────
+# 本机信任模式（默认关闭）：只绑 127.0.0.1 的本地实例可以不再回环去主站验
+# session —— 本机就是「登录过的人本人」，而云端一旦挂了，回环校验会让本地
+# 实例一起变成「未登录」，等于白部署。
+#   仅在 start-local.ps1 里设置；云端不设这个变量，行为完全不变。
+#   设了用户名后，该实例的所有提问都记在这个用户名下。
+# ──────────────────────────────────────────────────────────────
+LOCAL_TRUST_USER = os.environ.get("LOCAL_TRUST_USER", "").strip()
 # 注意：本段位于文件中段，_BASE_DIR 在其后定义，故这里直接算一次
 ACCESS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "access.json")
 DEFAULT_ACCESS_MODE = os.environ.get("ACCESS_MODE", "registered")
@@ -101,6 +112,9 @@ def current_identity():
       - 主站 5xx / 超时：返回 {"username": None, "role": None, "down": True}
         调用方据此回 503「登录服务暂时不可用」，而不是骗用户去重新登录。
     """
+    if LOCAL_TRUST_USER:
+        # 本机实例：不问主站，直接用配置里的身份（见上方 LOCAL_TRUST_USER 说明）。
+        return {"username": LOCAL_TRUST_USER, "role": "initial", "local": True}
     sid = request.cookies.get("session") or ""
     if not sid:
         return {"username": None, "role": None}
@@ -236,6 +250,146 @@ CTX = ContextStore(
 )
 # 上下文里保留最近几轮的「已推荐书目」用于去重（同一条书 3 轮内不重复给链接）
 REC_DEDUPE_TURNS = int(os.environ.get("AI_REC_DEDUPE_TURNS", "3"))
+
+# ──────────────────────────────────────────────────────────────
+# 多模态：图片旁路存储
+#   图片不进 contexts.json —— context_store 是按 len(content) 记字符额度的，
+#   一张 200KB 的图 base64 后约 26 万字符，会当场把 max_chars 顶爆，
+#   还会被 _clip() 从中间截断成一段没意义的字符串。
+#   所以字节落在 data/images/，上下文里只留一句「（发了 1 张图片）」。
+# ──────────────────────────────────────────────────────────────
+IMG_DIR = os.environ.get("AI_IMAGE_DIR", os.path.join(_BASE_DIR, "data", "images"))
+IMGS = ImageStore(
+    IMG_DIR,
+    max_bytes=int(os.environ.get("AI_IMAGE_MAX_BYTES", str(4 * 1024 * 1024))),
+    per_user=int(os.environ.get("AI_IMAGE_PER_USER", "30")),
+    ttl_hours=int(os.environ.get("AI_IMAGE_TTL_HOURS", "48")),
+)
+# 单次提问最多带几张（多了上游 token 线性上涨，收益却很小）
+IMG_PER_MSG = int(os.environ.get("AI_IMAGE_PER_MSG", "2"))
+# 视觉识别用的模型：留空则沿用 OPENAI_MODEL（DeepSeek 的 deepseek-chat 已实测能看图）。
+# 想换成专门的视觉模型（如 qwen-vl）时只改这一条，聊天模型不受影响。
+VISION_MODEL = os.environ.get("VISION_MODEL", "").strip() or OPENAI_MODEL
+VISION_MAX_TOKENS = int(os.environ.get("VISION_MAX_TOKENS", "320"))
+VISION_TIMEOUT = int(os.environ.get("VISION_TIMEOUT", "45"))
+VISION_COVER_MAX_TOKENS = int(os.environ.get("AI_COVER_MAX_TOKENS", "160"))
+
+# ──────────────────────────────────────────────────────────────
+# 运行模式：OP娘-pro / OP娘-flash
+#   前端可切换，服务端按模式决定「看图」与「上下文额度」两件事。
+#   pro   —— 多模态（能读图）+ 大上下文（本机自用时的主场）
+#   flash —— 只认文字，图片入口在前端就收起来；上下文额度较小，省 token
+#   默认模式可用 AI_DEFAULT_MODE 指定；云端（兜底实例）建议 flash。
+#   注意：两种模式共用同一份 contexts.json —— 切换模式不会丢记忆，
+#   只是下一次提问时喂给上游的历史条数不同。
+# ──────────────────────────────────────────────────────────────
+_DEFAULT_MODE = os.environ.get("AI_DEFAULT_MODE", "pro").strip().lower()
+MODES = {
+    "pro": {
+        "key": "pro",
+        "name": "OP娘-pro",
+        # tag 只写「是什么」，条数由 _mode_public() 按本机实际额度拼上 ——
+        # 云端 pro 也是 12 条，写死「大上下文」就成了假话。
+        "tag": "多模态",
+        "vision": True,
+        "maxMessages": CTX.max_messages,
+        "maxChars": CTX.max_chars,
+        "msgChars": CTX.msg_chars,
+    },
+    "flash": {
+        "key": "flash",
+        "name": "OP娘-flash",
+        "tag": "文字快答",
+        "vision": False,
+        "maxMessages": max(2, int(os.environ.get("AI_FLASH_MAX_MESSAGES", "12"))),
+        "maxChars": max(200, int(os.environ.get("AI_FLASH_MAX_CHARS", "6000"))),
+        "msgChars": max(80, int(os.environ.get("AI_FLASH_MSG_CHARS", "900"))),
+    },
+}
+if _DEFAULT_MODE not in MODES:
+    _DEFAULT_MODE = "pro"
+
+
+def _key_looks_real(key):
+    """真 key 才启用视觉。OPENAI_API_KEY 的默认值是一个占位串，
+    空 key 好判断，占位串不好判断 —— 少了这一步，没配 key 的环境
+    也会在界面上写着「能读图」，用户贴图后才发现报错。"""
+    k = str(key or "").strip()
+    return bool(k) and k != "sk-your-api-key-here" and not k.startswith("sk-your")
+
+
+def vision_enabled():
+    """视觉模型是否配好（没配 key 时 pro 模式也能跑，只是说明里会写「读图未启用」）。"""
+    return bool(VISION_MODEL) and _key_looks_real(OPENAI_API_KEY)
+
+
+def _norm_mode(raw):
+    m = str(raw or "").strip().lower()
+    return m if m in MODES else _DEFAULT_MODE
+
+
+def mode_limits(mode):
+    """该模式允许的上下文条数/字数（只用来做准入判断，不改动全局额度）。
+
+    msgChars 也在这里给出：flash 单条更短，pro 单条更长。它只决定
+    「这一轮发给上游时每条截多长」，盘上存的仍是 CTX.msg_chars 的口径。
+    """
+    m = MODES[_norm_mode(mode)]
+    return {"maxMessages": m["maxMessages"], "maxChars": m["maxChars"],
+            "msgChars": m["msgChars"]}
+
+
+def _ctx_used(username, limits):
+    """按模式额度算出「当前已用」，与前端额度条口径一致。
+
+    注意 chars 是「全部历史」的字符数，不是「本轮会带上去的那 N 条」——
+    用户看到的是「我攒了多少」，而不是「这一轮偷偷少带了几条」。
+    """
+    msgs = [m for m in CTX.get(username) if m.get("role") in ("user", "assistant")]
+    return {"count": len(msgs),
+            "messages": len(msgs),
+            "chars": sum(len(m.get("content") or "") for m in msgs),
+            "maxMessages": limits["maxMessages"],
+            "maxChars": limits["maxChars"],
+            "mode": None}
+
+
+def _mode_public(mode):
+    """给前端的模式描述（不含 env 细节，只够画切换器）。"""
+    m = MODES[_norm_mode(mode)]
+    # tag 第二段按真实额度拼：同一份代码在本地是 40 条、在云端是 12 条，
+    # 写死会让用户以为切到 pro 就有 40 条。
+    tag = "%s · 上下文 %d 条" % (m["tag"], m["maxMessages"])
+    return {
+        "key": m["key"], "name": m["name"], "tag": tag,
+        "vision": bool(m["vision"]),
+        "visionReady": bool(m["vision"]) and vision_enabled(),
+        "maxMessages": m["maxMessages"], "maxChars": m["maxChars"],
+        "covers": COVER_SEEN,
+    }
+
+
+def modes_payload():
+    """全部模式 + 默认模式（前端切换器一次拿全，切模式不再打接口）。"""
+    return {"default": _DEFAULT_MODE,
+            "visionReady": vision_enabled(),
+            "covers": COVER_SEEN,
+            "list": [_mode_public(k) for k in ("pro", "flash")]}
+
+
+# ──────────────────────────────────────────────────────────────
+# 视觉索引：店里每本书的封面
+#   让 OP娘「看过」所有封面 —— 只取封面的视觉语言（色调、字体、构图意象），
+#   不把封面上的书名漏给用户，这样才能玩「你猜是哪本」而不剧透。
+#   封面是静态图片，路径来自主站 novel-data.js 的 cover.image。
+# ──────────────────────────────────────────────────────────────
+COVERS_DIR = os.environ.get(
+    "AI_COVERS_DIR",
+    os.path.abspath(os.path.join(_BASE_DIR, "..", "novel-reader", "assets", "covers")),
+)
+COVER_INDEX = {}         # book_id -> 描述
+COVER_SEEN = 0           # 建索引时的封面数（给前端显示「看过 N 张封面」）
+
 
 LIBRARY = {"books": []}
 
@@ -706,6 +860,9 @@ def index():
         deny_reason=why,
         access_mode=a["mode"],
         access_info=a,
+        max_images=IMG_PER_MSG,
+        max_image_bytes=IMGS.max_bytes,
+        modes=modes_payload(),
     )
 
 
@@ -736,6 +893,12 @@ def access_post():
                     "by": d["by"]})
 
 
+@app.route("/api/modes", methods=["GET"])
+def modes_get():
+    """模式清单：前端一次拿全（pro / flash 的名称、标签、额度、能否看图）。"""
+    return jsonify({"ok": True, **modes_payload()})
+
+
 @app.route("/api/context", methods=["GET"])
 def context_get():
     """本人与 OP娘 的对话上下文（刷新 / 换设备后可接着聊）。
@@ -758,8 +921,17 @@ def context_get():
             else:
                 item["html"], item["recs"] = BOOKLINK.render(item["content"])
         out.append(item)
-    payload = {"ok": True, "username": username, "messages": out}
+    # 额度按模式给出：pro 用实例的完整额度，flash 用更小的额度。
+    # 只影响「还能聊几轮」的判断，contexts.json 本身是共用的。
+    mode = _norm_mode(request.args.get("mode"))
+    payload = {"ok": True, "username": username, "messages": out,
+               "mode": mode, "modeInfo": _mode_public(mode)}
     payload.update(CTX.info(username))
+    # 覆盖额度三项（条数/字数/单条字数），ttlDays / maxUsers 这些跟模式无关的照旧。
+    _info = payload.get("limits") or {}
+    _info.update(mode_limits(mode))
+    _info.setdefault("ttlDays", int(CTX.ttl_seconds // 86400))
+    payload["limits"] = _info
     return jsonify(payload)
 
 
@@ -776,6 +948,265 @@ def context_clear():
     payload = {"ok": True, "cleared": n}
     payload.update(CTX.info(username))
     return jsonify(payload)
+
+
+# ──────────────────────────────────────────────────────────────
+# 多模态：图片上传 / 读取 / 看图
+#
+# 三件事分开做，各管一件事：
+#   /api/upload  收字节 → 落盘 → 返回 img_id（上下文一个字都不占）
+#   /api/image   按 img_id 回原图（前端缩略图、以及用户点开放大）
+#   describe_images()  在 /api/chat 里把 img_id 换成一段中文描述
+#
+# 为什么用「描述」而不是把图直接拼进历史：
+#   历史里的每条消息都会被完整重发到上游。如果把 image_url 放进历史，
+#   第 2 轮、第 3 轮……每一轮都要为同一张图再付一次 token。
+#   换成文本后，第 1 轮付一次图的钱，之后每轮只付这段描述的字数。
+# ──────────────────────────────────────────────────────────────
+VISION_PROMPT = (
+    "你在帮一位书店少女读懂读者递过来的图片。请用中文客观描述，供她后续作答参考。\n"
+    "要求：\n"
+    "1. 先一句话说清这是什么（截图 / 照片 / 插画 / 表格 / 聊天记录 / 书页……）；\n"
+    "2. 图中如果有文字，逐字抄录出来（这是最有用的信息，不要概括、不要遗漏）；\n"
+    "3. 描述画面主体、布局与关键细节；\n"
+    "4. 不要评价、不要客套、不要写「图片显示」，直接给事实。\n"
+    "总长度控制在 400 字以内。"
+)
+
+
+def describe_image(raw, mime):
+    """让视觉模型把一张图读成一段中文。失败时抛 RuntimeError（带可读原因）。"""
+    import base64
+    b64 = base64.b64encode(raw).decode("ascii")
+    content = [
+        {"type": "image_url",
+         "image_url": {"url": "data:%s;base64,%s" % (mime, b64)}},
+        {"type": "text", "text": VISION_PROMPT},
+    ]
+    payload = {
+        "model": VISION_MODEL,
+        "messages": [{"role": "user", "content": content}],
+        "max_tokens": VISION_MAX_TOKENS,
+        "temperature": 0.2,
+        "stream": False,
+    }
+    try:
+        r = requests.post(
+            OPENAI_BASE_URL.rstrip("/") + "/chat/completions",
+            headers={"Authorization": "Bearer %s" % OPENAI_API_KEY,
+                     "Content-Type": "application/json"},
+            json=payload, timeout=VISION_TIMEOUT,
+        )
+    except requests.exceptions.Timeout:
+        raise RuntimeError("看图超时")
+    except requests.exceptions.RequestException:
+        raise RuntimeError("连不上视觉模型")
+    if r.status_code != 200:
+        # 不回上游原始 body（可能含内部错误细节），只记日志
+        app.logger.warning("vision upstream HTTP %s: %s",
+                           r.status_code, (r.text or "")[:300])
+        raise RuntimeError("视觉模型暂时不可用（HTTP %d）" % r.status_code)
+    try:
+        obj = r.json()
+        text = (obj["choices"][0]["message"].get("content") or "").strip()
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError("视觉模型返回了无法解析的内容")
+    return text
+
+
+COVER_PROMPT = (
+    "你在帮一位书店少女辨认书架上的封面。请只描述这张封面图的「视觉语言」，"
+    "供她理解这本书的气质：\n"
+    "1. 主色调与配色（如 靛青与米白、暗红与金）；\n"
+    "2. 画面主体与意象（人物、器物、风景、字体排印等）；\n"
+    "3. 整体气质（清冷 / 温柔 / 压抑 / 明快 / 古典 / 现代……）；\n"
+    "4. 图中如有文字，只说明字体风格与位置，**不要抄录书名**。\n"
+    "不要评价、不要客套，2 到 3 句、80 字以内。"
+)
+
+
+def describe_cover(raw, mime):
+    """封面 → 一段视觉语言描述。和 describe_image 分开，因为提示词目的不同：
+    问答要「逐字抄录文字」，封面索引要「绝不透露书名」。"""
+    import base64
+    b64 = base64.b64encode(raw).decode("ascii")
+    content = [
+        {"type": "image_url",
+         "image_url": {"url": "data:%s;base64,%s" % (mime, b64)}},
+        {"type": "text", "text": COVER_PROMPT},
+    ]
+    payload = {
+        "model": VISION_MODEL,
+        "messages": [{"role": "user", "content": content}],
+        "max_tokens": VISION_COVER_MAX_TOKENS,
+        "temperature": 0.2,
+        "stream": False,
+    }
+    try:
+        r = requests.post(
+            OPENAI_BASE_URL.rstrip("/") + "/chat/completions",
+            headers={"Authorization": "Bearer %s" % OPENAI_API_KEY,
+                     "Content-Type": "application/json"},
+            json=payload, timeout=VISION_TIMEOUT,
+        )
+    except requests.exceptions.Timeout:
+        raise RuntimeError("看图超时")
+    except requests.exceptions.RequestException:
+        raise RuntimeError("连不上视觉模型")
+    if r.status_code != 200:
+        app.logger.warning("cover vision HTTP %s: %s",
+                           r.status_code, (r.text or "")[:200])
+        raise RuntimeError("视觉模型暂时不可用（HTTP %d）" % r.status_code)
+    try:
+        return (r.json()["choices"][0]["message"].get("content") or "").strip()
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError("视觉模型返回了无法解析的内容")
+
+
+# 索引文件放在 data/ 而不是 covers/ 里：
+#   covers/ 是 nginx 直接对外服务的静态目录，往那里塞点文件既不干净，
+#   也会被「从线上同步封面」的脚本覆盖掉。data/ 只有服务账号有写权限。
+COVER_INDEX_FILE = os.environ.get(
+    "AI_COVER_INDEX_FILE",
+    os.path.join(_BASE_DIR, "data", "cover-index.json"),
+)
+
+
+def _cover_path_of(rel):
+    """主站封面路径 /assets/covers/x.png → 本地文件绝对路径。"""
+    name = os.path.basename(str(rel or "").strip())
+    if not name:
+        return ""
+    p = os.path.join(COVERS_DIR, name)
+    return p if os.path.isfile(p) else ""
+
+
+def load_cover_index():
+    """把已缓存的封面描述读进内存（不调用任何上游）。"""
+    global COVER_SEEN
+    try:
+        with open(COVER_INDEX_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            COVER_INDEX.clear()
+            COVER_INDEX.update({str(k): str(v) for k, v in data.items() if v})
+    except (OSError, ValueError):
+        pass
+    COVER_SEEN = len(COVER_INDEX)
+    return COVER_SEEN
+
+
+def save_cover_index():
+    try:
+        _d = os.path.dirname(COVER_INDEX_FILE)
+        if _d:
+            os.makedirs(_d, exist_ok=True)
+        tmp = COVER_INDEX_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(COVER_INDEX, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, COVER_INDEX_FILE)
+    except OSError as e:
+        app.logger.warning("cover index save failed: %s", e)
+
+
+def build_cover_block(limit=8):
+    """把「书店里的封面长什么样」拼成一段给 system prompt 的文字。
+    只给视觉气质，不给书名 —— 用户问「封面是什么颜色的书」时能对上，
+    但不会把悬念剧透掉。"""
+    if not COVER_INDEX:
+        return ""
+    # 注意：COVER_INDEX 的键是主站作品 id（READER_BOOKS 里的 id），
+    # 而 LIBRARY["books"] 是 txt 解析出来的、只有书名没有 id，两者不能直接对齐。
+    rows = []
+    for b in READER_BOOKS:
+        bid = str(b.get("id") or "")
+        desc = COVER_INDEX.get(bid)
+        if not desc:
+            continue
+        rows.append("《%s》的封面：%s" % (b.get("title", ""), desc))
+        if len(rows) >= limit:
+            break
+    if not rows:
+        return ""
+    return ("（书店里几本书的封面对你来说是熟悉的，下面是你记得的样子——"
+            "只用来辨认视觉特征，不要主动报书名：\n"
+            + "\n".join(rows) + "）")
+
+
+# 启动即读缓存（只读文件，不调上游）。真正的建索引是一次性运维动作：
+#   python scripts/build-cover-index.py
+# 没建过就是空字典，pro 模式自动退化成纯文字，不影响任何现有功能。
+load_cover_index()
+
+
+def build_image_block(username, img_ids):
+    """把 img_id 列表换成一段要拼进本轮用户消息的文字。
+
+    返回 (block_text, ok_count, errors)。任何一张读不出来都只降级、不阻断
+    —— 用户问的是书，不该因为一张图坏掉就整轮失败。
+    """
+    if not img_ids:
+        return "", 0, []
+    block, ok, errs = [], 0, []
+    for img_id in img_ids[:IMG_PER_MSG]:
+        img_id = (img_id or "").strip()
+        try:
+            raw, mime = IMGS.load(username, img_id)
+        except KeyError:
+            errs.append("有图片已过期或被清理")
+            continue
+        try:
+            desc = describe_image(raw, mime)
+        except RuntimeError as e:
+            errs.append(str(e))
+            continue
+        ok += 1
+        block.append("【读者递来的第 %d 张图片，你的观察如下】\n%s" % (ok, desc))
+    if ok:
+        head = ("读者这一轮还递来了 %d 张图片。下面是你能看到的内容，"
+                "回答时自然地用上它们，不要提「图片描述」这种词。\n\n" % ok)
+        return head + "\n\n".join(block), ok, errs
+    return "", 0, errs
+
+
+@app.route("/api/upload", methods=["POST"])
+def api_upload():
+    """收一张图，落盘，返回 img_id。图片不写进任何对话上下文。"""
+    if not _same_origin():
+        return jsonify({"ok": False, "error": "跨站请求被拒绝"}), 403
+    me = current_identity()
+    username = me.get("username")
+    if not username:
+        return jsonify({"ok": False, "error": "请先在主站登录"}), 403
+    ok, why = access_allowed(me)
+    if not ok:
+        return jsonify({"ok": False, "error": why}), 403
+    f = request.files.get("image")
+    if f is None:
+        return jsonify({"ok": False, "error": "没有收到图片"}), 400
+    raw = f.read()
+    try:
+        info = IMGS.save(username, raw)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "image": info})
+
+
+@app.route("/api/image/<img_id>")
+def api_image(img_id):
+    """按 img_id 回原图。只有图的主人能取到（归属靠目录隔离）。"""
+    me = current_identity()
+    username = me.get("username")
+    if not username:
+        return jsonify({"ok": False, "error": "请先在主站登录"}), 403
+    try:
+        raw, mime = IMGS.load(username, img_id)
+    except KeyError:
+        return jsonify({"ok": False, "error": "图片不存在或已过期"}), 404
+    resp = Response(raw, mimetype=mime)
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 @app.route("/health")
@@ -812,6 +1243,18 @@ def chat():
 
     data = request.get_json(silent=True) or {}
     user_message = (data.get("message") or "").strip()
+    # 本轮随附的图片：只认 img_id（前端上传后拿到的），不接受任何 URL，
+    # 否则等于开了一个「让服务器去请求任意地址」的 SSRF 口子。
+    _imgs = data.get("images") or []
+    if not isinstance(_imgs, list):
+        _imgs = []
+    img_ids = [str(x).strip() for x in _imgs if str(x).strip()][:IMG_PER_MSG]
+    # 模式：pro（多模态 + 大上下文）/ flash（纯文字 + 小上下文）。
+    # 不传或传了不认识的值就落到本实例的默认模式，绝不因为一个字段报错。
+    mode = _norm_mode(data.get("mode"))
+    if not MODES[mode]["vision"]:
+        img_ids = []          # flash 不收图：前端也不给入口，这里再兜一层
+    _mlim = mode_limits(mode)
 
     # 安全：密钥 / 上游地址 / 模型一律以服务端配置为准，绝不接受请求体覆盖。
     # 旧版这里读 data["api_key"] / data["base_url"]，等于允许任意调用方把服务端
@@ -821,7 +1264,7 @@ def chat():
     base_url = OPENAI_BASE_URL
     model = OPENAI_MODEL
 
-    if not user_message:
+    if not user_message and not img_ids:
         return Response(
             json.dumps({"error": "message is required"}, ensure_ascii=False),
             status=400,
@@ -852,14 +1295,13 @@ def chat():
     # 旧逻辑是静默丢最旧的整轮；现在改为「先保护、先清空」，用户必须点
     # 「清空上下文」才能继续。这样历史长度有硬上限，服务端与上游额度都不会
     # 被单用户的长对话拖垮。_trim 仍保留作为兜底（老数据 / 边界并发）。
-    _ctx_now = CTX.info(username)
-    _lim = _ctx_now["limits"]
-    if (_ctx_now["count"] >= _lim["maxMessages"]
-            or _ctx_now["chars"] >= _lim["maxChars"]):
+    _ctx_now = _ctx_used(username, _mlim)
+    if (_ctx_now["messages"] >= _mlim["maxMessages"]
+            or _ctx_now["chars"] >= _mlim["maxChars"]):
         _msg = ("与 OP娘 的对话上下文已满（%d/%d 条 · %d/%d 字），请先点右上角扫帚或输入框上方"
                 "「清空上下文」后继续提问。"
-                % (_ctx_now["count"], _lim["maxMessages"],
-                   _ctx_now["chars"], _lim["maxChars"]))
+                % (_ctx_now["messages"], _mlim["maxMessages"],
+                   _ctx_now["chars"], _mlim["maxChars"]))
         return Response(
             json.dumps({"error": _msg, "code": "context_full",
                         "info": _ctx_now}, ensure_ascii=False),
@@ -873,12 +1315,62 @@ def chat():
     history = [{"role": m.get("role"), "content": m.get("content") or ""}
                for m in CTX.get(username)
                if m.get("role") in ("user", "assistant")]
+    # 两种模式共用同一份 contexts.json，但喂给上游的条数不同：
+    # flash 只带最近 N 条（省 token），pro 带满额。
+    # 这是「本轮怎么读历史」，不是「历史存多少」，所以切模式不会丢记忆。
+    if len(history) > _mlim["maxMessages"]:
+        history = history[-_mlim["maxMessages"]:]
+    # 单条也按模式截断：flash 是「文字快答」，一条长回答不该独占额度。
+    # 只截发给上游的那份，contexts.json 里的原文不动。
+    _mclip = int(_mlim.get("msgChars") or 0)
+    if _mclip > 0:
+        for _h in history:
+            if len(_h["content"]) > _mclip:
+                _h["content"] = _h["content"][:_mclip] + "…（已截断）"
 
-    # 组装消息：只有 OP娘 一种人格（书店少女 + 藏书检索），不再区分普通模式
-    system_prompt = build_opgirl_system_local(user_message)
+    # 图片 → 一段中文描述。这一步是阻塞的（几十秒），要放在 SSE 流开始之前，
+    # 才能在失败时干净地回一个 4xx/5xx，而不是先吐一半内容再报错。
+    img_block, img_ok, img_errs = build_image_block(username, img_ids)
+
+    # 组装消息：只有 OP娘 一种人格（书店少女 + 藏书检索），不再区分普通模式。
+    # 只发了图不写字时，用一句占位提问驱动检索，避免 build_opgirl_system_local 拿到空串。
+    _ask = user_message or "这张图片里讲了什么？"
+    system_prompt = build_opgirl_system_local(_ask)
+    # 封面记忆只在 pro 模式注入：flash 是「轻量快答」，不该为几十张封面描述付 token。
+    if MODES[mode]["vision"] and COVER_INDEX and find_book(_ask or "") is None:
+        _covers = build_cover_block()
+        if _covers:
+            system_prompt = system_prompt + "\n\n" + _covers
+
+    # 进上下文的文本：图片换成「（发了 N 张图片）」这一句，
+    # 图本身躺在 data/images/ 里，不占任何字符额度。
+    ctx_user_text = user_message
+    if img_ok:
+        # 图片本身的字节永远不进上下文，但「图里写了什么」要留一小段：
+        # 否则下一轮问「刚才那张图」她只记得「（发了 1 张图片）」，答不上来。
+        # 截 300 字是为了别让一张截图把单条额度（msg_chars）吃掉。
+        _parts = img_block.split("\n\n", 1)
+        _body = _parts[1] if len(_parts) > 1 and _parts[0].startswith("读者这一轮") else img_block
+        _digest = " ".join(_body.split())[:300]
+        ctx_user_text = ("（发了 %d 张图片，我看到的：%s）%s"
+                         % (img_ok, _digest,
+                            (" " + user_message) if user_message else "")).strip()
+
+    turn_text = user_message
+    if img_block:
+        turn_text = img_block + "\n\n" + (user_message or "读者只递了图片，没有写字。")
+
+    # 图片全部没读成时，仍然让人把问题问完（降级而不是阻断），但要明确告诉他。
+    img_notice = ""
+    if img_ids and img_ok == 0:
+        img_notice = "图片没能读到：%s。这一轮先按文字回答。" % (
+            "；".join(img_errs[:2]) if img_errs else "未知原因")
+    elif img_errs:
+        img_notice = "有 %d 张图片没读到，已跳过。" % len(img_errs)
+
     messages = ([{"role": "system", "content": system_prompt}]
                 + history
-                + [{"role": "user", "content": user_message}])
+                + [{"role": "user", "content": turn_text}])
 
     payload = {
         "model": model,
@@ -895,6 +1387,9 @@ def chat():
     def generate():
         acc = []   # 累积完整回答，用于结束后识别 [[REC:书名]] 荐书标记
         try:
+            if img_notice:
+                yield "data: " + json.dumps({"notice": img_notice},
+                                            ensure_ascii=False) + "\n\n"
             # 上游偶发 5xx / 连接被重置时重试一次。只在「还没有向下游吐过任何字节」
             # 的阶段重试，否则前端会看到重复内容。旧实现完全不重试，一次抖动就等于
             # 用户白等一轮。
@@ -940,7 +1435,7 @@ def chat():
             with r:
                 # 上游已正常接受请求：这时才把本轮提问写进上下文，
                 # 避免失败请求污染历史、进而把上下文顶到上限锁死用户。
-                CTX.append(username, "user", user_message)
+                CTX.append(username, "user", ctx_user_text)
 
                 finish_reason = None
                 for line in r.iter_lines():

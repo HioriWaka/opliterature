@@ -190,6 +190,16 @@ $env:PYTHONUNBUFFERED = "1"
 $env:AI_CTX_MAX_MESSAGES = "80"
 $env:AI_CTX_MAX_CHARS = "60000"
 $env:AI_CTX_MSG_CHARS = "2000"
+# --- flash budget: keep it identical to the cloud (24 / 12000 / 1200) ---
+# flash on this machine only answers when the cloud forwards to us, so the
+# smaller it is the more surprising the truncation feels. Code default is
+# 12 / 6000 / 900; be explicit so both hosts behave the same.
+$env:AI_FLASH_MAX_MESSAGES = "24"
+$env:AI_FLASH_MAX_CHARS = "12000"
+$env:AI_FLASH_MSG_CHARS = "1200"
+# --- service guard (breaker): pause answers, keep the page alive ---
+# state files follow AI_CTX_FILE, i.e. they land in .local-opgirl/guard.*
+$env:AI_GUARD_ENABLED = "1"
 # --- answer mode: pro (vision + big context) here, flash in the cloud ---
 # the mode can still be switched in the UI; this is only the first-run default.
 $env:AI_DEFAULT_MODE = "pro"

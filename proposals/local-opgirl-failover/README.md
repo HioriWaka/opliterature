@@ -160,7 +160,7 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 
 本地上下文存在自己的 `.local-opgirl/contexts.json`，与云端
 `/opt/ai-qa-assistant/data/contexts.json` 是两份独立文件 —— **pro 和 flash 的记忆不互通**，
-这是故意的：pro 的 80 条历史不该灌进只有 8 条额度的 flash 里。
+这是故意的：pro 的 80 条历史不该灌进只有 24 条额度的 flash 里。
 
 > 想恢复「跟随云端登录态」就把 `local-user.txt` 删掉，并照样写 `.session-cookie`：
 > 浏览器登录 → F12 → Application → Cookies → 复制 `session` 的值 →
@@ -207,7 +207,8 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 | `AI_PROXY_TRUST_HEADER` | `X-Opgirl-User` | 云端转发 pro 时带过来的身份头，本机认它 |
 | `LOCAL_CONSOLE` | `1` | 打开后台管理台（云端不设） |
 | `AI_DEFAULT_MODE` | `pro` | 本机默认 pro（云端默认 flash） |
-| `AI_FLASH_MAX_MESSAGES` / `AI_FLASH_MAX_CHARS` / `AI_FLASH_MSG_CHARS` | 12 / 6000 / 900 | flash 额度 |
+| `AI_FLASH_MAX_MESSAGES` / `AI_FLASH_MAX_CHARS` / `AI_FLASH_MSG_CHARS` | 24 / 12000 / 1200 | flash 额度（与云端一致） |
+| `AI_GUARD_ENABLED` | `1` | 服务守卫（内存/磁盘/上游异常就暂停回答，页面照常） |
 | `AI_COVERS_DIR` | `opt/novel-reader/assets/covers` | 封面图目录 |
 | `AI_COVER_INDEX_FILE` | `.local-opgirl/cover-index.json` | 封面视觉索引 |
 | `AI_COVER_MAX_TOKENS` | `160` | 单张封面描述的字数上限 |
@@ -222,6 +223,12 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 | `AI_PRO_FAILS` | `2` | 连续失败几次判定 pro 不可用 |
 | `AI_PRO_RECOVER` | `1` | 成功几次判定恢复 |
 | `AI_PRO_PROBE_TIMEOUT` | `3` | 单次探活超时 |
+| `AI_FLASH_MAX_MESSAGES` / `AI_FLASH_MAX_CHARS` / `AI_FLASH_MSG_CHARS` | `24` / `12000` / `1200` | flash 额度（原来 8 / 4000 / 800，太紧） |
+| `AI_GUARD_ENABLED` | `1` | 服务守卫开关 |
+| `AI_GUARD_MIN_AVAIL_MB` / `AI_GUARD_RECOVER_AVAIL_MB` | `150` / `320` | 可用内存低于 150MB 熔断，回到 320MB 才解除 |
+| `AI_GUARD_MIN_DISK_MB` | `300` | 存档盘剩余空间下限 |
+| `AI_GUARD_UPSTREAM_FAILS` / `AI_GUARD_UPSTREAM_WINDOW` | `6` / `300` | 5 分钟内连续 6 次上游失败就暂停回答 |
+| `AI_GUARD_RECOVER_HOLD` | `60` | 指标恢复后要稳定 60 秒才解除 |
 
 ## pro / flash 两种模式
 
@@ -232,14 +239,50 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
 |---|---|---|
 | 后端 | 你本机（经隧道） | 云端自己的实例 |
 | 能不能看图 | 能 | 不能（`img_ids` 直接清空） |
-| 本机额度 | 80 条 / 60000 字 / 单条 2000 | 12 条 / 6000 字 / 单条 900 |
-| 云端额度 | 24 条 / 12000 字 / 单条 1200 | 8 条 / 4000 字 / 单条 800 |
+| 本机额度 | 80 条 / 60000 字 / 单条 2000 | 24 条 / 12000 字 / 单条 1200 |
+| 云端额度 | 24 条 / 12000 字 / 单条 1200 | 24 条 / 12000 字 / 单条 1200 |
 | 封面记忆注入 | 是 | 否（省 token） |
 | 本机没开机时 | 按钮置灰、点不动 | 照常用 |
 
 前端每 20 秒拉一次 `/api/modes`。pro 掉线时如果正停在 pro，会自动切到 flash 并提示一句；
 按钮用 `aria-disabled` 而不是原生 `disabled`——原生 `disabled` 连 `click` 都不发，
 用户点上去毫无反应只会以为页面坏了。
+
+## 保护模式（熔断 / 服务守卫）
+
+`opt/ai-qa-assistant/guard.py`（2026-11-26 上线）。目的只有一个：**在 OOM killer 之前踩刹车**。
+吃满内存时内核直接 SIGKILL，用户看到「连接被重置」，watchdog 探到非 2xx 立刻
+`systemctl restart`，刚起来又被排队的请求打满 —— 重启风暴。在应用层提前停掉「回答」，
+状态可解释、可自愈，比反复重启体面得多。
+
+| 触发 | 云端默认 | 判定源 |
+|---|---|---|
+| `memory` | 可用内存 < 150 MB（回到 320 MB 才解除） | `/proc/meminfo` MemAvailable |
+| `disk` | `AI_CTX_FILE` 所在盘 < 300 MB | `shutil.disk_usage()` |
+| `rss` | 进程 RSS > 0 MB（0 = 关） | `/proc/self/statm` |
+| `upstream` | 300 秒内连续 6 次上游失败 | 每次 generate 记一笔 |
+| `manual` | 存在 `data/guard.stop` | 运维手动停用 |
+
+停用期间：`/api/chat`、`/api/upload` → **503 `service_suspended`** + 中文说明；
+`/api/modes` 带 `guard{...}`（前端每 20 秒轮询顺手刷新，显示暖色提示条并锁输入框）；
+`/health` **仍是 200**（关键：watchdog 把非 2xx 当进程挂了，保护模式正是不想被重启）；
+`/` 页面、`/api/context` 历史记录、静态资源全部照常。
+
+手动停 / 手动恢复（不需要重启进程）：
+
+```bash
+# 停：暂停回答，页面照常
+: > /opt/ai-qa-assistant/data/guard.stop && chown admin:admin /opt/ai-qa-assistant/data/guard.stop
+# 恢复：删掉文件，下一次采样立刻解除
+rm -f /opt/ai-qa-assistant/data/guard.stop
+```
+
+云端实测（2026-11-26 13:38）：create 文件 → 1 秒内 `/api/modes` 变 `manual`、
+chat/upload 503 + 中文文案、`/` 仍 200 且含 `guardBar`；删文件 → 1 秒内解除，
+chat 回到 403（未登录的正常路径）。`guard.json` 落盘权限 600。
+
+本地实例默认也开着守卫，状态文件跟着 `AI_CTX_FILE` 落在 `.local-opgirl/guard.json`
+（可用 `AI_GUARD_DIR` 覆盖），不会写进仓库工作区。
 
 ## 已经踩平的坑
 
@@ -306,6 +349,10 @@ powershell -ExecutionPolicy Bypass -File .\start-local.ps1 -TrustUser 你的主�
     用会重写文件的编辑器改它（包括本仓库里的一些自动化工具）容易把 BOM 掉丢，
     掉了之后 PowerShell 5.1 按 ANSI 解析，会报二十来条莫名其妙的 parse error，
     行号还都指向无害的行。改完务必确认前三个字节是 `239 187 191`。
+20. **`/health` 在保护模式下必须返回 200**。`usr/local/bin/novel-reader-watchdog.sh` 每 3 分钟
+    探一次站，`http_ok()` 把非 2xx 当成服务挂掉并 `systemctl restart`；如果熔断时让
+    `/health` 返 503，watchdog 会把正在自我保护的进程反复重启，保护就变成重启风暴。
+    所以 `/health` 的 `status` 永远是 `ok`，是否熔断只体现在 `guard` 字段里。
 
 ## 桌面快捷方式
 
@@ -339,8 +386,9 @@ powershell -ExecutionPolicy Bypass -File .\make-shortcut.ps1
   并联系到《在海边聆听你的背影》；上下文里只留 2 行文字，图片字节零入库
 - 本机网关回退实测：kill 本地 `app.pid`，**14 秒内** `/__switch/status` 的 `backend`
   从 local 变 cloud，期间 `/qa/health` 一直 200，响应头 `X-Opgirl-Backend: cloud`
-- 分模式额度实测（`/api/context?mode=`）：本机 pro `80/60000/2000`、flash `12/6000/900`，
-  未知 mode 回落 pro；云端 pro `24/12000/1200`、flash `8/4000/800`。
+- 分模式额度实测（`/api/context?mode=`）：本机 pro `80/60000/2000`、flash `24/12000/1200`，
+  未知 mode 回落 pro；云端 pro `24/12000/1200`、flash `24/12000/1200`（2026-11-26 由
+  8/4000/800 上调，理由见下文「保护模式」一节：flash 不再是省 token 的兜底，而是常驻额度）。
   **云端 pro 的数字来自本机自报**（`pro.remote=true`），所以云端页面显示的是 80 而不是 24
 - 上下文天花板实测（真 key）：埋针 5 万字 / 34,894 token、15 万字 / 104,593、
   30 万字 / 209,139 全部答对且 `finish=stop`；灌到 **prompt=725,009 token** 仍 200

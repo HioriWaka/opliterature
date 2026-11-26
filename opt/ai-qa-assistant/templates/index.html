@@ -575,6 +575,18 @@
       color: var(--ink-2); font-size: 13px; line-height: 1.7; text-align: center;
     }
     .deny-bar a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
+    /* 保护模式说明条：服务端因内存/磁盘/上游异常停用回答时出现。
+       与 .deny-bar 的「没有权限」区分开：这条是暂时的、会自己消失的，
+       所以用暖色而非危险色。页面本身照常，历史与额度条都还在。 */
+    .guard-bar {
+      margin: 0 24px 10px; padding: 12px 16px; border-radius: 12px;
+      background: color-mix(in srgb, #d9a441 12%, transparent);
+      border: 1px solid color-mix(in srgb, #d9a441 40%, transparent);
+      color: var(--ink-2); font-size: 13px; line-height: 1.7; text-align: center;
+    }
+    .guard-bar .g-sub {
+      display: block; margin-top: 4px; color: var(--ink-3); font-size: 12px;
+    }
     .mask {
       position: fixed; inset: 0; z-index: 200; background: rgba(10, 14, 20, .55);
       display: flex; align-items: center; justify-content: center; padding: 20px;
@@ -661,6 +673,7 @@
       </div>
     </div>
 
+    <div class="guard-bar" id="guardBar" style="display:none"></div>
     <div class="deny-bar" id="denyBar" style="display:none"></div>
 
     <div class="input-area">
@@ -931,6 +944,10 @@
     const MODE_KEY = "opgirl_mode";
     let curMode = null;
     let modesState = MODES;      // 会被 /api/modes 轮询刷新（pro 的可用性会变）
+    /* 服务保护模式（熔断）：服务端内存/磁盘/上游出问题时置 true。
+       置 true 时只锁「提问」，页面、历史、额度条照常显示 —— 用户看得见
+       自己聊到哪了，也知道为什么现在发不出去。 */
+    let guardState = (MODES && MODES.guard) || { suspended: false };
 
     function modeList() {
       return (modesState && modesState.list) || [];
@@ -1025,8 +1042,50 @@
             applyMode(curMode || savedMode(), { silent: true });
           }
         }
+        // 守卫状态跟着这次轮询一起回来（不另开定时器）。
+        // 必须放在上面 applyMode 之后：applyMode 会把输入框解开，
+        // 顺序反了会出现「已经熔断但输入框还能打字」。
+        applyGuardUI(d.guard);
         if (typeof syncSendState === "function") syncSendState();
       } catch (e) {}
+    }
+
+    /* ---------- 保护模式（熔断） ----------
+       服务端在「快 OOM / 磁盘快满 / 上游连续报错」时会停用回答接口，
+       但页面、历史、额度条全部保留。这里负责把这件事说清楚，并且
+       把发送键锁住（否则用户按下去只会收到一条 503）。
+       恢复是自动的：下一次 /api/modes 轮询拿到 suspended=false 就解开。 */
+    function applyGuardUI(g) {
+      guardState = g || { suspended: false };
+      const bar = document.getElementById("guardBar");
+      if (bar) {
+        if (guardState.suspended) {
+          const msg = guardState.message || "OP娘 正在休息，暂时不能回答问题。";
+          const sub = guardState.kind === "manual"
+            ? "维护期间页面和历史记录都还在。"
+            : "页面和历史记录都还在，服务恢复后会自动解除，不需要刷新。";
+          bar.innerHTML = "";
+          const t = document.createElement("div");
+          t.textContent = msg;
+          const s = document.createElement("span");
+          s.className = "g-sub";
+          s.textContent = sub;
+          bar.appendChild(t);
+          bar.appendChild(s);
+          bar.style.display = "block";
+        } else {
+          bar.style.display = "none";
+          bar.innerHTML = "";
+        }
+      }
+      if (guardState.suspended) {
+        inputEl.disabled = true;
+        inputEl.placeholder = "OP娘 正在休息，暂时不能提问";
+        sendBtn.disabled = true;
+      } else if (ALLOWED) {
+        // 解除时交回给原有的两套锁：权限 + 满额
+        applyCtxLock();
+      }
     }
 
     /* 顶部一句轻提示（复用 denyBar 那套样式不合适——denyBar 是权限拒绝，
@@ -1262,7 +1321,8 @@
       const anyBusy = pendingImgs.some((o) => o.state === "busy");
       const hasText = !!inputEl.value.trim();
       const full = ALLOWED && ctxIsFull();
-      sendBtn.disabled = full || anyBusy || (!hasText && readyImgIds().length === 0);
+      sendBtn.disabled = guardState.suspended || full || anyBusy
+        || (!hasText && readyImgIds().length === 0);
     }
 
     async function uploadOne(file) {
@@ -1355,6 +1415,10 @@
     }
 
     async function send() {
+      if (guardState.suspended) {
+        showModeNotice("OP娘 正在保护模式中，暂时不能提问。");
+        return;
+      }
       const text = inputEl.value.trim();
       if (sendBtn.disabled) return;
       const imgIds = readyImgIds();
@@ -1568,6 +1632,7 @@
     }
     applyAccessUI();
     applyMode(savedMode(), { silent: true });   // 先定模式，额度条与贴图入口按它渲染
+    applyGuardUI(guardState);   // 首屏就按服务端渲染下来的守卫状态决定能不能提问
     loadContext();     // 拉回该用户已保存的上下文（刷新/换设备后接着聊）
     // 进页面先对一次真实状态（服务端渲染的 MODES 可能已经过时几十秒），
     // 之后每 20 秒再对一次：pro 的可用性取决于「用户自己那台电脑」，

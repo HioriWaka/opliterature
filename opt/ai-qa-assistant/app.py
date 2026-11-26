@@ -31,6 +31,7 @@ from context_store import ContextStore          # 按用户持久化的对话上
 from booklinks import BookLinker, norm as norm_book   # 书名 → 主站子页链接
 from images import ImageStore                          # 图片旁路存储（多模态）
 import prolink                                         # pro 模式到本地实例的链路探测
+import guard                                            # 服务守卫：内存/磁盘/上游异常时熔断
 
 # python-dotenv 只用来读可选的 .env；缺了它不该让整个服务起不来
 # （原来是一行 from dotenv import load_dotenv，环境里没装就 ImportError 直接崩）。
@@ -282,6 +283,58 @@ IMGS = ImageStore(
     per_user=int(os.environ.get("AI_IMAGE_PER_USER", "30")),
     ttl_hours=int(os.environ.get("AI_IMAGE_TTL_HOURS", "48")),
 )
+# ──────────────────────────────────────────────────────────────
+# 服务守卫（熔断 / 保护模式）
+#   内存快满、存档盘快满、进程膨胀、上游连续报错 —— 任一条成立就先停掉
+#   「回答」这一件事（/api/chat、/api/upload 返回 503 + 中文说明），
+#   页面外壳、历史记录、额度条、静态资源全部照常。
+#   为什么要这样而不是让它自然崩：吃满内存时内核 OOM killer 直接 SIGKILL，
+#   用户看到「连接被重置」，watchdog 探到非 2xx 立刻 restart，刚起来又被
+#   排队的请求打满 —— 重启风暴。在应用层提前踩刹车，状态可解释、可自愈。
+#   细节见 guard.py 顶部说明。
+# ──────────────────────────────────────────────────────────────
+#   守卫的状态文件（guard.json / guard.stop）要落在「聊天存档旁边」，
+#   而不是代码目录里：本地跑 start-local.ps1 时 AI_CTX_FILE 指向
+#   .local-opgirl/contexts.json，状态就该跟着进 .local-opgirl/，
+#   免得把 data/guard.json 写进仓库工作区。云端 AI_CTX_FILE 本来就指向
+#   /opt/ai-qa-assistant/data/contexts.json，因此行为与原来一致。
+#   需要单独指定时用 AI_GUARD_DIR 覆盖。
+def _guard_dir():
+    explicit = (os.environ.get("AI_GUARD_DIR") or "").strip()
+    if explicit:
+        return explicit
+    ctx = (os.environ.get("AI_CTX_FILE") or "").strip()
+    if ctx:
+        return os.path.dirname(os.path.abspath(ctx))
+    return os.path.join(_BASE_DIR, "data")
+
+
+GUARD = guard.from_env(_guard_dir())
+
+
+def _suspended_response(g):
+    """保护模式下的统一应答：503 + 中文说明 + Retry-After。
+
+    用 503 而不是 429：429 在语义上是「你请求太多」，会误导用户以为
+    是自己的问题；503 才是「服务暂时不可用，稍后重试」。
+    """
+    body = {
+        "ok": False,
+        "error": g.get("message") or "OP娘 正在休息，稍后再来。",
+        "code": "service_suspended",
+        "kind": g.get("kind") or "",
+        "reason": g.get("reason") or "",
+        "since": g.get("since") or 0,
+        "retryAfter": int(g.get("retryAfter") or 30),
+    }
+    r = Response(json.dumps(body, ensure_ascii=False),
+                 status=503, mimetype="application/json")
+    r.headers["Retry-After"] = str(body["retryAfter"])
+    r.headers["X-OPGirl-Guard"] = "suspended"
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
 # 单次提问最多带几张（多了上游 token 线性上涨，收益却很小）
 IMG_PER_MSG = int(os.environ.get("AI_IMAGE_PER_MSG", "2"))
 # 视觉识别用的模型：留空则沿用 OPENAI_MODEL（DeepSeek 的 deepseek-chat 已实测能看图）。
@@ -438,9 +491,19 @@ def _mode_public(mode):
 
 def modes_payload():
     """全部模式 + 默认模式（前端切换器一次拿全，切模式不再打接口）。"""
+    g = GUARD.state()
     return {"default": _DEFAULT_MODE,
             "visionReady": vision_enabled(),
             "covers": COVER_SEEN,
+            # 保护模式：前端据此在输入区上方显示说明条并锁住发送键。
+            # 放在 /api/modes 里而不是新开接口，是为了让前端「每 20 秒那一次
+            # 轮询」顺带就能发现状态变化，不用再加一个定时器。
+            "guard": {"suspended": bool(g.get("suspended")),
+                      "kind": g.get("kind") or "",
+                      "message": g.get("message") or "",
+                      "reason": g.get("reason") or "",
+                      "since": g.get("since") or 0,
+                      "retryAfter": int(g.get("retryAfter") or 30)},
             "list": [_mode_public(k) for k in ("pro", "flash")]}
 
 
@@ -1490,6 +1553,11 @@ def build_image_block(username, img_ids):
 @app.route("/api/upload", methods=["POST"])
 def api_upload():
     """收一张图，落盘，返回 img_id。图片不写进任何对话上下文。"""
+    # 保护模式下拒收图片：请求体上限 6MB，看图的 base64 会再放大一倍多，
+    # 是这套服务里最现实的瞬时内存来源，熔断时必须先关掉。
+    _g = GUARD.check()
+    if _g.get("suspended"):
+        return _suspended_response(_g)
     if _wants_pro():
         # 图必须落在「能看见它的那台机器」上：pro 的对话在本地跑，
         # 图留在云端就会出现「描述时找不到文件」。
@@ -1547,8 +1615,22 @@ def health():
     旧版会返回 model / base_url / 活跃用户数 / contexts.json 字节数，
     这些对运维排障没有必要性，却把上游服务商、内网规模暴露给任何扫描器。
     """
+    # status 恒为 "ok"：novel-reader-watchdog.sh 把非 2xx 当「服务挂了」并
+    # 直接 systemctl restart，而保护模式正是不想被重启打断的那种状态。
+    # 熔断状态放在独立的 guard 字段里，运维要看就看，watchdog 不受影响。
+    g = GUARD.state()
     return Response(
-        json.dumps({"status": "ok", "service": "ai-qa-assistant"}, ensure_ascii=False),
+        json.dumps({
+            "status": "ok",
+            "service": "ai-qa-assistant",
+            "guard": {
+                "suspended": bool(g.get("suspended")),
+                "kind": g.get("kind") or "",
+                "since": g.get("since") or 0,
+                "memAvailableMB": (g.get("metrics") or {}).get("memAvailableMB"),
+                "diskFreeMB": (g.get("metrics") or {}).get("diskFreeMB"),
+            },
+        }, ensure_ascii=False),
         mimetype="application/json",
     )
 
@@ -1562,6 +1644,12 @@ def chat():
     返回：text/event-stream，每条数据为
           {"content": "增量文本"} / {"html": "...", "recs": [...]} / {"error": "..."}
     """
+    # 保护模式：内存/磁盘/上游异常时停止回答（页面与历史照常）。
+    # 放在最前面，连 pro 的转发一起拦 —— 「强制停用」就该是整体停用，
+    # 否则云端内存吃紧时还在替本地搬运字节，等于刹车只踩了一半。
+    _g = GUARD.check()
+    if _g.get("suspended"):
+        return _suspended_response(_g)
     if _wants_pro():
         # 整个对话（含上下文、图库、封面索引）都在对面那台机器上，
         # 云端只做「判权限 + 搬运」，不碰任何用户数据。
@@ -1748,6 +1836,8 @@ def chat():
                     r = None
                 else:
                     if r.status_code == 200:
+                        # 上游正常：清掉失败计数，偶发单次抖动不该累积成熔断
+                        GUARD.note_upstream_ok()
                         break
                     if r.status_code < 500:
                         last_err = "http"
@@ -1757,6 +1847,9 @@ def chat():
                     time.sleep(0.8)
 
             if r is None or r.status_code != 200:
+                # 计入熔断窗口：连续失败到阈值就整体停用，而不是让每个用户
+                # 都白等一轮再各自看到一句「稍后重试」。
+                GUARD.note_upstream_fail()
                 if last_err == "timeout":
                     msg = "请求上游服务超时，请稍后重试"
                 elif last_err == "http" and r is not None:

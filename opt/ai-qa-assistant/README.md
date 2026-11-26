@@ -119,6 +119,42 @@ python app.py
 整本注入最多 4 万字（约 3 万 token），叠加 6000 字历史（约 4500 token）仍留有余量。
 超过上限时从最旧的整轮开始丢，保证最近的对话完整。
 
+线上 `/etc/op-secrets/ai-qa-assistant.env` 把三档都放大到 **24 / 12000 / 1200**
+（flash 与 pro 共用同一套存储上限，不是各存一份），单用户约 12KB、200 用户顶格
+约 2.4MB，实测解析后 RSS 只涨约 7MB —— 聊天历史从来不是内存瓶颈。
+
+## 保护模式（服务守卫 / 熔断）
+
+`guard.py` 盯四个硬指标，任一越线就把「回答」这一件事停掉；
+页面外壳、历史记录、额度条、静态资源全部照常。
+
+| 触发 | 默认阈值 | 说明 |
+| --- | --- | --- |
+| `memory` | 可用内存 < `AI_GUARD_MIN_AVAIL_MB`(150) | 读 `/proc/meminfo` 的 MemAvailable |
+| `disk` | 存档盘剩余 < `AI_GUARD_MIN_DISK_MB`(300) | 只算 `AI_CTX_FILE` 所在分区 |
+| `rss` | 进程 RSS > `AI_GUARD_MAX_RSS_MB`(0) | 0 = 关闭，需要时再开 |
+| `upstream` | 连续失败 ≥ `AI_GUARD_UPSTREAM_FAILS`(6) 次，窗口 300 秒 | 上游挂了就别再排队 |
+| `manual` | 存在 `<state_dir>/guard.stop` | 运维手动停用，**删掉文件即解除** |
+
+停用期间的接口行为：
+
+- `POST /api/chat`、`POST /api/upload` → `503` +
+  `{"code":"service_suspended", ...}` + 中文说明 + `Retry-After: 30` +
+  `X-OPGirl-Guard: suspended`。用 503 而不是 429：429 会被用户理解成「我请求太多」。
+- `GET /health` → **仍然是 200**，另带 `guard{suspended,kind,memAvailableMB,diskFreeMB}`。
+  原因：`usr/local/bin/novel-reader-watchdog.sh` 把非 2xx 当成进程挂了直接 restart，
+  而保护模式恰恰是不想被重启。
+- `GET /api/modes` → 带 `guard` 字段。前端每 20 秒的轮询顺手刷新状态，不另开定时器；
+  页面显示一条暖色提示条（`#guardBar`）并锁住输入框、把 placeholder 换成
+  「OP娘 正在休息，暂时不能提问」。
+- 恢复是滞回的：内存要回到 `AI_GUARD_RECOVER_AVAIL_MB`(320) 并持续
+  `AI_GUARD_RECOVER_HOLD`(60) 秒才解除，避免在阈值附近来回抖。
+
+状态文件 `guard.json`（只在状态变化时落盘，权限 600）与 `guard.stop` 默认放在
+`AI_CTX_FILE` 所在目录 —— 云端即 `/opt/ai-qa-assistant/data/`，本地即
+`.local-opgirl/` —— 也可用 `AI_GUARD_DIR` 覆盖。`guard.check()` **永不抛异常**：
+读不到 /proc 或磁盘信息就放行，宁可不保护，也不能把正常服务打成 503。
+
 ## 书名链接与书页浮窗
 
 - 回答里出现的**每一本**藏书都会被识别并变成链接：作品页 `/work/<id>`，

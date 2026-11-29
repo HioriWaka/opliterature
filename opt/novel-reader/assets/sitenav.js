@@ -52,9 +52,9 @@
     },
     {
       key: "archive",
-      href: "/archive/",
-      label: "作品档案",
-      desc: "轨道式作品陈列",
+      href: "/?layout=rail",
+      label: "档案轨道",
+      desc: "书架的另一版式",
       icon: '<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="9.5" y="4" width="4" height="16" rx="1"/><rect x="16" y="4" width="4" height="16" rx="1"/>'
     }
   ];

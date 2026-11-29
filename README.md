@@ -21,7 +21,7 @@ opliterature-deploy/
 | 应用 | systemd 服务 | 监听端口 | 对外访问 |
 |---|---|---|---|
 | novel-reader | `novel-reader.service` | `0.0.0.0:8086`（`PORT` 可覆盖） | `https://www.opliterature.com/` |
-| 作品档案（novel-reader 的 `/archive/`） | 同 `novel-reader.service` | `127.0.0.1:8086` | `https://www.opliterature.com/archive/` |
+| 档案轨道（书架第二版式，`/?layout=rail`） | 同 `novel-reader.service` | `127.0.0.1:8086` | `https://www.opliterature.com/?layout=rail` |
 | tag-battle | `tag-battle.service` | `127.0.0.1:8087` | `https://www.opliterature.com/tagbattle/` |
 | story-relay | `story-relay.service` | `127.0.0.1:8088` | `https://www.opliterature.com/storyrelay/` |
 | ai-qa-assistant | `ai-qa-assistant.service` | `127.0.0.1:5077` | `https://www.opliterature.com/qa/` |
@@ -52,31 +52,36 @@ location /storyrelay/   { proxy_pass http://127.0.0.1:8088/; }  # 写作接龙�
 
 各应用自己的详细说明见：`opt/tag-battle/README.md`、`opt/novel-reader/DEPLOY-README.md`。
 
-### 作品档案 `/archive/`
+### 书架的两种版式（网格 / 档案轨道）
 
-`opt/novel-reader/archive/` 是一套**纯静态**的轨道式作品陈列子站，由 novel-reader 自己
-（`archive_route()`）按白名单直出静态文件，不另起进程、不新增 nginx location ——
-主站 `location /` 已经覆盖这个前缀。
+主站书架页 `#view-shelf` 有**两种版式**，在同一页面内切换，不是两个子站：
 
-- 数据：`archive/data/novels.js`（20 部作品目录）、`archive/data/content/<id>.js`（按需注入正文）、
-  `archive/data/site.js`（账号种子 / 创作者协议 / 评论种子）、`archive/data/themes.json`（封面主色）。
-- 账号与权限完全在前端 localStorage 里（`auth.js` + `account.js`），演示口令 `op2026`，
-  与主站 Flask 账号体系**互不影响**。
-- 主题与主站共用同一个键 `localStorage['skd_theme']`（`light` / `dark`），
-  所以主站换主题后进 `/archive/` 会保持一致，反之亦然。
-- **新增静态资源必须同时改两处**：`ARCHIVE_ALLOWED_FILES`（顶层单文件）或
-  `ARCHIVE_ASSET_DIRS`（`assets/<sub>/`、`data/`、`data/content/` 下的扩展名白名单），
-  否则一律 404。匹配用**最长前缀**，`data/content/x.js` 不会被更短的 `data` 规则吃掉。
-- 页面内引用资源一律写绝对路径 `/archive/...`；写成相对路径 `./xxx` 在子路径下会 404。
-- 线上更新流程见下方「日常更新」，目录整体覆盖即可：
+| 版式 | 标识 | 说明 |
+|---|---|---|
+| 书架网格 | `data-shelf-layout="grid"` | 默认。封面卡片网格 + 筛选排序 + 「在读」标签 |
+| 档案轨道 | `data-shelf-layout="rail"` | 横向竖向切片轨道，选中片自动居中，左侧大标题随作品换色 |
 
-```bash
-# 本地产物 → 服务器（archive 目录整体替换）
-scp -r opt/novel-reader/archive root@121.196.215.246:/opt/novel-reader/
-ssh root@121.196.215.246 'chown -R admin:admin /opt/novel-reader/archive'
-# 只改了 archive/ 下的静态文件时不需要重启服务；改了 app.py 才需要
-systemctl restart novel-reader
-```
+切换入口有三个，都调用 `Reader.setLayout('grid'|'rail')` / `Reader.toggleLayout()`：
+
+1. 顶栏圆形按钮 `#layoutBtn`（`Reader.toggleLayout()`，图标在四宫格 / 三竖条之间互换）。
+2. `#settingsPop` 阅读设置面板里的「版式」分段（`.seg#layoutSeg`，两个按钮）。
+3. 轨道版式右下角的「书架视图 ↗」按钮 `#railBack`，等于 `setLayout('grid')`。
+
+- 选择存在 `localStorage['skd_shelf_layout']`（`grid` / `rail`），刷新与再次进入都保留。
+- 也支持直达链接 `/?layout=rail`：`layoutFromEnv()` 会读 query、写回 localStorage，
+  再用 `history.replaceState` 把 query 抹掉，所以刷新后地址栏是干净的 `/`。
+- 两个版式共用同一份筛选结果（`shelfWorks()`：作者 / 状态 / 四种排序），
+  切换版式不会丢筛选条件。
+- **旧入口 `/archive/` 已废弃**：`app.py` 里 `archive_route()` 一律 `302` 到
+  `/?layout=rail`，仓库与服务端的 `archive/` 目录均已删除，`sitemap.xml` 里也不再收录它。
+- 轨道几何：每片宽度由 CSS 变量决定，选中片 `flex-basis` 带 `.8s` 过渡；
+  居中不用「立刻量 DOM」，而是用 `measureBaseWidth()` 插探针量出**过渡结束后**的
+  片宽，按 `edge + index * (baseW + gap) + activeW / 2` 预测终点再让惯性收口，
+  否则会先冲过头再爬回来（肉眼看就是「弹一下」）。
+
+改动涉及 `index.html`（轨道 DOM + 入口按钮）、`assets/style.css`（末尾「版式二：档案轨道」段）、
+`assets/app.js`（`shelfWorks` / `railState` 及整套 `rail*` 函数）、`assets/sitenav.js`（侧栏入口）。
+改完记得把 `index.html` 里的 `?v=` 版本号一起 bump，否则浏览器/CDP 会吃旧缓存。
 
 ## 日常更新
 

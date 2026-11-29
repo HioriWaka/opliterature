@@ -21,6 +21,7 @@ opliterature-deploy/
 | 应用 | systemd 服务 | 监听端口 | 对外访问 |
 |---|---|---|---|
 | novel-reader | `novel-reader.service` | `0.0.0.0:8086`（`PORT` 可覆盖） | `https://www.opliterature.com/` |
+| 作品档案（novel-reader 的 `/archive/`） | 同 `novel-reader.service` | `127.0.0.1:8086` | `https://www.opliterature.com/archive/` |
 | tag-battle | `tag-battle.service` | `127.0.0.1:8087` | `https://www.opliterature.com/tagbattle/` |
 | story-relay | `story-relay.service` | `127.0.0.1:8088` | `https://www.opliterature.com/storyrelay/` |
 | ai-qa-assistant | `ai-qa-assistant.service` | `127.0.0.1:5077` | `https://www.opliterature.com/qa/` |
@@ -50,6 +51,32 @@ location /storyrelay/   { proxy_pass http://127.0.0.1:8088/; }  # 写作接龙�
 不能放进 `server{}` 的站点配置）。
 
 各应用自己的详细说明见：`opt/tag-battle/README.md`、`opt/novel-reader/DEPLOY-README.md`。
+
+### 作品档案 `/archive/`
+
+`opt/novel-reader/archive/` 是一套**纯静态**的轨道式作品陈列子站，由 novel-reader 自己
+（`archive_route()`）按白名单直出静态文件，不另起进程、不新增 nginx location ——
+主站 `location /` 已经覆盖这个前缀。
+
+- 数据：`archive/data/novels.js`（20 部作品目录）、`archive/data/content/<id>.js`（按需注入正文）、
+  `archive/data/site.js`（账号种子 / 创作者协议 / 评论种子）、`archive/data/themes.json`（封面主色）。
+- 账号与权限完全在前端 localStorage 里（`auth.js` + `account.js`），演示口令 `op2026`，
+  与主站 Flask 账号体系**互不影响**。
+- 主题与主站共用同一个键 `localStorage['skd_theme']`（`light` / `dark`），
+  所以主站换主题后进 `/archive/` 会保持一致，反之亦然。
+- **新增静态资源必须同时改两处**：`ARCHIVE_ALLOWED_FILES`（顶层单文件）或
+  `ARCHIVE_ASSET_DIRS`（`assets/<sub>/`、`data/`、`data/content/` 下的扩展名白名单），
+  否则一律 404。匹配用**最长前缀**，`data/content/x.js` 不会被更短的 `data` 规则吃掉。
+- 页面内引用资源一律写绝对路径 `/archive/...`；写成相对路径 `./xxx` 在子路径下会 404。
+- 线上更新流程见下方「日常更新」，目录整体覆盖即可：
+
+```bash
+# 本地产物 → 服务器（archive 目录整体替换）
+scp -r opt/novel-reader/archive root@121.196.215.246:/opt/novel-reader/
+ssh root@121.196.215.246 'chown -R admin:admin /opt/novel-reader/archive'
+# 只改了 archive/ 下的静态文件时不需要重启服务；改了 app.py 才需要
+systemctl restart novel-reader
+```
 
 ## 日常更新
 

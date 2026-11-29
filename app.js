@@ -1276,10 +1276,17 @@
     collectElements();
     refreshThemeButtons();
 
-    // 「主站」返回入口只在以子站形式挂载（/archive/）时出现；
-    // 直接 file:// 打开这个静态包时没有主站可回，隐藏掉。
+    // 索引页的返回入口有两套：挂在子路径下时给「← 回主站」（href="/" 指向真正的主站），
+    // 独立部署 / file:// 直开时 "/" 就是自己，改成「← 返回轨道」（回首页作品轨道）。
     const backLink = document.querySelector('.back-link');
-    if (backLink && location.pathname.indexOf('/archive') !== 0) backLink.hidden = true;
+    const indexBack = document.querySelector('.index-back:not(.index-back--home)');
+    const indexHome = document.querySelector('.index-back--home');
+    const standalone = location.protocol === 'file:'
+      || location.pathname === '/'
+      || /\/index\.html?$/.test(location.pathname);
+    if (backLink) backLink.hidden = standalone;
+    if (indexBack) indexBack.hidden = standalone;
+    if (indexHome) indexHome.hidden = !standalone;
 
     // 顶部刻度
     for (let i = 0; i < 35; i += 1) {

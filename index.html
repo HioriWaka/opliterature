@@ -246,10 +246,14 @@
             <button type="button" data-filter="finished" aria-pressed="false">已完结 <span>00</span></button>
             <button type="button" data-filter="short" aria-pressed="false">短篇 <span>00</span></button>
           </div>
-          <label class="search-box">
-            <span class="sr-only">搜索作品</span>
-            <input id="indexSearch" type="search" placeholder="搜索书名 / 作者 / 标签" autocomplete="off">
-          </label>
+          <div class="index-tools__right">
+            <label class="search-box">
+              <span class="sr-only">搜索作品</span>
+              <input id="indexSearch" type="search" placeholder="搜索书名 / 作者 / 标签" autocomplete="off">
+            </label>
+            <a class="text-link index-back" href="/" title="回到 OP 文学社主站">← 回主站</a>
+            <button class="text-link index-back index-back--home" type="button" data-action="home" title="返回作品轨道">← 返回轨道</button>
+          </div>
         </div>
         <div class="work-grid" id="workGrid"></div>
         <p class="index-empty" id="indexEmpty" hidden>没有符合条件的作品。</p>

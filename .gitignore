@@ -33,6 +33,9 @@ opt/*/*.db-wal
 opt/*/*.db-shm
 opt/*/*.sqlite3
 data/
+# 作品档案（/archive/）的静态数据是前端的一部分，必须入库
+!opt/novel-reader/archive/data/
+!opt/novel-reader/archive/data/**
 logs/
 opt/*/logs/
 opt/*/server.log

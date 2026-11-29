@@ -22,7 +22,7 @@ from urllib.parse import quote
 import urllib.error
 import urllib.request
 
-from flask import Flask, send_from_directory, request, jsonify, abort, session, redirect
+from flask import Flask, send_from_directory, send_file, request, jsonify, abort, session, redirect
 from flask_compress import Compress
 from werkzeug.security import generate_password_hash, check_password_hash
 import secrets
@@ -2328,6 +2328,69 @@ def api_search():
         app.logger.exception("search failed")
         return jsonify({"ok": False, "error": "索引尚未就绪"}), 500
     return jsonify(res)
+
+
+ARCHIVE_DIR = os.path.join(BASE, "archive")
+# 作品档案（/archive/）：一个独立的前端子站，纯静态、数据自带。
+# 它有自己的 assets/ 与 data/ 树，与主站 assets 白名单互不干扰。
+ARCHIVE_ALLOWED_FILES = {
+    "index.html", "styles.css",
+    "app.js", "auth.js", "account.js", "editor.js",
+}
+ARCHIVE_ASSET_DIRS = {
+    "assets/fonts": (".ttf", ".woff", ".woff2"),
+    "assets/covers": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"),
+    "assets/images": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"),
+    "data": (".js", ".json"),
+    "data/content": (".js", ".json"),
+}
+
+
+@app.route("/archive/", defaults={"p": ""})
+@app.route("/archive/<path:p>")
+def archive_route(p):
+    """/archive/ 下的作品档案子站。
+
+    前端是单页 hash 路由，所以除静态资源外一律回落到 index.html，
+    这样 /archive/#work/xxx 刷新、直接打开分享链接都不会 404。
+    """
+    if not p or p == "index.html":
+        target = os.path.join(ARCHIVE_DIR, "index.html")
+    else:
+        rel = p.replace("\\", "/").lstrip("/")
+        if ".." in rel.split("/"):
+            abort(404)
+        if rel in ARCHIVE_ALLOWED_FILES:
+            allowed = True
+        else:
+            # 用最长前缀匹配：data/content/x.js 必须走 "data/content" 而不是更短的 "data"
+            allowed = False
+            match = None
+            for prefix in ARCHIVE_ASSET_DIRS:
+                if rel.startswith(prefix + "/"):
+                    if match is None or len(prefix) > len(match):
+                        match = prefix
+            if match:
+                rest = rel[len(match) + 1:]
+                if rest and "/" not in rest and not rest.startswith("."):
+                    if os.path.splitext(rest)[1].lower() in ARCHIVE_ASSET_DIRS[match]:
+                        allowed = True
+        if not allowed:
+            abort(404)
+        target = os.path.join(ARCHIVE_DIR, *rel.split("/"))
+
+    if not os.path.abspath(target).startswith(os.path.abspath(ARCHIVE_DIR) + os.sep):
+        abort(404)
+    if not os.path.isfile(target):
+        abort(404)
+    resp = send_file(target, conditional=True)
+    if target.endswith(".html"):
+        resp.headers["Cache-Control"] = "no-cache"
+    elif "/assets/fonts/" in target.replace("\\", "/"):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    else:
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
 
 
 @app.route("/", defaults={"p": "index.html"})

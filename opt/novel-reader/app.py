@@ -2346,8 +2346,8 @@ ARCHIVE_ASSET_DIRS = {
 }
 
 
-@app.route("/archive/", defaults={"p": ""})
-@app.route("/archive/<path:p>")
+@app.route("/archive/", defaults={"p": ""}, strict_slashes=False)
+@app.route("/archive/<path:p>", strict_slashes=False)
 def archive_route(p):
     """/archive/ 下的作品档案子站。
 

@@ -48,18 +48,52 @@
     return { h: hue, s: s, l: l };
   }
 
+  /* 主题：与主站共用 localStorage['skd_theme']，取值 light / dark。
+     两套基底各自派生作品色，明暗切换后再按当前视图重算一次。 */
+  const THEME_KEY = 'skd_theme';
+
+  const THEME_BASE = {
+    dark: {
+      bg: '#141414', fg: '#d9dcd5', muted: '#82857e', homeMutedFrom: '#858780',
+      accentL: [0.62, 0.82], accentLOffset: 0.5, accentS: [0.12, 0.46],
+      bgMix: 0.16, fgMix: 0.34, mutedMix: 0.28,
+      homeBgMix: 0.42, homeFgMix: 0.30, homeMutedMix: 0.30
+    },
+    light: {
+      bg: '#F4F2EC', fg: '#23292E', muted: '#6B6F69', homeMutedFrom: '#6B6F69',
+      accentL: [0.20, 0.38], accentLOffset: 0.05, accentS: [0.10, 0.40],
+      bgMix: 0.10, fgMix: 0.22, mutedMix: 0.20,
+      homeBgMix: 0.16, homeFgMix: 0.14, homeMutedMix: 0.14
+    }
+  };
+
+  function themeMode() {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'light' || attr === 'dark') return attr;
+    try {
+      const stored = localStorage.getItem(THEME_KEY);
+      if (stored === 'light' || stored === 'dark') return stored;
+    } catch (err) { /* 隐私模式下忽略 */ }
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+
+  function themeBase() {
+    return themeMode() === 'light' ? THEME_BASE.light : THEME_BASE.dark;
+  }
+
   function themeFor(hex) {
+    const base = themeBase();
     const hsl = hexToHsl(hex);
     const accent = {
       h: hsl.h,
-      s: clamp(hsl.s * 0.92, 0.12, 0.46),
-      l: clamp(hsl.l * 0.42 + 0.5, 0.62, 0.82)
+      s: clamp(hsl.s * 0.92, base.accentS[0], base.accentS[1]),
+      l: clamp(hsl.l * 0.42 + base.accentLOffset, base.accentL[0], base.accentL[1])
     };
     const accentHex = hslToHex(accent.h, accent.s, accent.l);
     return {
-      bg: mixHex('#141414', hex, 0.16),
-      fg: mixHex('#d9dcd5', accentHex, 0.34),
-      muted: mixHex('#82857e', accentHex, 0.28),
+      bg: mixHex(base.bg, hex, base.bgMix),
+      fg: mixHex(base.fg, accentHex, base.fgMix),
+      muted: mixHex(base.muted, accentHex, base.mutedMix),
       accent: accentHex
     };
   }
@@ -329,22 +363,86 @@
 
   function clearTheme() {
     const root = document.documentElement;
-    root.style.setProperty('--page-bg', '#141414');
-    root.style.setProperty('--page-fg', '#d9dcd5');
-    root.style.setProperty('--muted', '#858780');
-    root.style.setProperty('--accent', '#d9dcd5');
+    const base = themeBase();
+    root.style.setProperty('--page-bg', base.bg);
+    root.style.setProperty('--page-fg', base.fg);
+    root.style.setProperty('--muted', base.homeMutedFrom);
+    root.style.setProperty('--accent', base.fg);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', '#141414');
+    if (meta) meta.setAttribute('content', base.bg);
   }
 
   function homeTheme(work) {
+    const base = themeBase();
     const t = themeFor(work.theme);
     return {
-      bg: mixHex('#141414', t.bg, 0.42),
-      fg: mixHex('#d9dcd5', t.fg, 0.3),
-      muted: mixHex('#858780', t.muted, 0.3),
+      bg: mixHex(base.bg, t.bg, base.homeBgMix),
+      fg: mixHex(base.fg, t.fg, base.homeFgMix),
+      muted: mixHex(base.homeMutedFrom, t.muted, base.homeMutedMix),
       accent: t.accent
     };
+  }
+
+  /* 明暗切换：写 html[data-theme] + skd_theme，然后按当前视图重算配色 */
+  function currentMode() {
+    return themeMode();
+  }
+
+  function retheme() {
+    if (state.view === 'home') {
+      const work = state.works[state.focusIndex] || state.works[0];
+      if (work) applyTheme(homeTheme(work));
+      else clearTheme();
+    } else if (state.view === 'work' || state.view === 'read') {
+      const work = state.works[state.project] || state.works[0];
+      if (work) applyTheme(themeFor(work.theme));
+      else clearTheme();
+    } else {
+      clearTheme();
+    }
+    refreshThemeButtons();
+  }
+
+  function setThemeMode(mode) {
+    const next = mode === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (err) { /* ignore */ }
+    retheme();
+  }
+
+  function toggleTheme() {
+    setThemeMode(currentMode() === 'light' ? 'dark' : 'light');
+  }
+
+  const THEME_ICON = {
+    dark: '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/></svg>',
+    light: '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg>'
+  };
+
+  function refreshThemeButtons() {
+    const mode = currentMode();
+    const label = mode === 'light' ? '切换到深色主题' : '切换到浅色主题';
+    document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+      btn.setAttribute('aria-pressed', mode === 'light' ? 'true' : 'false');
+      const icon = btn.querySelector('.theme-btn__icon');
+      if (icon) icon.innerHTML = mode === 'light' ? THEME_ICON.dark : THEME_ICON.light;
+      const text = btn.querySelector('.theme-btn__text');
+      if (text) text.textContent = mode === 'light' ? '深色' : '浅色';
+      const chip = btn.querySelector('.theme-btn__chip');
+      if (chip) chip.textContent = mode === 'light' ? 'LIGHT' : 'DARK';
+    });
+    document.querySelectorAll('[data-theme-set]').forEach((el) => {
+      const on = el.getAttribute('data-theme-set') === mode;
+      el.classList.toggle('is-active', on);
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const panelChip = document.getElementById('settingsChip');
+    if (panelChip) {
+      panelChip.textContent = mode === 'light' ? 'LIGHT' : 'DARK';
+      panelChip.setAttribute('data-mode', mode);
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -668,6 +766,10 @@
     els.sideNumber.textContent = String(state.project + 1).padStart(2, '0');
     renderChapterList(work);
 
+    if (window.OPAccount && typeof window.OPAccount.trackWorkView === 'function') {
+      window.OPAccount.trackWorkView();
+    }
+
     els.workView.classList.remove('is-changing');
     void els.workView.offsetWidth;
     els.workView.classList.add('is-changing');
@@ -972,6 +1074,90 @@
 
     window.addEventListener('hashchange', handleRoute);
 
+    /* 主题切换：顶部快捷按钮 + 设置面板 */
+    const themeBtn = $('themeBtn');
+    const settingsBtn = $('settingsBtn');
+    const settingsPop = $('settingsPop');
+    const themeReset = $('themeReset');
+    const settingsChip = $('settingsChip');
+
+    function closeSettings() {
+      if (!settingsPop || settingsPop.hidden) return;
+      settingsPop.hidden = true;
+      settingsPop.classList.remove('is-open');
+      if (settingsBtn) {
+        settingsBtn.setAttribute('aria-expanded', 'false');
+        settingsBtn.classList.remove('is-active');
+      }
+    }
+
+    function openSettings() {
+      if (!settingsPop) return;
+      closeSettings();
+      settingsPop.hidden = false;
+      // 强制回流后再加类，保证展开动效
+      void settingsPop.offsetWidth;
+      settingsPop.classList.add('is-open');
+      if (settingsBtn) {
+        settingsBtn.setAttribute('aria-expanded', 'true');
+        settingsBtn.classList.add('is-active');
+      }
+      refreshThemeButtons();
+    }
+
+    if (themeBtn) themeBtn.addEventListener('click', () => { toggleTheme(); closeSettings(); });
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (settingsPop && !settingsPop.hidden) closeSettings();
+        else openSettings();
+      });
+    }
+    if (settingsPop) {
+      settingsPop.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const setter = event.target.closest('[data-theme-set]');
+        if (!setter) return;
+        const mode = setter.getAttribute('data-theme-set');
+        if (mode === 'auto') {
+          try { localStorage.removeItem(THEME_KEY); } catch (err) { /* ignore */ }
+          const auto = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', auto);
+          retheme();
+        } else {
+          setThemeMode(mode);
+        }
+        if (settingsChip) settingsChip.textContent = currentMode() === 'light' ? 'LIGHT' : 'DARK';
+      });
+    }
+    if (themeReset) {
+      themeReset.addEventListener('click', () => {
+        setThemeMode('dark');
+        if (settingsChip) settingsChip.textContent = 'DARK';
+      });
+    }
+    document.addEventListener('click', (event) => {
+      if (!settingsPop || settingsPop.hidden) return;
+      if (settingsPop.contains(event.target) || (settingsBtn && settingsBtn.contains(event.target))) return;
+      closeSettings();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeSettings();
+    });
+    if (settingsChip) settingsChip.textContent = currentMode() === 'light' ? 'LIGHT' : 'DARK';
+
+    /* 跨标签页 / 主站切换主题时同步 */
+    window.addEventListener('storage', (event) => {
+      if (event.key !== THEME_KEY) return;
+      const value = event.newValue;
+      const next = (value === 'light' || value === 'dark')
+        ? value
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.setAttribute('data-theme', next);
+      retheme();
+      if (settingsChip) settingsChip.textContent = next === 'light' ? 'LIGHT' : 'DARK';
+    });
+
     document.addEventListener('keydown', (event) => {
       const tag = (event.target && event.target.tagName) || '';
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -1088,6 +1274,12 @@
 
   function boot() {
     collectElements();
+    refreshThemeButtons();
+
+    // 「主站」返回入口只在以子站形式挂载（/archive/）时出现；
+    // 直接 file:// 打开这个静态包时没有主站可回，隐藏掉。
+    const backLink = document.querySelector('.back-link');
+    if (backLink && location.pathname.indexOf('/archive') !== 0) backLink.hidden = true;
 
     // 顶部刻度
     for (let i = 0; i < 35; i += 1) {

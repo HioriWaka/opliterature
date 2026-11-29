@@ -7,6 +7,20 @@
   <meta name="description" content="OP 文学社 · 作品档案 — 以作品轨道为入口的原创小说阅读与编辑界面。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23141414'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Arial' font-size='28' font-weight='700' fill='%23d9dcd5'%3EOP%3C/text%3E%3C/svg%3E">
   <title>OP 文学社 — 作品档案</title>
+  <script>
+    /* 同步执行：首帧前定主题，避免闪白/闪黑 */
+    (function () {
+      var key = 'skd_theme';
+      var stored = null;
+      try { stored = localStorage.getItem(key); } catch (e) { /* ignore */ }
+      var mode = stored === 'light' || stored === 'dark'
+        ? stored
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.setAttribute('data-theme', mode);
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', mode === 'light' ? '#F4F2EC' : '#141414');
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body data-view="home">
@@ -32,8 +46,41 @@
     </button>
 
     <div class="header-links">
-      <button class="text-link edit-link magnetic" id="editLink" type="button" data-action="edit">编辑</button>
+      <button class="theme-btn magnetic" id="themeBtn" type="button" data-theme-toggle aria-label="切换主题">
+        <span class="theme-btn__icon" aria-hidden="true"></span>
+        <span class="theme-btn__text">浅色</span>
+      </button>
+      <button class="settings-btn magnetic" id="settingsBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsPop" title="外观设置">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.8v2.1M12 19.1v2.1M4.3 4.3l1.5 1.5M18.2 18.2l1.5 1.5M2.8 12h2.1M19.1 12h2.1M18.2 5.8l-1.5 1.5M5.8 18.2l-1.5 1.5"/></svg>
+        <span class="sr-only">外观设置</span>
+      </button>
+      <button class="text-link edit-link magnetic" id="editLink" type="button" data-action="edit" hidden>编辑</button>
+      <a class="text-link back-link magnetic" href="/" title="返回 OP 文学社主站">主站</a>
       <button class="text-link about-link magnetic" id="aboutLink" type="button" data-action="about">关于</button>
+      <button class="text-link manager-link magnetic" id="managerBtn" type="button" aria-haspopup="dialog" hidden>账号</button>
+      <button class="text-link account-link magnetic" id="accountBtn" type="button" aria-haspopup="dialog">
+        <span id="accountBtnText">登录</span>
+      </button>
+    </div>
+
+    <div class="settings-pop" id="settingsPop" role="dialog" aria-label="外观设置" hidden>
+      <div class="settings-pop__head">
+        <span class="settings-pop__title">外观</span>
+        <span class="settings-pop__chip" id="settingsChip">DARK</span>
+      </div>
+      <p class="settings-pop__note">主题与主站同步，切换后会记住你的选择。</p>
+      <div class="settings-pop__seg" role="group" aria-label="主题模式">
+        <button type="button" data-theme-set="light" aria-pressed="false">
+          <span class="settings-pop__dot settings-pop__dot--light" aria-hidden="true"></span>浅色
+        </button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">
+          <span class="settings-pop__dot settings-pop__dot--dark" aria-hidden="true"></span>深色
+        </button>
+        <button type="button" data-theme-set="auto" aria-pressed="false">跟随系统</button>
+      </div>
+      <div class="settings-pop__foot">
+        <button type="button" class="settings-pop__reset" id="themeReset">恢复默认（深色）</button>
+      </div>
     </div>
   </header>
 
@@ -84,7 +131,7 @@
 
       <div class="work-side" id="workSide">
         <dl class="work-facts">
-          <div><dt>作者</dt><dd id="workAuthor">—</dd></div>
+          <div><dt>作者</dt><dd><button class="author-link" id="workAuthor" type="button">—</button></dd></div>
           <div><dt>状态</dt><dd id="workStatus">—</dd></div>
           <div><dt>篇幅</dt><dd id="workLength">—</dd></div>
           <div><dt>评分</dt><dd id="workRating">—</dd></div>
@@ -96,7 +143,17 @@
 
         <div class="work-actions">
           <button class="pill pill--solid" id="startReading" type="button">开始阅读&nbsp; ↗</button>
-          <button class="pill" id="editThisWork" type="button">编辑这部作品</button>
+          <button class="pill" id="editThisWork" type="button" hidden>编辑这部作品</button>
+          <button class="pill pill--ghost" id="workCommentsBtn" type="button">评论&nbsp; <span id="workCommentCount">0</span></button>
+        </div>
+
+        <div class="work-social">
+          <div class="rate-row">
+            <span class="rate-row__label">我的评分</span>
+            <div class="rate-stars" id="rateStars" role="group" aria-label="为这部作品评分（1 到 10 分）"></div>
+            <span class="rate-row__value" id="rateValue">未评分</span>
+          </div>
+          <p class="rate-meta" id="rateMeta"></p>
         </div>
 
         <div class="chapter-head">
@@ -319,11 +376,167 @@
     </div>
   </div>
 
+  <!-- ============ 登录 / 注册 ============ -->
+  <div class="modal" id="authModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="modal__panel modal__panel--narrow">
+      <div class="modal__head">
+        <div>
+          <p class="section-kicker">ACCOUNT&nbsp; / &nbsp;账号</p>
+          <h2 class="modal__title" id="authTitle">登录</h2>
+        </div>
+        <button class="modal__close" type="button" data-close="authModal" aria-label="关闭">×</button>
+      </div>
+
+      <div class="auth-seg" role="group" aria-label="登录或注册">
+        <button type="button" class="is-active" data-auth-mode="login" aria-pressed="true">登录</button>
+        <button type="button" data-auth-mode="register" aria-pressed="false">注册</button>
+      </div>
+
+      <label class="field">用户名<input id="authUser" type="text" autocomplete="username" placeholder="3–32 位，中英文 / 数字 / 下划线"></label>
+      <label class="field">密码<input id="authPwd" type="password" autocomplete="current-password" placeholder="至少 6 位"></label>
+      <p class="auth-err" id="authErr" role="alert"></p>
+      <button class="pill pill--solid auth-submit" id="authSubmit" type="button">登录</button>
+      <p class="modal__note" id="authHint"></p>
+    </div>
+  </div>
+
+  <!-- ============ 账号中心 ============ -->
+  <div class="modal" id="accountModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="accountTitle">
+    <div class="modal__panel">
+      <div class="modal__head">
+        <div>
+          <p class="section-kicker">ACCOUNT&nbsp; / &nbsp;账号</p>
+          <h2 class="modal__title" id="accountTitle">账号中心</h2>
+          <p class="modal__sub" id="acctMgrSub"></p>
+        </div>
+        <button class="modal__close" type="button" data-close="accountModal" aria-label="关闭">×</button>
+      </div>
+
+      <dl class="acct-info" id="acctInfo"></dl>
+
+      <section class="acct-section" id="acctAgreementWrap">
+        <div class="acct-section__head"><span>创作者协议</span><span class="acct-badge" id="acctAgreementState">—</span></div>
+        <p class="acct-hint" id="acctAgreementHint"></p>
+        <div class="acct-actions">
+          <button class="pill" type="button" id="acctReadAgreement">阅读协议</button>
+          <button class="pill pill--solid" type="button" id="acctAcceptAgreement" hidden>同意并签署</button>
+        </div>
+      </section>
+
+      <section class="acct-section" id="acctPenWrap" hidden>
+        <div class="acct-section__head"><span>作者笔名</span></div>
+        <p class="acct-hint">笔名与作品署名绑定；改名会把你名下作品的署名一并更新。</p>
+        <div class="acct-inline">
+          <input id="acctPenInput" type="text" placeholder="设置笔名" maxlength="24" autocomplete="off">
+          <button class="pill" type="button" id="acctPenSave">保存笔名</button>
+        </div>
+        <p class="acct-err" id="acctPenErr" role="alert"></p>
+      </section>
+
+      <section class="acct-section" id="acctListWrap" hidden>
+        <div class="acct-section__head"><span>全站账号</span><span id="acctCount">0</span></div>
+        <label class="search-box search-box--mini">
+          <span class="sr-only">搜索账号</span>
+          <input id="acctSearch" type="search" placeholder="按用户名 / UID / 笔名搜索" autocomplete="off">
+        </label>
+        <div class="acct-list" id="acctList" role="list"></div>
+      </section>
+
+      <section class="acct-section" id="acctProfileWrap" hidden>
+        <div class="acct-section__head"><span>个人主页</span><span>精选 3 部</span></div>
+        <p class="acct-hint">在你的主页上展示最多 3 部作品。</p>
+        <div class="pf-pick" id="pfPick"></div>
+        <div class="acct-actions">
+          <button class="pill" type="button" id="acctViewProfile">查看我的主页</button>
+        </div>
+      </section>
+
+      <div class="acct-foot">
+        <button class="pill pill--ghost" type="button" id="acctDashBtn" hidden>修改记录</button>
+        <button class="pill pill--ghost" type="button" id="acctLogout">退出登录</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 创作者协议 ============ -->
+  <div class="modal" id="agreementModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="agreementTitle">
+    <div class="modal__panel">
+      <div class="modal__head">
+        <div>
+          <p class="section-kicker">CREATOR AGREEMENT&nbsp; / &nbsp;创作者协议</p>
+          <h2 class="modal__title" id="agreementTitle">创作者内容责任协议</h2>
+          <p class="modal__sub" id="agreementSub"></p>
+        </div>
+        <button class="modal__close" type="button" data-close="agreementModal" aria-label="关闭">×</button>
+      </div>
+      <div class="agreement-body" id="agreementBody"></div>
+      <div class="modal__foot">
+        <p class="modal__note" id="agreementErr"></p>
+        <button class="pill pill--solid" type="button" id="agreementAccept">同意并签署</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 评论 ============ -->
+  <div class="modal" id="commentModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="commentTitle">
+    <div class="modal__panel">
+      <div class="modal__head">
+        <div>
+          <p class="section-kicker">READERS&nbsp; / &nbsp;读者留言</p>
+          <h2 class="modal__title" id="commentTitle">评论</h2>
+          <p class="modal__sub" id="commentSub"></p>
+        </div>
+        <button class="modal__close" type="button" data-close="commentModal" aria-label="关闭">×</button>
+      </div>
+      <div class="comment-list" id="commentList"></div>
+      <div class="comment-form">
+        <label class="field">写点什么<textarea id="commentBody" rows="3" placeholder="登录后可以留言，最多 500 字"></textarea></label>
+        <div class="comment-form__foot">
+          <span class="acct-hint" id="commentHint"></span>
+          <button class="pill pill--solid" type="button" id="commentSend">发表</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 作者主页 ============ -->
+  <div class="modal" id="profileModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+    <div class="modal__panel">
+      <div class="modal__head">
+        <div>
+          <p class="section-kicker">AUTHOR&nbsp; / &nbsp;作者主页</p>
+          <h2 class="modal__title" id="profileTitle">作者</h2>
+          <p class="modal__sub" id="profileSub"></p>
+        </div>
+        <button class="modal__close" type="button" data-close="profileModal" aria-label="关闭">×</button>
+      </div>
+      <div class="profile-list" id="profileList"></div>
+    </div>
+  </div>
+
+  <!-- ============ 修改记录 ============ -->
+  <div class="modal" id="dashModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="dashTitle">
+    <div class="modal__panel">
+      <div class="modal__head">
+        <div>
+          <p class="section-kicker">CHANGELOG&nbsp; / &nbsp;修改记录</p>
+          <h2 class="modal__title" id="dashTitle">修改记录</h2>
+          <p class="modal__sub" id="dashSub"></p>
+        </div>
+        <button class="modal__close" type="button" data-close="dashModal" aria-label="关闭">×</button>
+      </div>
+      <div class="dash-list" id="dashList"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="sr-only" id="announcer" aria-live="polite"></div>
 
   <script src="./data/novels.js"></script>
+  <script src="./data/site.js"></script>
+  <script src="./auth.js"></script>
   <script src="./app.js"></script>
+  <script src="./account.js"></script>
   <script src="./editor.js"></script>
 </body>
 </html>

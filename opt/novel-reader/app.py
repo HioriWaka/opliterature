@@ -1970,7 +1970,7 @@ def robots_txt():
 def sitemap_xml():
     """把全部作品子页、章节子页与作者子页列给搜索引擎，子页才有被收录的可能。"""
     esc = _html.escape
-    rows = [(SITE_ORIGIN + "/", None)]
+    rows = [(SITE_ORIGIN + "/", None), (SITE_ORIGIN + "/archive/", None)]
     data = read_novel_data()
     pens = []
     for w in data.get("works", []):

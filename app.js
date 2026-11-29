@@ -1,0 +1,1171 @@
+/* =====================================================================
+   OP 文学社 · 作品档案
+   轨道式作品浏览 / 详情 / 阅读器 / 索引 / 关于 — 全部本地运行
+   ===================================================================== */
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------
+     0. 小工具
+     ------------------------------------------------------------------ */
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+  function mixHex(from, to, amount) {
+    const parse = (hex) => {
+      let h = String(hex || '').trim().replace('#', '');
+      if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+      if (!/^[0-9a-fA-F]{6}$/.test(h)) h = '888888';
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    };
+    const a = parse(from);
+    const b = parse(to);
+    const out = a.map((channel, i) => {
+      const value = Math.round(channel + (b[i] - channel) * amount);
+      return clamp(value, 0, 255).toString(16).padStart(2, '0');
+    });
+    return '#' + out.join('');
+  }
+
+  function hexToHsl(hex) {
+    let h = String(hex || '').replace('#', '');
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    if (!/^[0-9a-fA-F]{6}$/.test(h)) h = '888888';
+    const r = parseInt(h.slice(0, 2), 16) / 255;
+    const g = parseInt(h.slice(2, 4), 16) / 255;
+    const b = parseInt(h.slice(4, 6), 16) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let s = 0, hue = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) hue = ((g - b) / d + (g < b ? 6 : 0));
+      else if (max === g) hue = (b - r) / d + 2;
+      else hue = (r - g) / d + 4;
+      hue *= 60;
+    }
+    return { h: hue, s: s, l: l };
+  }
+
+  function themeFor(hex) {
+    const hsl = hexToHsl(hex);
+    const accent = {
+      h: hsl.h,
+      s: clamp(hsl.s * 0.92, 0.12, 0.46),
+      l: clamp(hsl.l * 0.42 + 0.5, 0.62, 0.82)
+    };
+    const accentHex = hslToHex(accent.h, accent.s, accent.l);
+    return {
+      bg: mixHex('#141414', hex, 0.16),
+      fg: mixHex('#d9dcd5', accentHex, 0.34),
+      muted: mixHex('#82857e', accentHex, 0.28),
+      accent: accentHex
+    };
+  }
+
+  function hslToHex(h, s, l) {
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const hp = ((h % 360) + 360) % 360 / 60;
+    const x = c * (1 - Math.abs((hp % 2) - 1));
+    let rgb = [0, 0, 0];
+    if (hp < 1) rgb = [c, x, 0];
+    else if (hp < 2) rgb = [x, c, 0];
+    else if (hp < 3) rgb = [0, c, x];
+    else if (hp < 4) rgb = [0, x, c];
+    else if (hp < 5) rgb = [x, 0, c];
+    else rgb = [c, 0, x];
+    const m = l - c / 2;
+    return '#' + rgb.map((v) => Math.round(clamp(v + m, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+  }
+
+  function fmtWords(n) {
+    if (!n) return '0';
+    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+    return String(n);
+  }
+
+  const STATUS_TEXT = { ongoing: '连载中', finished: '已完结' };
+
+  /* ------------------------------------------------------------------
+     1. 数据层：基础数据 + localStorage 覆盖
+     ------------------------------------------------------------------ */
+  const LS_META = 'op-novel.meta.v1';
+  const LS_COVER = 'op-novel.covers.v1';
+  const LS_CONTENT = 'op-novel.content.v1';
+
+  const BASE = window.OP_NOVELS || { siteName: 'OP 文学社', works: [] };
+
+  function readLS(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return parsed == null ? fallback : parsed;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function writeLS(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  const storedMeta = readLS(LS_META, null);
+  const coverStore = readLS(LS_COVER, {});
+  const contentStore = readLS(LS_CONTENT, {});
+  const scriptContent = window.OP_CONTENT || {};
+
+  function makeChapters(list) {
+    return (list || []).map((c, i) => ({
+      i: typeof c.i === 'number' ? c.i : i + 1,
+      title: c.title || ('第' + (i + 1) + '章'),
+      subtitle: c.subtitle || '',
+      chars: c.chars || 0,
+      paras: Array.isArray(c.paras) && c.paras.length ? c.paras.slice() : null
+    }));
+  }
+
+  function makeWork(raw, index, isAdded) {
+    const id = raw.id || ('work-' + index + '-' + Math.random().toString(36).slice(2, 7));
+    const chapters = makeChapters(raw.chapters);
+    return {
+      id: id,
+      index: index,
+      title: raw.title || '未命名作品',
+      author: raw.author || '佚名',
+      creator: raw.creator || '',
+      status: raw.status === 'finished' ? 'finished' : 'ongoing',
+      tags: Array.isArray(raw.tags) ? raw.tags.slice() : String(raw.meta || '').split(/[·\/]/).map((t) => t.trim()).filter(Boolean),
+      meta: raw.meta || '',
+      desc: raw.desc || '',
+      slogan: raw.slogan || '',
+      year: raw.year || '',
+      updated: raw.updated || '',
+      theme: raw.theme || '#8a8d86',
+      ratingCount: raw.ratingCount || 0,
+      ratingAvg: raw.ratingAvg || 0,
+      cover: raw.cover || '',
+      coverSrc: coverStore[id] || raw.coverSrc || raw.cover || '',
+      coverData: coverStore[id] || null,
+      isAdded: !!isAdded,
+      chapters: chapters,
+      content: Array.isArray(raw.content) ? raw.content : null,
+      contentReady: false,
+      contentDirty: false
+    };
+  }
+
+  // 优先读本地存档，否则用内置数据
+  let works;
+  if (storedMeta && Array.isArray(storedMeta.works) && storedMeta.works.length) {
+    works = storedMeta.works.map((w, i) => makeWork(w, i, w.isAdded));
+  } else {
+    works = BASE.works.map((w, i) => makeWork(w, i, false));
+  }
+
+  const state = {
+    works: works,
+    view: 'home',
+    focusIndex: 0,
+    project: 0,
+    chapter: 0,
+    readId: null,
+    slices: [],
+    currentRail: 0,
+    targetRail: 0,
+    maxRail: 0,
+    dragging: false,
+    dragMoved: false,
+    hovering: false,
+    settled: false,
+    hoverTimer: 0,
+    reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  };
+
+  const els = {};
+
+  /* ------------------------------------------------------------------
+     2. 数据辅助
+     ------------------------------------------------------------------ */
+  function workById(id) {
+    return state.works.find((w) => w.id === id) || null;
+  }
+
+  function workIndexById(id) {
+    return state.works.findIndex((w) => w.id === id);
+  }
+
+  function totalChars() {
+    let sum = 0;
+    for (const w of state.works) sum += w.chars || chapterChars(w);
+    return sum;
+  }
+
+  function totalChapters() {
+    return state.works.reduce((sum, w) => sum + w.chapters.length, 0);
+  }
+
+  function chapterChars(work) {
+    if (work.content) {
+      return work.content.reduce((sum, paras) => sum + (paras || []).join('').length, 0);
+    }
+    return work.chapters.reduce((sum, c) => sum + (c.chars || 0), 0);
+  }
+
+  function refreshChars(work) {
+    if (!work.content) return;
+    work.chapters.forEach((c, i) => {
+      const paras = work.content[i] || [];
+      c.chars = paras.join('').length;
+    });
+    work.chars = chapterChars(work);
+  }
+
+  /* 载入某部作品的正文（本地 json 脚本，file:// 也可用） */
+  function ensureContent(work) {
+    if (work.contentReady) return Promise.resolve(work.content);
+    if (Array.isArray(work.content)) {
+      work.contentReady = true;
+      refreshChars(work);
+      return Promise.resolve(work.content);
+    }
+    if (Array.isArray(contentStore[work.id])) {
+      work.content = contentStore[work.id];
+      work.contentReady = true;
+      refreshChars(work);
+      return Promise.resolve(work.content);
+    }
+    if (Array.isArray(scriptContent[work.id])) {
+      work.content = scriptContent[work.id];
+      work.contentReady = true;
+      refreshChars(work);
+      return Promise.resolve(work.content);
+    }
+    return new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = './data/content/' + work.id + '.js';
+      script.onload = () => {
+        const loaded = window.OP_CONTENT && window.OP_CONTENT[work.id];
+        if (Array.isArray(loaded)) work.content = loaded;
+        if (!Array.isArray(work.content)) work.content = [];
+        work.contentReady = true;
+        refreshChars(work);
+        resolve(work.content);
+      };
+      script.onerror = () => {
+        work.content = [];
+        work.contentReady = true;
+        resolve(work.content);
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function persist() {
+    const meta = {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      works: state.works.map((w) => ({
+        id: w.id,
+        title: w.title,
+        author: w.author,
+        creator: w.creator,
+        status: w.status,
+        tags: w.tags,
+        meta: w.meta,
+        desc: w.desc,
+        slogan: w.slogan,
+        year: w.year,
+        updated: w.updated,
+        theme: w.theme,
+        ratingCount: w.ratingCount,
+        ratingAvg: w.ratingAvg,
+        cover: w.cover,
+        isAdded: w.isAdded,
+        chapters: w.chapters.map((c) => ({ i: c.i, title: c.title, subtitle: c.subtitle, chars: c.chars }))
+      }))
+    };
+    const content = {};
+    const covers = {};
+    state.works.forEach((w) => {
+      if (Array.isArray(w.content)) content[w.id] = w.content;
+      if (w.coverData) covers[w.id] = w.coverData;
+    });
+    writeLS(LS_META, meta);
+    writeLS(LS_CONTENT, content);
+    writeLS(LS_COVER, covers);
+  }
+
+  function clearLocal() {
+    try {
+      localStorage.removeItem(LS_META);
+      localStorage.removeItem(LS_COVER);
+      localStorage.removeItem(LS_CONTENT);
+    } catch (err) { /* ignore */ }
+  }
+
+  function hasLocal() {
+    return !!readLS(LS_META, null);
+  }
+
+  /* ------------------------------------------------------------------
+     3. 主题
+     ------------------------------------------------------------------ */
+  function applyTheme(theme) {
+    const root = document.documentElement;
+    root.style.setProperty('--page-bg', theme.bg);
+    root.style.setProperty('--page-fg', theme.fg);
+    root.style.setProperty('--muted', theme.muted);
+    root.style.setProperty('--accent', theme.accent);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme.bg);
+  }
+
+  function clearTheme() {
+    const root = document.documentElement;
+    root.style.setProperty('--page-bg', '#141414');
+    root.style.setProperty('--page-fg', '#d9dcd5');
+    root.style.setProperty('--muted', '#858780');
+    root.style.setProperty('--accent', '#d9dcd5');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', '#141414');
+  }
+
+  function homeTheme(work) {
+    const t = themeFor(work.theme);
+    return {
+      bg: mixHex('#141414', t.bg, 0.42),
+      fg: mixHex('#d9dcd5', t.fg, 0.3),
+      muted: mixHex('#858780', t.muted, 0.3),
+      accent: t.accent
+    };
+  }
+
+  /* ------------------------------------------------------------------
+     4. 轨道
+     ------------------------------------------------------------------ */
+  function splitTitle(text) {
+    const t = String(text || '').replace(/\s+/g, '');
+    if (!t) return [''];
+    if (t.length <= 5) return [t];
+    const punct = '，。、；：！？）」』》〉】';
+    let cut = Math.ceil(t.length / 2);
+    if (punct.includes(t[cut])) cut += 1;
+    if (punct.includes(t[cut - 1])) cut -= 1;
+    cut = clamp(cut, 1, t.length - 1);
+    return [t.slice(0, cut), t.slice(cut)];
+  }
+
+  function buildRail() {
+    els.rail.innerHTML = '';
+    state.slices = [];
+    state.works.forEach((work, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'slice';
+      button.dataset.index = String(index);
+      button.dataset.id = work.id;
+      button.style.setProperty('--i', String(index));
+      button.setAttribute('role', 'listitem');
+      button.setAttribute('aria-label', work.title + ' · ' + work.author);
+      button.innerHTML =
+        '<span class="slice__frame"><img src="' + work.coverSrc + '" alt="" loading="lazy" draggable="false"></span>' +
+        '<span class="slice__number">' + String(index + 1).padStart(2, '0') + '</span>';
+
+      button.addEventListener('pointerenter', () => {
+        if (state.dragging) return;
+        selectWork(index, { hover: true });
+        showHoverCaption(index);
+      });
+      button.addEventListener('click', () => {
+        if (state.dragMoved) return;
+        openWork(work.id);
+      });
+      els.rail.appendChild(button);
+      state.slices.push(button);
+    });
+  }
+
+  function showHoverCaption(index) {
+    const work = state.works[index];
+    if (!work) return;
+    els.hoverNumber.textContent = String(index + 1).padStart(2, '0');
+    els.hoverTitle.textContent = work.title;
+    els.hoverCaption.classList.add('is-visible');
+    els.hoverCaption.setAttribute('aria-hidden', 'false');
+  }
+
+  function hideHoverCaption() {
+    els.hoverCaption.classList.remove('is-visible');
+    els.hoverCaption.setAttribute('aria-hidden', 'true');
+  }
+
+  function renderRailTitle(index) {
+    const work = state.works[index];
+    if (!work) return;
+    const lines = splitTitle(work.title);
+    els.railTitleIndex.textContent = String(index + 1).padStart(2, '0');
+    els.railTitleYear.textContent = work.year || '—';
+    els.railTitleCn.textContent = (work.author || '') + (work.status ? ' · ' + STATUS_TEXT[work.status] : '');
+    els.railTitleLines.innerHTML = lines
+      .map((line) => '<span class="rail-title__line"><span>' + escapeHtml(line) + '</span></span>')
+      .join('');
+    els.railTitleLines.style.setProperty('--chars', String(Math.max.apply(null, lines.map((l) => l.length).concat([1]))));
+    els.railTitle.classList.remove('is-switching');
+    void els.railTitle.offsetWidth;
+    els.railTitle.classList.add('is-switching');
+    window.clearTimeout(state.titleTimer);
+    state.titleTimer = window.setTimeout(() => els.railTitle.classList.remove('is-switching'), 1300);
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function selectWork(index, options) {
+    const opts = options || {};
+    if (!state.works.length) return;
+    const next = clamp(index, 0, state.works.length - 1);
+    if (next === state.focusIndex && !opts.force) return;
+    state.focusIndex = next;
+    state.slices.forEach((slice, i) => slice.classList.toggle('is-active', i === next));
+    renderRailTitle(next);
+    if (state.view === 'home') applyTheme(homeTheme(state.works[next]));
+    if (opts.moveRail) centerRailOn(next);
+    updateRailProgress();
+  }
+
+  function centerRailOn(index) {
+    const slice = state.slices[index];
+    if (!slice) return;
+    const sRect = slice.getBoundingClientRect();
+    const rRect = els.rail.getBoundingClientRect();
+    const center = (sRect.left - rRect.left) + sRect.width / 2;
+    const target = center - els.railShell.clientWidth / 2;
+    state.targetRail = clamp(target, 0, state.maxRail);
+  }
+
+  function sliceCenterOffset(slice) {
+    const sRect = slice.getBoundingClientRect();
+    const rRect = els.rail.getBoundingClientRect();
+    return (sRect.left - rRect.left) + sRect.width / 2;
+  }
+
+  function nearestSliceIndex() {
+    const pointer = state.currentRail + els.railShell.clientWidth / 2;
+    let best = 0;
+    let bestDistance = Infinity;
+    state.slices.forEach((slice, i) => {
+      const distance = Math.abs(sliceCenterOffset(slice) - pointer);
+      if (distance < bestDistance) { bestDistance = distance; best = i; }
+    });
+    return best;
+  }
+
+  function settleRail() {
+    if (state.hovering || state.dragging) return;
+    if (state.maxRail <= 0) { selectWork(0, { force: true }); return; }
+    const index = nearestSliceIndex();
+    if (index !== state.focusIndex) selectWork(index, { force: true });
+    const slice = state.slices[state.focusIndex];
+    if (!slice) return;
+    const offset = sliceCenterOffset(slice) - (state.currentRail + els.railShell.clientWidth / 2);
+    if (Math.abs(offset) > 2) centerRailOn(state.focusIndex);
+  }
+
+  function stepWork(direction) {
+    selectWork(clamp(state.focusIndex + direction, 0, state.works.length - 1), { force: true, moveRail: true });
+  }
+
+  function measureRail() {
+    const shellWidth = els.railShell.clientWidth;
+    const edge = Math.round(shellWidth * 0.5);
+    els.rail.style.setProperty('--rail-edge', edge + 'px');
+    state.maxRail = Math.max(0, els.rail.scrollWidth - shellWidth);
+    state.targetRail = clamp(state.targetRail, 0, state.maxRail);
+    state.currentRail = clamp(state.currentRail, 0, state.maxRail);
+  }
+
+  function updateRailProgress() {
+    const count = state.works.length;
+    const progress = state.maxRail > 0 ? state.currentRail / state.maxRail : 0;
+    els.railCounter.textContent = String(state.focusIndex + 1).padStart(2, '0') + ' / ' + String(count).padStart(2, '0');
+    const active = Math.round(progress * (els.ruler.children.length - 1));
+    Array.prototype.forEach.call(els.ruler.children, (tick, i) => tick.classList.toggle('is-active', i === active));
+  }
+
+  function tickRail() {
+    const ease = state.dragging ? 0.3 : (state.reduceMotion ? 1 : 0.1);
+    let next = state.currentRail + (state.targetRail - state.currentRail) * ease;
+    if (Math.abs(state.targetRail - next) < 0.05) next = state.targetRail;
+    state.currentRail = next;
+    els.rail.style.transform = 'translate3d(' + (-next).toFixed(2) + 'px,0,0)';
+
+    const settled = Math.abs(state.targetRail - state.currentRail) < 0.6;
+    if (settled && !state.settled) {
+      state.settled = true;
+      if (state.view === 'home') settleRail();
+    } else if (!settled) {
+      state.settled = false;
+    }
+
+    if (state.view === 'home' && state.settled && !state.dragging && !state.hovering) {
+      const slice = state.slices[state.focusIndex];
+      if (slice) {
+        const diff = sliceCenterOffset(slice) - (state.currentRail + els.railShell.clientWidth / 2);
+        if (Math.abs(diff) > 0.8) {
+          const adjusted = clamp(state.targetRail + diff, 0, state.maxRail);
+          if (Math.abs(adjusted - state.targetRail) > 0.3) {
+            state.targetRail = adjusted;
+            state.settled = false;
+          }
+        }
+      }
+    }
+
+    updateRailProgress();
+    requestAnimationFrame(tickRail);
+  }
+
+  function bindRailEvents() {
+    els.railShell.addEventListener('wheel', (event) => {
+      if (state.view !== 'home') return;
+      event.preventDefault();
+      state.targetRail = clamp(state.targetRail + event.deltaY * 0.85, 0, state.maxRail);
+    }, { passive: false });
+
+    els.railShell.addEventListener('pointerenter', () => {
+      state.hovering = true;
+      window.clearTimeout(state.hoverTimer);
+    });
+
+    els.railShell.addEventListener('pointermove', (event) => {
+      if (event.pointerType === 'touch') return;
+      els.hoverCaption.style.left = event.clientX + 'px';
+      els.hoverCaption.style.top = event.clientY + 'px';
+    });
+
+    els.railShell.addEventListener('pointerleave', () => {
+      state.hovering = false;
+      hideHoverCaption();
+      window.clearTimeout(state.hoverTimer);
+      state.hoverTimer = window.setTimeout(() => {
+        if (state.hovering || state.view !== 'home') return;
+        selectWork(nearestSliceIndex(), { force: true });
+      }, 140);
+    });
+
+    let startX = 0;
+    let startRail = 0;
+    let pointerId = null;
+
+    els.railShell.addEventListener('pointerdown', (event) => {
+      if (state.view !== 'home' || event.button !== 0) return;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startRail = state.targetRail;
+      state.dragMoved = false;
+      state.dragging = true;
+      els.railShell.classList.add('is-dragging');
+    });
+
+    els.railShell.addEventListener('pointermove', (event) => {
+      if (!state.dragging || event.pointerId !== pointerId) return;
+      const dx = event.clientX - startX;
+      if (Math.abs(dx) > 7) state.dragMoved = true;
+      state.targetRail = clamp(startRail - dx * 1.15, 0, state.maxRail);
+    });
+
+    const finishDrag = (event) => {
+      if (!state.dragging) return;
+      if (pointerId !== null && event && event.pointerId !== pointerId) return;
+      state.dragging = false;
+      pointerId = null;
+      els.railShell.classList.remove('is-dragging');
+    };
+    els.railShell.addEventListener('pointerup', finishDrag);
+    els.railShell.addEventListener('pointercancel', finishDrag);
+    els.railShell.addEventListener('pointerleave', finishDrag);
+
+    window.addEventListener('resize', () => {
+      measureRail();
+      centerRailOn(state.focusIndex);
+      state.currentRail = state.targetRail;
+    });
+
+    els.rail.addEventListener('transitionend', (event) => {
+      if (event.propertyName !== 'flex-basis') return;
+      measureRail();
+      if (state.view === 'home' && !state.dragging) {
+        window.setTimeout(() => centerRailOn(state.focusIndex), 40);
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     5. 首页
+     ------------------------------------------------------------------ */
+  function initHome() {
+    buildRail();
+    measureRail();
+    selectWork(0, { force: true });
+    centerRailOn(0);
+    state.currentRail = state.targetRail;
+    state.settled = false;
+    requestAnimationFrame(() => {
+      measureRail();
+      centerRailOn(state.focusIndex);
+      state.currentRail = state.targetRail;
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     6. 作品详情
+     ------------------------------------------------------------------ */
+  function renderChapterList(work) {
+    els.chapterCount.textContent = String(work.chapters.length).padStart(2, '0') + ' 章';
+    els.chapterList.innerHTML = '';
+    work.chapters.forEach((chapter, i) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'chapter-row';
+      row.setAttribute('role', 'listitem');
+      row.innerHTML =
+        '<span class="chapter-row__no">' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span class="chapter-row__title">' + escapeHtml(chapter.title) +
+        (chapter.subtitle ? '<span class="chapter-row__sub">' + escapeHtml(chapter.subtitle) + '</span>' : '') + '</span>' +
+        '<span class="chapter-row__len">' + fmtWords(chapter.chars) + ' 字</span>';
+      row.addEventListener('click', () => openRead(work.id, i));
+      els.chapterList.appendChild(row);
+    });
+  }
+
+  function showWork(work) {
+    state.project = workIndexById(work.id);
+    if (state.project >= 0) selectWork(state.project, { force: true });
+    applyTheme(themeFor(work.theme));
+
+    const lines = splitTitle(work.title);
+    els.workTitle.innerHTML = lines.map((line) => '<span>' + escapeHtml(line) + '</span>').join('');
+    els.workTitle.style.setProperty('--chars', String(Math.max.apply(null, lines.map((l) => l.length).concat([1]))));
+
+    els.workCover.src = work.coverSrc;
+    els.workCover.alt = work.title + ' 封面';
+    els.workAuthor.textContent = work.author;
+    els.workStatus.textContent = STATUS_TEXT[work.status] || '';
+    els.workLength.textContent = String(work.chapters.length).padStart(2, '0') + ' 章 · ' + fmtWords(work.chars || chapterChars(work)) + '字';
+    els.workRating.textContent = work.ratingCount ? (work.ratingAvg + ' / 10 · ' + work.ratingCount + ' 人') : '暂无评分';
+    els.workTags.textContent = (work.tags || []).join(' · ') || work.meta || '';
+    els.workDesc.textContent = work.desc || '';
+    els.workSlogan.textContent = work.slogan ? '「' + work.slogan.replace(/^「|」$/g, '') + '」' : '';
+    els.workSlogan.hidden = !work.slogan;
+    els.sideNumber.textContent = String(state.project + 1).padStart(2, '0');
+    renderChapterList(work);
+
+    els.workView.classList.remove('is-changing');
+    void els.workView.offsetWidth;
+    els.workView.classList.add('is-changing');
+
+    document.title = work.title + ' — OP 文学社';
+    announce(work.title + '，' + work.author + '，' + (STATUS_TEXT[work.status] || '') + '，' + work.chapters.length + ' 章');
+  }
+
+  /* ------------------------------------------------------------------
+     7. 阅读器
+     ------------------------------------------------------------------ */
+  async function openRead(id, chapterIndex) {
+    const work = workById(id);
+    if (!work) return;
+    state.readId = id;
+    state.chapter = clamp(chapterIndex || 0, 0, Math.max(0, work.chapters.length - 1));
+    navigate('#read/' + encodeURIComponent(id) + '/' + state.chapter);
+  }
+
+  async function renderRead() {
+    const work = workById(state.readId);
+    if (!work) { navigate('#'); return; }
+    setView('read');
+    applyTheme(themeFor(work.theme));
+
+    els.readCrumb.textContent = work.title;
+    els.readKicker.textContent = 'CHAPTER ' + String(state.chapter + 1).padStart(2, '0') + ' / ' + String(work.chapters.length).padStart(2, '0');
+    els.readChapterTitle.textContent = '正在载入…';
+    els.readChapterSub.textContent = '';
+    els.readBody.innerHTML = '';
+    els.readPos.textContent = String(state.chapter + 1).padStart(2, '0') + ' / ' + String(work.chapters.length).padStart(2, '0');
+    els.readPrev.disabled = state.chapter <= 0;
+    els.readNext.disabled = state.chapter >= work.chapters.length - 1;
+    els.readView.scrollTop = 0;
+    updateReadProgress();
+
+    await ensureContent(work);
+    if (state.view !== 'read' || state.readId !== work.id) return;
+
+    const chapter = work.chapters[state.chapter];
+    const paras = (work.content && work.content[state.chapter]) || [];
+    els.readChapterTitle.textContent = chapter ? chapter.title : '';
+    els.readChapterSub.textContent = chapter && chapter.subtitle ? chapter.subtitle : '';
+    els.readBody.innerHTML = paras.map((p) => '<p>' + escapeHtml(p) + '</p>').join('') ||
+      '<p class="is-plain">这一章还没有正文</p>';
+    document.title = (chapter ? chapter.title : work.title) + ' · ' + work.title;
+    announce('第 ' + (state.chapter + 1) + ' 章，' + (chapter ? chapter.title : ''));
+  }
+
+  function updateReadProgress() {
+    const el = els.readView;
+    const max = el.scrollHeight - el.clientHeight;
+    const ratio = max > 0 ? clamp(el.scrollTop / max, 0, 1) : 0;
+    els.readProgressBar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+  }
+
+  function stepChapter(delta) {
+    const work = workById(state.readId);
+    if (!work) return;
+    const next = state.chapter + delta;
+    if (next < 0 || next >= work.chapters.length) return;
+    state.chapter = next;
+    navigate('#read/' + encodeURIComponent(work.id) + '/' + next);
+  }
+
+  function buildToc() {
+    const work = workById(state.readId);
+    if (!work) return;
+    els.tocWorkTitle.textContent = work.title + ' · 目录';
+    els.tocList.innerHTML = '';
+    work.chapters.forEach((chapter, i) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'chapter-row' + (i === state.chapter ? ' is-current' : '');
+      row.innerHTML =
+        '<span class="chapter-row__no">' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span class="chapter-row__title">' + escapeHtml(chapter.title) +
+        (chapter.subtitle ? '<span class="chapter-row__sub">' + escapeHtml(chapter.subtitle) + '</span>' : '') + '</span>' +
+        '<span class="chapter-row__len">' + fmtWords(chapter.chars) + '</span>';
+      row.addEventListener('click', () => {
+        closeToc();
+        state.chapter = i;
+        navigate('#read/' + encodeURIComponent(work.id) + '/' + i);
+      });
+      els.tocList.appendChild(row);
+    });
+  }
+
+  function openToc() {
+    buildToc();
+    els.tocDrawer.classList.add('is-open');
+    els.tocDrawer.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeToc() {
+    els.tocDrawer.classList.remove('is-open');
+    els.tocDrawer.setAttribute('aria-hidden', 'true');
+  }
+
+  /* ------------------------------------------------------------------
+     8. 索引
+     ------------------------------------------------------------------ */
+  let indexFilter = 'all';
+  let indexQuery = '';
+
+  function isShort(work) {
+    return work.chapters.length <= 1 || (work.chars || chapterChars(work)) < 6000;
+  }
+
+  function buildIndex() {
+    els.workGrid.innerHTML = '';
+    state.works.forEach((work, i) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'work-card';
+      card.dataset.index = String(i);
+      card.dataset.filter = work.status;
+      card.dataset.short = isShort(work) ? '1' : '0';
+      card.dataset.search = [work.title, work.author, (work.tags || []).join(' '), work.desc, work.meta].join(' ').toLowerCase();
+      card.innerHTML =
+        '<span class="work-card__image"><img src="' + work.coverSrc + '" alt="" loading="lazy"></span>' +
+        '<span class="work-card__meta">' +
+        '<span>' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span class="work-card__name">' + escapeHtml(work.title) + '<em>' + escapeHtml(work.author) + '</em></span>' +
+        '<span>' + (STATUS_TEXT[work.status] || '') + '</span>' +
+        '</span>';
+      card.addEventListener('click', () => openWork(work.id));
+      els.workGrid.appendChild(card);
+    });
+    updateFilterCounts();
+    applyIndexFilter();
+  }
+
+  function updateFilterCounts() {
+    const counts = { all: state.works.length, ongoing: 0, finished: 0, short: 0 };
+    state.works.forEach((work) => {
+      if (work.status === 'ongoing') counts.ongoing += 1;
+      if (work.status === 'finished') counts.finished += 1;
+      if (isShort(work)) counts.short += 1;
+    });
+    Array.prototype.forEach.call(els.filters.children, (button) => {
+      const key = button.dataset.filter;
+      const badge = button.querySelector('span');
+      if (badge) badge.textContent = String(counts[key] || 0).padStart(2, '0');
+    });
+  }
+
+  function applyIndexFilter() {
+    let visible = 0;
+    Array.prototype.forEach.call(els.workGrid.children, (card) => {
+      const matchesFilter =
+        indexFilter === 'all' ||
+        (indexFilter === 'short' && card.dataset.short === '1') ||
+        card.dataset.filter === indexFilter;
+      const matchesQuery = !indexQuery || card.dataset.search.indexOf(indexQuery) !== -1;
+      const show = matchesFilter && matchesQuery;
+      card.classList.toggle('is-filtered', !show);
+      if (show) visible += 1;
+    });
+    els.visibleCount.textContent = String(visible);
+    els.indexEmpty.hidden = visible !== 0;
+  }
+
+  /* ------------------------------------------------------------------
+     9. 关于
+     ------------------------------------------------------------------ */
+  function fillAbout() {
+    const works = state.works;
+    const chapters = totalChapters();
+    const words = totalChars();
+    els.aboutWorkCount.textContent = String(works.length);
+    els.aboutChapterCount.textContent = String(chapters);
+    els.aboutStatWorks.textContent = String(works.length);
+    els.aboutStatChapters.textContent = String(chapters);
+    els.aboutStatWords.textContent = fmtWords(words);
+    els.footerStats.textContent = works.length + ' 部作品 · ' + chapters + ' 章 · ' + fmtWords(words) + '字';
+    const picks = [0, 1, 2].map((n) => works[(n * 5 + 1) % works.length]).filter(Boolean);
+    const imgs = [els.aboutCollage1, els.aboutCollage2, els.aboutCollage3];
+    imgs.forEach((img, i) => {
+      const work = picks[i] || works[i];
+      if (work) { img.src = work.coverSrc; img.alt = work.title; }
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     10. 视图与路由
+     ------------------------------------------------------------------ */
+  const VIEWS = {
+    home: 'homeView',
+    work: 'workView',
+    read: 'readView',
+    about: 'aboutView',
+    index: 'indexView',
+    edit: 'editView'
+  };
+
+  function setView(view) {
+    state.view = view;
+    document.body.dataset.view = view;
+    Object.keys(VIEWS).forEach((key) => {
+      const el = $(VIEWS[key]);
+      if (el) el.setAttribute('aria-hidden', key === view ? 'false' : 'true');
+    });
+    els.centerNavLabel.textContent = view === 'work' || view === 'read' ? '作品' : (view === 'index' ? '索引' : '首页');
+    els.aboutLink.textContent = view === 'about' ? '关闭' : '关于';
+    if (view === 'about' || view === 'index' || view === 'edit') clearTheme();
+    if (view !== 'read') closeToc();
+    if (view === 'edit' && window.OPEditor && typeof window.OPEditor.open === 'function') window.OPEditor.open();
+  }
+
+  function announce(text) {
+    if (els.announcer) els.announcer.textContent = text;
+  }
+
+  function navigate(hash) {
+    const target = hash || '#';
+    if (location.hash === target || (target === '#' && (!location.hash || location.hash === '#'))) {
+      handleRoute();
+    } else {
+      location.hash = target;
+    }
+  }
+
+  function handleRoute() {
+    const hash = location.hash || '';
+    if (hash.indexOf('#work/') === 0) {
+      const id = decodeURIComponent(hash.slice(6));
+      const work = workById(id);
+      if (work) { setView('work'); showWork(work); return; }
+      navigate('#');
+      return;
+    }
+    if (hash.indexOf('#read/') === 0) {
+      const parts = hash.slice(6).split('/');
+      const id = decodeURIComponent(parts[0] || '');
+      const chapter = parseInt(parts[1], 10);
+      const work = workById(id);
+      if (work) {
+        state.readId = id;
+        state.chapter = clamp(isNaN(chapter) ? 0 : chapter, 0, Math.max(0, work.chapters.length - 1));
+        renderRead();
+        return;
+      }
+      navigate('#');
+      return;
+    }
+    if (hash === '#about') { setView('about'); document.title = '关于 — OP 文学社'; return; }
+    if (hash === '#index') { setView('index'); document.title = '作品索引 — OP 文学社'; return; }
+    if (hash === '#edit') { setView('edit'); document.title = '编辑 — OP 文学社'; return; }
+
+    setView('home');
+    applyTheme(homeTheme(state.works[state.focusIndex]));
+    document.title = 'OP 文学社 · 作品档案';
+    state.settled = false;
+    requestAnimationFrame(() => {
+      measureRail();
+      centerRailOn(state.focusIndex);
+    });
+  }
+
+  function openWork(id) {
+    navigate('#work/' + encodeURIComponent(id));
+  }
+
+  function goHome() {
+    navigate('#');
+  }
+
+  /* ------------------------------------------------------------------
+     11. 杂项交互
+     ------------------------------------------------------------------ */
+  function toast(message) {
+    els.toast.textContent = message;
+    els.toast.classList.add('is-visible');
+    window.clearTimeout(state.toastTimer);
+    state.toastTimer = window.setTimeout(() => els.toast.classList.remove('is-visible'), 2200);
+  }
+
+  function bindGlobalEvents() {
+    document.addEventListener('click', (event) => {
+      const trigger = event.target.closest('[data-action]');
+      if (!trigger) return;
+      const action = trigger.dataset.action;
+      if (action === 'home') goHome();
+      else if (action === 'about') navigate(location.hash === '#about' ? '#' : '#about');
+      else if (action === 'index') navigate('#index');
+      else if (action === 'edit') navigate('#edit');
+      else if (action === 'random') {
+        const index = Math.floor(Math.random() * state.works.length);
+        selectWork(index, { force: true, moveRail: true });
+        openWork(state.works[index].id);
+      } else if (action === 'reset') {
+        state.focusIndex = 0;
+        selectWork(0, { force: true, moveRail: true });
+        navigate('#');
+        measureRail();
+        state.targetRail = 0;
+        state.currentRail = 0;
+        state.settled = false;
+      }
+    });
+
+    window.addEventListener('hashchange', handleRoute);
+
+    document.addEventListener('keydown', (event) => {
+      const tag = (event.target && event.target.tagName) || '';
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (event.key === 'Escape') {
+        if (els.tocDrawer.classList.contains('is-open')) { closeToc(); return; }
+        if (state.view === 'read') { navigate('#work/' + encodeURIComponent(state.readId)); return; }
+        if (state.view === 'about' || state.view === 'index' || state.view === 'edit') { navigate('#'); return; }
+        return;
+      }
+      if (typing) return;
+
+      if (state.view === 'home') {
+        if (event.key === 'ArrowRight') { event.preventDefault(); stepWork(1); }
+        else if (event.key === 'ArrowLeft') { event.preventDefault(); stepWork(-1); }
+        else if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openWork(state.works[state.focusIndex].id);
+        }
+      } else if (state.view === 'read') {
+        if (event.key === 'ArrowRight') { event.preventDefault(); stepChapter(1); }
+        else if (event.key === 'ArrowLeft') { event.preventDefault(); stepChapter(-1); }
+      } else if (state.view === 'work') {
+        if (event.key === 'ArrowRight') { event.preventDefault(); stepWork(1); showWork(state.works[state.focusIndex]); }
+        else if (event.key === 'ArrowLeft') { event.preventDefault(); stepWork(-1); showWork(state.works[state.focusIndex]); }
+        else if (event.key === 'Enter') { event.preventDefault(); openRead(state.works[state.project].id, 0); }
+      }
+    });
+
+    els.startReading.addEventListener('click', () => {
+      const work = state.works[state.project];
+      if (work) openRead(work.id, 0);
+    });
+    els.editThisWork.addEventListener('click', () => {
+      const work = state.works[state.project];
+      if (work) { state.editFocusId = work.id; navigate('#edit'); }
+    });
+    els.readBack.addEventListener('click', () => navigate('#work/' + encodeURIComponent(state.readId)));
+    els.readPrev.addEventListener('click', () => stepChapter(-1));
+    els.readNext.addEventListener('click', () => stepChapter(1));
+    els.readTocBtn.addEventListener('click', openToc);
+    els.tocClose.addEventListener('click', closeToc);
+    els.tocDrawer.addEventListener('click', (event) => { if (event.target === els.tocDrawer) closeToc(); });
+    els.readView.addEventListener('scroll', updateReadProgress, { passive: true });
+
+    Array.prototype.forEach.call(els.filters.children, (button) => {
+      button.addEventListener('click', () => {
+        indexFilter = button.dataset.filter;
+        Array.prototype.forEach.call(els.filters.children, (other) => {
+          const active = other === button;
+          other.classList.toggle('is-active', active);
+          other.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        applyIndexFilter();
+      });
+    });
+
+    els.indexSearch.addEventListener('input', () => {
+      indexQuery = els.indexSearch.value.trim().toLowerCase();
+      applyIndexFilter();
+    });
+
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => { measureRail(); }, 150);
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     12. 加载动画
+     ------------------------------------------------------------------ */
+  function runLoader() {
+    const duration = state.reduceMotion ? 120 : 1150;
+    const start = performance.now();
+    function frame(now) {
+      const raw = clamp((now - start) / duration, 0, 1);
+      const eased = 1 - Math.pow(1 - raw, 3);
+      els.loaderBar.style.transform = 'scaleX(' + eased.toFixed(4) + ')';
+      els.loaderCount.textContent = String(Math.round(eased * 100)).padStart(3, '0');
+      if (raw < 1) {
+        requestAnimationFrame(frame);
+      } else {
+        els.loader.classList.add('is-finished');
+        document.body.classList.add('is-ready');
+        setTimeout(() => { els.loader.setAttribute('aria-hidden', 'true'); }, 800);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ------------------------------------------------------------------
+     13. 启动
+     ------------------------------------------------------------------ */
+  function collectElements() {
+    [
+      'loader', 'loaderBar', 'loaderCount', 'ruler', 'railShell', 'rail', 'projectRail',
+      'railTitle', 'railTitleIndex', 'railTitleYear', 'railTitleLines', 'railTitleCn',
+      'hoverCaption', 'hoverNumber', 'hoverTitle', 'railCounter', 'workView', 'workTitle',
+      'workHero', 'workCover', 'workAuthor', 'workStatus', 'workLength', 'workRating',
+      'workTags', 'workDesc', 'workSlogan', 'chapterCount', 'chapterList', 'sideNumber',
+      'startReading', 'editThisWork', 'readView', 'readProgressBar', 'readBack', 'readCrumb',
+      'readTocBtn', 'readKicker', 'readChapterTitle', 'readChapterSub', 'readBody',
+      'readPrev', 'readNext', 'readPos', 'workGrid', 'visibleCount', 'indexEmpty',
+      'indexSearch', 'aboutWorkCount', 'aboutChapterCount', 'aboutStatWorks',
+      'aboutStatChapters', 'aboutStatWords', 'footerStats', 'aboutCollage1',
+      'aboutCollage2', 'aboutCollage3', 'centerNavLabel', 'aboutLink', 'tocDrawer',
+      'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer'
+    ].forEach((id) => { els[id] = $(id); });
+
+    els.rail = $('projectRail');
+    els.filters = document.querySelector('.filters');
+  }
+
+  function boot() {
+    collectElements();
+
+    // 顶部刻度
+    for (let i = 0; i < 35; i += 1) {
+      const span = document.createElement('span');
+      els.ruler.appendChild(span);
+    }
+
+    buildRail();
+    bindRailEvents();
+    bindGlobalEvents();
+    fillAbout();
+    buildIndex();
+
+    // 首次进入：定位到当前作品
+    const firstIndex = state.readId ? workIndexById(state.readId) : 0;
+    selectWork(clamp(firstIndex, 0, Math.max(0, state.works.length - 1)), { force: true });
+    measureRail();
+    centerRailOn(state.focusIndex);
+    state.currentRail = state.targetRail;
+
+    handleRoute();
+    updateRailProgress();
+    requestAnimationFrame(tickRail);
+
+    runLoader();
+
+    window.addEventListener('load', () => {
+      measureRail();
+      if (state.view === 'home') { centerRailOn(state.focusIndex); state.currentRail = state.targetRail; }
+    });
+
+    // 图片加载完成后重新量一次
+    window.setTimeout(() => {
+      measureRail();
+      if (state.view === 'home') { centerRailOn(state.focusIndex); state.currentRail = state.targetRail; }
+    }, 400);
+  }
+
+  /* 对外 API —— 给编辑器 */
+  window.OP = {
+    state: state,
+    get works() { return state.works; },
+    workById: workById,
+    workIndexById: workIndexById,
+    ensureContent: ensureContent,
+    refreshChars: refreshChars,
+    persist: persist,
+    clearLocal: clearLocal,
+    hasLocal: hasLocal,
+    toast: toast,
+    themeFor: themeFor,
+    escapeHtml: escapeHtml,
+    refreshAll: function () {
+      buildRail();
+      measureRail();
+      selectWork(clamp(state.focusIndex, 0, state.works.length - 1), { force: true });
+      centerRailOn(state.focusIndex);
+      state.currentRail = state.targetRail;
+      fillAbout();
+      buildIndex();
+      if (state.view === 'work' && state.works[state.project]) showWork(state.works[state.project]);
+    },
+    rebuildRail: function () {
+      buildRail();
+      measureRail();
+      selectWork(clamp(state.focusIndex, 0, state.works.length - 1), { force: true });
+      centerRailOn(state.focusIndex);
+      state.currentRail = state.targetRail;
+    },
+    rebuildIndex: buildIndex,
+    fillAbout: fillAbout,
+    showWork: showWork,
+    getView: function () { return state.view; }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

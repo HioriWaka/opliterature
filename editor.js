@@ -1,0 +1,521 @@
+/* =====================================================================
+   OP 文学社 · 本地编辑器
+   所有改动只写入 localStorage；可导出 JSON 带走。
+   ===================================================================== */
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const OP = () => window.OP;
+
+  const PLACEHOLDER_COVER =
+    'data:image/svg+xml;charset=utf-8,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">' +
+        '<rect width="600" height="800" fill="#2a2c28"/>' +
+        '<text x="300" y="410" text-anchor="middle" font-family="serif" font-size="42" fill="#8d9188">新作品</text>' +
+      '</svg>'
+    );
+
+  const ed = {
+    workId: null,
+    chapterIndex: 0,
+    dirty: false,
+    ready: false,
+    els: {}
+  };
+
+  /* ---------------- 工具 ---------------- */
+  function charCount(text) {
+    return String(text || '').replace(/\s/g, '').length;
+  }
+
+  function fmt(n) {
+    if (!n) return '0';
+    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+    return String(n);
+  }
+
+  function markDirty(message) {
+    ed.dirty = true;
+    if (ed.els.dirty) ed.els.dirty.textContent = message || '有未保存的改动';
+  }
+
+  function clearDirty() {
+    ed.dirty = false;
+    if (ed.els.dirty) ed.els.dirty.textContent = '已保存到本地';
+  }
+
+  function toast(message) {
+    if (OP() && OP().toast) OP().toast(message);
+  }
+
+  function currentWork() {
+    const state = OP().state;
+    return state.works.find((w) => w.id === ed.workId) || null;
+  }
+
+  /* ---------------- 列表 ---------------- */
+  function renderWorkList() {
+    const works = OP().state.works;
+    const list = ed.els.workList;
+    list.innerHTML = '';
+    ed.els.workCount.textContent = String(works.length);
+    works.forEach((work) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'edit-work-item' + (work.id === ed.workId ? ' is-active' : '');
+      item.setAttribute('role', 'listitem');
+      item.innerHTML =
+        '<img src="' + work.coverSrc + '" alt="" loading="lazy">' +
+        '<span class="edit-work-item__text">' +
+        '<span class="edit-work-item__title">' + OP().escapeHtml(work.title) + '</span>' +
+        '<span class="edit-work-item__sub">' + OP().escapeHtml(work.author) + ' · ' + work.chapters.length + ' 章</span>' +
+        '</span>' +
+        (work.isAdded ? '<span class="edit-work-item__badge">新</span>' : '');
+      item.addEventListener('click', () => selectWork(work.id));
+      list.appendChild(item);
+    });
+  }
+
+  /* ---------------- 选择作品 ---------------- */
+  async function selectWork(id) {
+    ed.workId = id;
+    ed.chapterIndex = 0;
+    renderWorkList();
+    const work = currentWork();
+    if (!work) return;
+    ed.els.empty.hidden = true;
+    ed.els.pane.hidden = false;
+    ed.els.workTitle.textContent = work.title;
+    ed.els.fTitle.value = work.title;
+    ed.els.fAuthor.value = work.author;
+    ed.els.fStatus.value = work.status;
+    ed.els.fTags.value = (work.tags || []).join(' · ');
+    ed.els.fDesc.value = work.desc || '';
+    ed.els.fSlogan.value = work.slogan || '';
+    ed.els.coverPreview.src = work.coverSrc;
+    ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
+    renderChapterListEditor();
+    await selectChapter(0, true);
+    clearDirty();
+  }
+
+  function renderChapterListEditor() {
+    const work = currentWork();
+    const list = ed.els.chapterListEditor;
+    list.innerHTML = '';
+    if (!work) return;
+    work.chapters.forEach((chapter, i) => {
+      const item = document.createElement('div');
+      item.className = 'edit-chapter-item' + (i === ed.chapterIndex ? ' is-active' : '');
+      item.innerHTML =
+        '<span class="edit-chapter-item__no">' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span><span class="edit-chapter-item__title">' + OP().escapeHtml(chapter.title) + '</span>' +
+        (chapter.subtitle ? '<span class="edit-chapter-item__sub">' + OP().escapeHtml(chapter.subtitle) + '</span>' : '') + '</span>' +
+        '<span class="edit-chapter-item__len">' + fmt(chapter.chars) + '</span>' +
+        '<span class="edit-chapter-actions"><button class="mini" type="button" data-chapter="' + i + '">编辑</button></span>';
+      item.querySelector('[data-chapter]').addEventListener('click', () => selectChapter(i));
+      list.appendChild(item);
+    });
+  }
+
+  async function selectChapter(index, silent) {
+    const work = currentWork();
+    if (!work) return;
+    ed.chapterIndex = index;
+    renderChapterListEditor();
+    if (!silent) ed.els.chapterEditor.hidden = false;
+    ed.els.chapterEditor.hidden = false;
+    const chapter = work.chapters[index];
+    if (!chapter) {
+      ed.els.cTitle.value = '';
+      ed.els.cSub.value = '';
+      ed.els.cBody.value = '';
+      ed.els.cStat.textContent = '0 段 · 0 字';
+      return;
+    }
+    ed.els.chapterEditorLabel.textContent = '编辑第 ' + (index + 1) + ' 章';
+    ed.els.cTitle.value = chapter.title;
+    ed.els.cSub.value = chapter.subtitle || '';
+    ed.els.cBody.value = '';
+    ed.els.cStat.textContent = '载入中……';
+    await OP().ensureContent(work);
+    const paras = (work.content && work.content[index]) || [];
+    ed.els.cBody.value = paras.join('\n');
+    updateChapterStat();
+    if (!silent) clearDirty();
+  }
+
+  function updateChapterStat() {
+    const text = ed.els.cBody.value;
+    const paras = text.split('\n').map((s) => s.trim()).filter(Boolean);
+    ed.els.cStat.textContent = paras.length + ' 段 · ' + charCount(text) + ' 字';
+  }
+
+  /* ---------------- 保存 ---------------- */
+  function saveMeta() {
+    const work = currentWork();
+    if (!work) return;
+    const title = ed.els.fTitle.value.trim() || '未命名作品';
+    work.title = title;
+    work.author = ed.els.fAuthor.value.trim() || '佚名';
+    work.status = ed.els.fStatus.value === 'finished' ? 'finished' : 'ongoing';
+    const tagsRaw = ed.els.fTags.value.trim();
+    work.tags = tagsRaw ? tagsRaw.split(/[·,，\/]/).map((t) => t.trim()).filter(Boolean) : [];
+    work.meta = work.tags.join(' · ');
+    work.desc = ed.els.fDesc.value.trim();
+    work.slogan = ed.els.fSlogan.value.trim();
+    work.updated = new Date().toISOString().slice(0, 10);
+    OP().persist();
+    OP().refreshAll();
+    ed.els.workTitle.textContent = work.title;
+    ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
+    clearDirty();
+    toast('作品信息已保存');
+  }
+
+  async function saveChapter() {
+    const work = currentWork();
+    if (!work) return;
+    await OP().ensureContent(work);
+    const index = ed.chapterIndex;
+    if (!work.chapters[index]) return;
+    const paras = ed.els.cBody.value.split('\n').map((s) => s.trim()).filter(Boolean);
+    work.content[index] = paras;
+    work.chapters[index].title = ed.els.cTitle.value.trim() || ('第' + (index + 1) + '章');
+    work.chapters[index].subtitle = ed.els.cSub.value.trim();
+    work.chapters[index].chars = paras.join('').length;
+    OP().refreshChars(work);
+    work.contentReady = true;
+    OP().persist();
+    OP().refreshAll();
+    renderChapterListEditor();
+    ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
+    clearDirty();
+    toast('第 ' + (index + 1) + ' 章已保存');
+  }
+
+  async function addChapter() {
+    const work = currentWork();
+    if (!work) return;
+    await OP().ensureContent(work);
+    const index = work.chapters.length;
+    work.chapters.push({ i: index + 1, title: '第' + (index + 1) + '章', subtitle: '', chars: 0, paras: null });
+    work.content[index] = [''];
+    work.contentReady = true;
+    OP().persist();
+    renderChapterListEditor();
+    await selectChapter(index);
+    ed.els.cBody.focus();
+    toast('已新建一章，记得保存正文');
+  }
+
+  async function deleteChapter() {
+    const work = currentWork();
+    if (!work) return;
+    if (work.chapters.length <= 1) { toast('至少保留一章'); return; }
+    const index = ed.chapterIndex;
+    if (!window.confirm('确定删除第 ' + (index + 1) + ' 章？此操作不可撤销。')) return;
+    await OP().ensureContent(work);
+    work.chapters.splice(index, 1);
+    work.content.splice(index, 1);
+    work.chapters.forEach((c, i) => { c.i = i + 1; });
+    OP().refreshChars(work);
+    OP().persist();
+    OP().refreshAll();
+    renderChapterListEditor();
+    await selectChapter(Math.min(index, work.chapters.length - 1));
+    toast('章节已删除');
+  }
+
+  function addWork() {
+    const works = OP().state.works;
+    const id = 'local-' + Date.now().toString(36);
+    const work = {
+      id: id,
+      index: works.length,
+      title: '新作品',
+      author: '佚名',
+      creator: '',
+      status: 'ongoing',
+      tags: ['原创'],
+      meta: '原创',
+      desc: '',
+      slogan: '',
+      year: String(new Date().getFullYear()),
+      updated: new Date().toISOString().slice(0, 10),
+      theme: '#8a8d86',
+      ratingCount: 0,
+      ratingAvg: 0,
+      cover: PLACEHOLDER_COVER,
+      coverSrc: PLACEHOLDER_COVER,
+      coverData: null,
+      isAdded: true,
+      chapters: [{ i: 1, title: '第一章', subtitle: '', chars: 0, paras: null }],
+      content: [['']],
+      contentReady: true,
+      contentDirty: true
+    };
+    works.push(work);
+    OP().persist();
+    OP().refreshAll();
+    selectWork(id);
+    toast('已新建作品，可在左侧找到它');
+  }
+
+  function deleteWork() {
+    const work = currentWork();
+    if (!work) return;
+    if (!window.confirm('确定删除《' + work.title + '》？此操作不可撤销。')) return;
+    const works = OP().state.works;
+    const index = OP().workIndexById(work.id);
+    if (index < 0) return;
+    works.splice(index, 1);
+    OP().persist();
+    OP().refreshAll();
+    ed.workId = null;
+    ed.els.pane.hidden = true;
+    ed.els.empty.hidden = false;
+    renderWorkList();
+    toast('作品已删除');
+  }
+
+  /* ---------------- 封面 ---------------- */
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 1000;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const width = Math.max(1, Math.round(img.width * scale));
+          const height = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.onerror = reject;
+        img.src = reader.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function pickCover(file) {
+    const work = currentWork();
+    if (!work || !file) return;
+    try {
+      const dataUrl = await compressImage(file);
+      work.coverData = dataUrl;
+      work.coverSrc = dataUrl;
+      ed.els.coverPreview.src = dataUrl;
+      OP().persist();
+      OP().refreshAll();
+      renderWorkList();
+      markDirty('封面已更新（已保存）');
+      toast('封面已更换');
+    } catch (err) {
+      toast('图片读取失败，请换一张');
+    }
+  }
+
+  function clearCover() {
+    const work = currentWork();
+    if (!work) return;
+    work.coverData = null;
+    work.coverSrc = work.cover;
+    ed.els.coverPreview.src = work.coverSrc;
+    OP().persist();
+    OP().refreshAll();
+    renderWorkList();
+    toast('已恢复原封面');
+  }
+
+  /* ---------------- 导出 / 导入 ---------------- */
+  function exportJson() {
+    const works = OP().state.works;
+    const payload = {
+      siteName: 'OP 文学社',
+      exportedAt: new Date().toISOString(),
+      works: works.map((w) => ({
+        id: w.id,
+        title: w.title,
+        author: w.author,
+        creator: w.creator,
+        status: w.status,
+        tags: w.tags,
+        meta: w.meta,
+        desc: w.desc,
+        slogan: w.slogan,
+        year: w.year,
+        updated: w.updated,
+        theme: w.theme,
+        ratingCount: w.ratingCount,
+        ratingAvg: w.ratingAvg,
+        cover: w.cover,
+        isAdded: w.isAdded,
+        chapters: w.chapters.map((c) => ({ i: c.i, title: c.title, subtitle: c.subtitle, chars: c.chars })),
+        content: w.content || null
+      }))
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    link.href = url;
+    link.download = 'op-literature-' + stamp + '.json';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('已导出 JSON');
+  }
+
+  function importJson(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        const list = Array.isArray(parsed) ? parsed : parsed.works;
+        if (!Array.isArray(list) || !list.length) throw new Error('empty');
+        const works = OP().state.works;
+        works.length = 0;
+        list.forEach((raw, i) => {
+          const chapters = (raw.chapters || []).map((c, j) => ({
+            i: c.i || j + 1,
+            title: c.title || ('第' + (j + 1) + '章'),
+            subtitle: c.subtitle || '',
+            chars: c.chars || 0,
+            paras: Array.isArray(c.paras) ? c.paras : null
+          }));
+          const content = Array.isArray(raw.content)
+            ? raw.content
+            : chapters.map((c) => (Array.isArray(c.paras) ? c.paras : []));
+          works.push({
+            id: raw.id || ('import-' + i),
+            index: i,
+            title: raw.title || '未命名作品',
+            author: raw.author || '佚名',
+            creator: raw.creator || '',
+            status: raw.status === 'finished' ? 'finished' : 'ongoing',
+            tags: Array.isArray(raw.tags) ? raw.tags : [],
+            meta: raw.meta || (Array.isArray(raw.tags) ? raw.tags.join(' · ') : ''),
+            desc: raw.desc || '',
+            slogan: raw.slogan || '',
+            year: raw.year || '',
+            updated: raw.updated || '',
+            theme: raw.theme || '#8a8d86',
+            ratingCount: raw.ratingCount || 0,
+            ratingAvg: raw.ratingAvg || 0,
+            cover: raw.cover || PLACEHOLDER_COVER,
+            coverSrc: raw.coverSrc || raw.cover || PLACEHOLDER_COVER,
+            coverData: null,
+            isAdded: !!raw.isAdded,
+            chapters: chapters,
+            content: content,
+            contentReady: true,
+            contentDirty: true
+          });
+        });
+        OP().persist();
+        OP().refreshAll();
+        ed.workId = null;
+        ed.els.pane.hidden = true;
+        ed.els.empty.hidden = false;
+        renderWorkList();
+        toast('已导入 ' + works.length + ' 部作品');
+      } catch (err) {
+        toast('导入失败：JSON 格式不正确');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  /* ---------------- 初始化 ---------------- */
+  function collect() {
+    ['editWorkList', 'editWorkCount', 'editMain', 'editEmpty', 'editPane', 'editWorkTitle',
+      'editDeleteWork', 'fTitle', 'fAuthor', 'fStatus', 'fTags', 'fDesc', 'fSlogan',
+      'fCoverPreview', 'fCoverPick', 'fCoverClear', 'fCoverFile', 'editChapterList',
+      'editAddChapter', 'chapterEditor', 'chapterEditorLabel', 'editDeleteChapter',
+      'cTitle', 'cSub', 'cBody', 'cStat', 'cSave', 'editSaveMeta', 'editSaveHint',
+      'editNewWork', 'editExport', 'editImportBtn', 'editImportFile', 'editReset',
+      'editDone', 'editDirty', 'editNote'].forEach((id) => { ed.els[id.replace(/^edit/, 'edit')] = $(id); });
+
+    // 便捷别名
+    ed.els.workList = $('editWorkList');
+    ed.els.workCount = $('editWorkCount');
+    ed.els.empty = $('editEmpty');
+    ed.els.pane = $('editPane');
+    ed.els.workTitle = $('editWorkTitle');
+    ed.els.coverPreview = $('fCoverPreview');
+    ed.els.chapterListEditor = $('editChapterList');
+    ed.els.chapterEditor = $('chapterEditor');
+    ed.els.chapterEditorLabel = $('chapterEditorLabel');
+    ed.els.saveHint = $('editSaveHint');
+    ed.els.dirty = $('editDirty');
+  }
+
+  function bind() {
+    $('editSaveMeta').addEventListener('click', saveMeta);
+    $('cSave').addEventListener('click', saveChapter);
+    $('editAddChapter').addEventListener('click', addChapter);
+    $('editDeleteChapter').addEventListener('click', deleteChapter);
+    $('editNewWork').addEventListener('click', addWork);
+    $('editDeleteWork').addEventListener('click', deleteWork);
+    $('editExport').addEventListener('click', exportJson);
+    $('editImportBtn').addEventListener('click', () => $('editImportFile').click());
+    $('editImportFile').addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      importJson(file);
+      event.target.value = '';
+    });
+    $('fCoverPick').addEventListener('click', () => $('fCoverFile').click());
+    $('fCoverFile').addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      pickCover(file);
+      event.target.value = '';
+    });
+    $('fCoverClear').addEventListener('click', clearCover);
+    $('editReset').addEventListener('click', () => {
+      if (!window.confirm('丢弃本机所有改动，恢复为原始作品库？')) return;
+      OP().clearLocal();
+      window.location.hash = '#';
+      window.location.reload();
+    });
+    $('editDone').addEventListener('click', () => {
+      const work = currentWork();
+      window.location.hash = work ? '#work/' + encodeURIComponent(work.id) : '#';
+    });
+
+    $('cBody').addEventListener('input', updateChapterStat);
+    ['fTitle', 'fAuthor', 'fTags', 'fDesc', 'fSlogan'].forEach((id) => {
+      $(id).addEventListener('input', () => markDirty('有未保存的作品信息'));
+    });
+    $('fStatus').addEventListener('change', () => markDirty('有未保存的作品信息'));
+  }
+
+  window.OPEditor = {
+    open: function () {
+      if (!ed.ready) {
+        collect();
+        bind();
+        ed.ready = true;
+      }
+      const preferred = OP().state.editFocusId;
+      const works = OP().state.works;
+      if (!works.length) return;
+      renderWorkList();
+      const target = (preferred && works.some((w) => w.id === preferred))
+        ? preferred
+        : (ed.workId && works.some((w) => w.id === ed.workId) ? ed.workId : works[0].id);
+      selectWork(target);
+    }
+  };
+})();

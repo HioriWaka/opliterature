@@ -196,7 +196,6 @@
     </div>
 
     <nav class="footer-links" aria-label="快捷导航">
-      <button class="magnetic" type="button" data-action="index">作品索引</button>
       <button class="magnetic" type="button" data-action="random">随机一部</button>
       <button class="magnetic" id="resetView" type="button" data-action="reset">回到起点</button>
     </nav>
@@ -212,7 +211,7 @@
         <p class="about-copy__lead">OP（Orginator's Party）文学社，2023 年 10 月 14 日开始运营。</p>
         <p>这是一个为原创小说准备的阅读空间。页面沿用作品轨道的浏览方式：滚动或拖动，让某一部作品停到画面中央，再进入它的目录与正文。</p>
         <p>站点内容来自 OP 文学社的实际作品库，共 <span id="aboutWorkCount">20</span> 部、<span id="aboutChapterCount">115</span> 章。编辑功能保留在本地：改动只写入你当前浏览器的 localStorage，不会上传，也不会影响线上站点。</p>
-        <button class="arrow-link" type="button" data-action="index">浏览全部作品 <span>↗</span></button>
+        <button class="arrow-link" type="button" data-action="home">回到作品轨道 <span>↗</span></button>
       </div>
 
       <div class="about-collage" aria-hidden="true">
@@ -226,38 +225,6 @@
         <div><dt>CHAPTERS</dt><dd id="aboutStatChapters">115</dd></div>
         <div><dt>WORDS</dt><dd id="aboutStatWords">55.2万</dd></div>
       </dl>
-    </div>
-  </section>
-
-  <!-- ============ 作品索引 ============ -->
-  <section class="overlay index-view" id="indexView" aria-label="作品索引" aria-hidden="true">
-    <div class="index-layout">
-      <div class="index-heading">
-        <p class="section-kicker">THE COMPLETE COLLECTION&nbsp; / &nbsp;作品索引</p>
-        <h2>OP<br>INDEX</h2>
-        <p class="index-count"><span id="visibleCount">20</span> 部作品<br>2023—2026</p>
-      </div>
-
-      <div class="index-content">
-        <div class="index-tools">
-          <div class="filters" role="group" aria-label="按状态筛选">
-            <button class="is-active" type="button" data-filter="all" aria-pressed="true">全部 <span>20</span></button>
-            <button type="button" data-filter="ongoing" aria-pressed="false">连载中 <span>00</span></button>
-            <button type="button" data-filter="finished" aria-pressed="false">已完结 <span>00</span></button>
-            <button type="button" data-filter="short" aria-pressed="false">短篇 <span>00</span></button>
-          </div>
-          <div class="index-tools__right">
-            <label class="search-box">
-              <span class="sr-only">搜索作品</span>
-              <input id="indexSearch" type="search" placeholder="搜索书名 / 作者 / 标签" autocomplete="off">
-            </label>
-            <a class="text-link index-back" href="/" title="回到 OP 文学社主站">← 回主站</a>
-            <button class="text-link index-back index-back--home" type="button" data-action="home" title="返回作品轨道">← 返回轨道</button>
-          </div>
-        </div>
-        <div class="work-grid" id="workGrid"></div>
-        <p class="index-empty" id="indexEmpty" hidden>没有符合条件的作品。</p>
-      </div>
     </div>
   </section>
 

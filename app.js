@@ -1,6 +1,6 @@
 /* =====================================================================
    OP 文学社 · 作品档案
-   轨道式作品浏览 / 详情 / 阅读器 / 索引 / 关于 — 全部本地运行
+   轨道式作品浏览 / 详情 / 阅读器 / 关于 — 全部本地运行
    ===================================================================== */
 (function () {
   'use strict';
@@ -870,71 +870,7 @@
   }
 
   /* ------------------------------------------------------------------
-     8. 索引
-     ------------------------------------------------------------------ */
-  let indexFilter = 'all';
-  let indexQuery = '';
-
-  function isShort(work) {
-    return work.chapters.length <= 1 || (work.chars || chapterChars(work)) < 6000;
-  }
-
-  function buildIndex() {
-    els.workGrid.innerHTML = '';
-    state.works.forEach((work, i) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'work-card';
-      card.dataset.index = String(i);
-      card.dataset.filter = work.status;
-      card.dataset.short = isShort(work) ? '1' : '0';
-      card.dataset.search = [work.title, work.author, (work.tags || []).join(' '), work.desc, work.meta].join(' ').toLowerCase();
-      card.innerHTML =
-        '<span class="work-card__image"><img src="' + work.coverSrc + '" alt="" loading="lazy"></span>' +
-        '<span class="work-card__meta">' +
-        '<span>' + String(i + 1).padStart(2, '0') + '</span>' +
-        '<span class="work-card__name">' + escapeHtml(work.title) + '<em>' + escapeHtml(work.author) + '</em></span>' +
-        '<span>' + (STATUS_TEXT[work.status] || '') + '</span>' +
-        '</span>';
-      card.addEventListener('click', () => openWork(work.id));
-      els.workGrid.appendChild(card);
-    });
-    updateFilterCounts();
-    applyIndexFilter();
-  }
-
-  function updateFilterCounts() {
-    const counts = { all: state.works.length, ongoing: 0, finished: 0, short: 0 };
-    state.works.forEach((work) => {
-      if (work.status === 'ongoing') counts.ongoing += 1;
-      if (work.status === 'finished') counts.finished += 1;
-      if (isShort(work)) counts.short += 1;
-    });
-    Array.prototype.forEach.call(els.filters.children, (button) => {
-      const key = button.dataset.filter;
-      const badge = button.querySelector('span');
-      if (badge) badge.textContent = String(counts[key] || 0).padStart(2, '0');
-    });
-  }
-
-  function applyIndexFilter() {
-    let visible = 0;
-    Array.prototype.forEach.call(els.workGrid.children, (card) => {
-      const matchesFilter =
-        indexFilter === 'all' ||
-        (indexFilter === 'short' && card.dataset.short === '1') ||
-        card.dataset.filter === indexFilter;
-      const matchesQuery = !indexQuery || card.dataset.search.indexOf(indexQuery) !== -1;
-      const show = matchesFilter && matchesQuery;
-      card.classList.toggle('is-filtered', !show);
-      if (show) visible += 1;
-    });
-    els.visibleCount.textContent = String(visible);
-    els.indexEmpty.hidden = visible !== 0;
-  }
-
-  /* ------------------------------------------------------------------
-     9. 关于
+     8. 关于
      ------------------------------------------------------------------ */
   function fillAbout() {
     const works = state.works;
@@ -962,7 +898,6 @@
     work: 'workView',
     read: 'readView',
     about: 'aboutView',
-    index: 'indexView',
     edit: 'editView'
   };
 
@@ -973,9 +908,9 @@
       const el = $(VIEWS[key]);
       if (el) el.setAttribute('aria-hidden', key === view ? 'false' : 'true');
     });
-    els.centerNavLabel.textContent = view === 'work' || view === 'read' ? '作品' : (view === 'index' ? '索引' : '首页');
+    els.centerNavLabel.textContent = view === 'work' || view === 'read' ? '作品' : '首页';
     els.aboutLink.textContent = view === 'about' ? '关闭' : '关于';
-    if (view === 'about' || view === 'index' || view === 'edit') clearTheme();
+    if (view === 'about' || view === 'edit') clearTheme();
     if (view !== 'read') closeToc();
     if (view === 'edit' && window.OPEditor && typeof window.OPEditor.open === 'function') window.OPEditor.open();
   }
@@ -1017,7 +952,6 @@
       return;
     }
     if (hash === '#about') { setView('about'); document.title = '关于 — OP 文学社'; return; }
-    if (hash === '#index') { setView('index'); document.title = '作品索引 — OP 文学社'; return; }
     if (hash === '#edit') { setView('edit'); document.title = '编辑 — OP 文学社'; return; }
 
     setView('home');
@@ -1055,7 +989,6 @@
       const action = trigger.dataset.action;
       if (action === 'home') goHome();
       else if (action === 'about') navigate(location.hash === '#about' ? '#' : '#about');
-      else if (action === 'index') navigate('#index');
       else if (action === 'edit') navigate('#edit');
       else if (action === 'random') {
         const index = Math.floor(Math.random() * state.works.length);
@@ -1165,7 +1098,7 @@
       if (event.key === 'Escape') {
         if (els.tocDrawer.classList.contains('is-open')) { closeToc(); return; }
         if (state.view === 'read') { navigate('#work/' + encodeURIComponent(state.readId)); return; }
-        if (state.view === 'about' || state.view === 'index' || state.view === 'edit') { navigate('#'); return; }
+        if (state.view === 'about' || state.view === 'edit') { navigate('#'); return; }
         return;
       }
       if (typing) return;
@@ -1202,23 +1135,6 @@
     els.tocClose.addEventListener('click', closeToc);
     els.tocDrawer.addEventListener('click', (event) => { if (event.target === els.tocDrawer) closeToc(); });
     els.readView.addEventListener('scroll', updateReadProgress, { passive: true });
-
-    Array.prototype.forEach.call(els.filters.children, (button) => {
-      button.addEventListener('click', () => {
-        indexFilter = button.dataset.filter;
-        Array.prototype.forEach.call(els.filters.children, (other) => {
-          const active = other === button;
-          other.classList.toggle('is-active', active);
-          other.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
-        applyIndexFilter();
-      });
-    });
-
-    els.indexSearch.addEventListener('input', () => {
-      indexQuery = els.indexSearch.value.trim().toLowerCase();
-      applyIndexFilter();
-    });
 
     let resizeTimer = 0;
     window.addEventListener('resize', () => {
@@ -1261,32 +1177,25 @@
       'workTags', 'workDesc', 'workSlogan', 'chapterCount', 'chapterList', 'sideNumber',
       'startReading', 'editThisWork', 'readView', 'readProgressBar', 'readBack', 'readCrumb',
       'readTocBtn', 'readKicker', 'readChapterTitle', 'readChapterSub', 'readBody',
-      'readPrev', 'readNext', 'readPos', 'workGrid', 'visibleCount', 'indexEmpty',
-      'indexSearch', 'aboutWorkCount', 'aboutChapterCount', 'aboutStatWorks',
-      'aboutStatChapters', 'aboutStatWords', 'footerStats', 'aboutCollage1',
-      'aboutCollage2', 'aboutCollage3', 'centerNavLabel', 'aboutLink', 'tocDrawer',
-      'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer'
+      'readPrev', 'readNext', 'readPos', 'aboutWorkCount', 'aboutChapterCount',
+      'aboutStatWorks', 'aboutStatChapters', 'aboutStatWords', 'footerStats',
+      'aboutCollage1', 'aboutCollage2', 'aboutCollage3', 'centerNavLabel', 'aboutLink',
+      'tocDrawer', 'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer'
     ].forEach((id) => { els[id] = $(id); });
 
     els.rail = $('projectRail');
-    els.filters = document.querySelector('.filters');
   }
 
   function boot() {
     collectElements();
     refreshThemeButtons();
 
-    // 索引页的返回入口有两套：挂在子路径下时给「← 回主站」（href="/" 指向真正的主站），
-    // 独立部署 / file:// 直开时 "/" 就是自己，改成「← 返回轨道」（回首页作品轨道）。
+    // 子路径部署时给「← 回主站」入口；独立部署 / file:// 直开时 "/" 就是自己，隐藏掉。
     const backLink = document.querySelector('.back-link');
-    const indexBack = document.querySelector('.index-back:not(.index-back--home)');
-    const indexHome = document.querySelector('.index-back--home');
     const standalone = location.protocol === 'file:'
       || location.pathname === '/'
       || /\/index\.html?$/.test(location.pathname);
     if (backLink) backLink.hidden = standalone;
-    if (indexBack) indexBack.hidden = standalone;
-    if (indexHome) indexHome.hidden = !standalone;
 
     // 顶部刻度
     for (let i = 0; i < 35; i += 1) {
@@ -1298,7 +1207,6 @@
     bindRailEvents();
     bindGlobalEvents();
     fillAbout();
-    buildIndex();
 
     // 首次进入：定位到当前作品
     const firstIndex = state.readId ? workIndexById(state.readId) : 0;
@@ -1346,7 +1254,6 @@
       centerRailOn(state.focusIndex);
       state.currentRail = state.targetRail;
       fillAbout();
-      buildIndex();
       if (state.view === 'work' && state.works[state.project]) showWork(state.works[state.project]);
     },
     rebuildRail: function () {
@@ -1356,7 +1263,6 @@
       centerRailOn(state.focusIndex);
       state.currentRail = state.targetRail;
     },
-    rebuildIndex: buildIndex,
     fillAbout: fillAbout,
     showWork: showWork,
     getView: function () { return state.view; }

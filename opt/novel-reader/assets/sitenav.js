@@ -50,13 +50,6 @@
       desc: "哪三部作品最像你",
       icon: '<path d="M4 19V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M14 3v6h6"/><path d="M8 14l2.5 2.5L16 11"/>'
     },
-    {
-      key: "archive",
-      href: "/?layout=rail",
-      label: "档案轨道",
-      desc: "书架的另一版式",
-      icon: '<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="9.5" y="4" width="4" height="16" rx="1"/><rect x="16" y="4" width="4" height="16" rx="1"/>'
-    }
   ];
 
   /* ---------- 当前站点判定：按路径前缀，无需每个模板传参 ---------- */
@@ -65,7 +58,6 @@
     if (p.indexOf("/tagbattle") === 0) return "tagbattle";
     if (p.indexOf("/storyrelay") === 0) return "storyrelay";
     if (p.indexOf("/stylecheck") === 0) return "stylecheck";
-    if (p.indexOf("/archive") === 0) return "archive";
     if (p.indexOf("/qa") === 0) return "qa";
     return "main";
   }

@@ -21,7 +21,6 @@ opliterature-deploy/
 | 应用 | systemd 服务 | 监听端口 | 对外访问 |
 |---|---|---|---|
 | novel-reader | `novel-reader.service` | `0.0.0.0:8086`（`PORT` 可覆盖） | `https://www.opliterature.com/` |
-| 档案轨道（书架第二版式，`/?layout=rail`） | 同 `novel-reader.service` | `127.0.0.1:8086` | `https://www.opliterature.com/?layout=rail` |
 | tag-battle | `tag-battle.service` | `127.0.0.1:8087` | `https://www.opliterature.com/tagbattle/` |
 | story-relay | `story-relay.service` | `127.0.0.1:8088` | `https://www.opliterature.com/storyrelay/` |
 | ai-qa-assistant | `ai-qa-assistant.service` | `127.0.0.1:5077` | `https://www.opliterature.com/qa/` |
@@ -52,35 +51,16 @@ location /storyrelay/   { proxy_pass http://127.0.0.1:8088/; }  # 写作接龙�
 
 各应用自己的详细说明见：`opt/tag-battle/README.md`、`opt/novel-reader/DEPLOY-README.md`。
 
-### 书架的两种版式（网格 / 档案轨道）
+### 旧作品档案子站 `/archive/` 已下线
 
-主站书架页 `#view-shelf` 有**两种版式**，在同一页面内切换，不是两个子站：
+轨道版式（原先的「作品档案」子站）已经整块移除：主站书架只有封面卡片网格一版，
+顶栏不再有版式切换按钮，阅读设置面板里只剩「主题 / 字号 / 行距」三项。
 
-| 版式 | 标识 | 说明 |
-|---|---|---|
-| 书架网格 | `data-shelf-layout="grid"` | 默认。封面卡片网格 + 筛选排序 + 「在读」标签 |
-| 档案轨道 | `data-shelf-layout="rail"` | 横向竖向切片轨道，选中片自动居中，左侧大标题随作品换色 |
+- `/archive/`、`/archive/<任意路径>` 一律 `302` 回 `/`，只为不打断旧分享链接与书签。
+- 仓库与服务端的 `opt/novel-reader/archive/` 目录、`ARCHIVE_DIR` 等白名单逻辑均已删除。
+- `sitemap.xml` 不收录跳转地址，所以里面没有 `/archive/`。
+- 抽屉侧边导航「作品档案 / 档案轨道」入口同步移除。
 
-切换入口有三个，都调用 `Reader.setLayout('grid'|'rail')` / `Reader.toggleLayout()`：
-
-1. 顶栏圆形按钮 `#layoutBtn`（`Reader.toggleLayout()`，图标在四宫格 / 三竖条之间互换）。
-2. `#settingsPop` 阅读设置面板里的「版式」分段（`.seg#layoutSeg`，两个按钮）。
-3. 轨道版式右下角的「书架视图 ↗」按钮 `#railBack`，等于 `setLayout('grid')`。
-
-- 选择存在 `localStorage['skd_shelf_layout']`（`grid` / `rail`），刷新与再次进入都保留。
-- 也支持直达链接 `/?layout=rail`：`layoutFromEnv()` 会读 query、写回 localStorage，
-  再用 `history.replaceState` 把 query 抹掉，所以刷新后地址栏是干净的 `/`。
-- 两个版式共用同一份筛选结果（`shelfWorks()`：作者 / 状态 / 四种排序），
-  切换版式不会丢筛选条件。
-- **旧入口 `/archive/` 已废弃**：`app.py` 里 `archive_route()` 一律 `302` 到
-  `/?layout=rail`，仓库与服务端的 `archive/` 目录均已删除，`sitemap.xml` 里也不再收录它。
-- 轨道几何：每片宽度由 CSS 变量决定，选中片 `flex-basis` 带 `.8s` 过渡；
-  居中不用「立刻量 DOM」，而是用 `measureBaseWidth()` 插探针量出**过渡结束后**的
-  片宽，按 `edge + index * (baseW + gap) + activeW / 2` 预测终点再让惯性收口，
-  否则会先冲过头再爬回来（肉眼看就是「弹一下」）。
-
-改动涉及 `index.html`（轨道 DOM + 入口按钮）、`assets/style.css`（末尾「版式二：档案轨道」段）、
-`assets/app.js`（`shelfWorks` / `railState` 及整套 `rail*` 函数）、`assets/sitenav.js`（侧栏入口）。
 改完记得把 `index.html` 里的 `?v=` 版本号一起 bump，否则浏览器/CDP 会吃旧缓存。
 
 ## 日常更新

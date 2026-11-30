@@ -10,10 +10,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/palette.css?v=3">
-<link rel="stylesheet" href="/assets/style.css?v=20261130a">
+<link rel="stylesheet" href="/assets/style.css?v=20261130b">
 <!-- 全站主题：同步执行，避免先按浅色绘制再跳深色。四站共用 localStorage['skd_theme']。 -->
 <script src="/assets/theme.js?v=3"></script>
-<link rel="stylesheet" href="/assets/sitenav.css?v=7">
+<link rel="stylesheet" href="/assets/sitenav.css?v=8">
 </head>
 <body>
 
@@ -55,10 +55,6 @@
     <button class="admin-btn" id="adminBtn" onclick="Reader.toggleAuth()" title="账号登录">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l7 3v6c0 4.5-3 8.3-7 9-4-0.7-7-4.5-7-9V5l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
       <span id="adminBtnText">管理员</span>
-    </button>
-    <button class="icon-btn" id="layoutBtn" title="切换版式：书架 / 档案" aria-label="切换版式：书架与档案轨道" onclick="Reader.toggleLayout()">
-      <svg id="layoutIconGrid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="7" height="9" rx="1"/><rect x="13" y="4" width="7" height="9" rx="1"/><rect x="4" y="15" width="7" height="5" rx="1"/><rect x="13" y="15" width="7" height="5" rx="1"/></svg>
-      <svg id="layoutIconRail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" hidden><rect x="3" y="5" width="4" height="14" rx="1"/><rect x="10" y="5" width="4" height="14" rx="1"/><rect x="17" y="5" width="4" height="14" rx="1"/></svg>
     </button>
     <button class="icon-btn" id="themeBtnTop" title="切换昼夜主题" onclick="Reader.toggleTheme()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -235,36 +231,6 @@
     </div>
     <div class="shelf-label"><span>在读</span><div class="rule"></div></div>
     <div class="shelf-grid" id="shelfGrid"></div>
-
-    <!-- 版式二：档案轨道。与上面的网格互斥显示，切换状态存在 body[data-shelf-layout] 上。 -->
-    <div class="rail-stage" id="railStage">
-      <div class="rail-title" id="railTitle" aria-hidden="true">
-        <div class="rail-title__meta">
-          <span id="railTitleIndex">01</span>
-          <span class="rail-title__rule"></span>
-          <span id="railTitleYear">2026</span>
-        </div>
-        <div class="rail-title__lines" id="railTitleLines"></div>
-        <span class="rail-title__cn" id="railTitleCn"></span>
-      </div>
-
-      <div class="rail-shell" id="railShell">
-        <div class="project-rail" id="projectRail" role="list" aria-label="作品轨道：可使用滚轮、拖动或左右方向键浏览"></div>
-      </div>
-
-      <div class="hover-caption" id="hoverCaption" aria-hidden="true">
-        <span id="hoverNumber">01</span>
-        <span id="hoverTitle"></span>
-        <span class="hover-caption__view">阅读 ↗</span>
-      </div>
-
-      <div class="rail-hint" id="railHint">
-        <span class="rail-hint__keys">滚轮 / 拖动</span>
-        <span class="rail-hint__line"></span>
-        <span id="railCounter">01 / 20</span>
-        <button type="button" class="rail-back" id="railBack" title="切回书架网格视图">书架视图 ↗</button>
-      </div>
-    </div>
   </div>
   <div class="footer">OP文学社 OP Literature Club</div>
 </section>
@@ -420,13 +386,6 @@
 <div class="settings-pop" id="settingsPop">
   <h4>阅读设置</h4>
   <div class="set-row">
-    <div class="sl"><span>版式</span></div>
-    <div class="seg" id="layoutSeg">
-      <button type="button" data-layout="grid" class="active" onclick="Reader.setLayout('grid')">书架网格</button>
-      <button type="button" data-layout="rail" onclick="Reader.setLayout('rail')">档案轨道</button>
-    </div>
-  </div>
-  <div class="set-row">
     <div class="sl"><span>主题</span></div>
     <div class="theme-toggle-row">
       <div class="theme-chip light" data-theme="light" onclick="Reader.setTheme('light')"><div class="swatch"></div>浅色 · 昼</div>
@@ -524,8 +483,8 @@
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
 <script src="/assets/api.js?v=20261123c"></script>
-<script src="/assets/app.js?v=20261130a"></script>
+<script src="/assets/app.js?v=20261130b"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
-<script src="/assets/sitenav.js?v=7" defer></script>
+<script src="/assets/sitenav.js?v=8" defer></script>
 </body>
 </html>

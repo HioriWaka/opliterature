@@ -2332,15 +2332,13 @@ def api_search():
     return jsonify(res)
 
 
-# 作品档案已并回主站：轨道版式现在是书架页的第二种版式（阅读设置里可切换，
-# 状态存在 localStorage['skd_shelf_layout']）。原来那个独立子站 /archive/ 保留
-# 一段时间的 302，是为了不打断旧分享链接与浏览器缓存里的书签。
+# 旧的作品档案子站 /archive/ 已下线：轨道版式不再提供，主站只有书架网格一版。
+# 保留 302 是为了不打断旧分享链接与浏览器缓存里的书签。
 @app.route("/archive", strict_slashes=False)
 @app.route("/archive/<path:p>", strict_slashes=False)
 def archive_route(p=""):
-    """旧的作品档案子站入口：一律 302 到主站书架并切到档案轨道版式。"""
-    return redirect("/?layout=rail", code=302)
-
+    """旧的作品档案子站入口：一律 302 回主站书架。"""
+    return redirect("/", code=302)
 
 @app.route("/", defaults={"p": "index.html"})
 @app.route("/<path:p>")

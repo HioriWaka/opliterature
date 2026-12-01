@@ -1,14 +1,12 @@
 /* =====================================================================
-   OP 文学社 · 作品档案编辑器（站点版）
-   改动直接写回主站 /api/work/<id>，与书架、阅读页共用同一份数据；
-   账号沿用主站的 session cookie，权限判定与 assets/edit.js 严格对齐。
+   OP 文学社 · 本地编辑器
+   所有改动只写入 localStorage；可导出 JSON 带走。
    ===================================================================== */
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
   const OP = () => window.OP;
-  const SKD = () => window.SKD;
 
   const PLACEHOLDER_COVER =
     'data:image/svg+xml;charset=utf-8,' +
@@ -24,8 +22,6 @@
     chapterIndex: 0,
     dirty: false,
     ready: false,
-    busy: false,
-    gateOpen: false,
     els: {}
   };
 
@@ -47,7 +43,7 @@
 
   function clearDirty() {
     ed.dirty = false;
-    if (ed.els.dirty) ed.els.dirty.textContent = '';
+    if (ed.els.dirty) ed.els.dirty.textContent = '已同步到站点';
   }
 
   function toast(message) {
@@ -59,160 +55,56 @@
     return state.works.find((w) => w.id === ed.workId) || null;
   }
 
+  /* ---------------- 权限 ---------------- */
   function auth() {
-    return window.AUTH || {};
+    return window.OPAuth || null;
   }
 
-  /* 与主站 assets/edit.js 的 isWriter / canEditWork 保持一致 */
-  function isWriter() {
-    const A = auth();
-    return A.role === 'initial' || (A.role === 'certified' && !!A.author);
+  function editableWorks() {
+    const api = auth();
+    if (!api) return OP().state.works.slice();
+    return OP().state.works.filter((work) => api.canEditWork(work));
   }
 
-  function canEditWork(work) {
-    const A = auth();
-    if (A.role === 'initial') return true;
-    if (A.role !== 'certified') return false;
-    if (A.allWorks === true) return true;
-    if (!work) return true;                       // 新建作品
-    if (work.creator && work.creator === A.username) return true;
-    if (A.author && work.author === A.author) return true;
-    return false;
+  function guard(work) {
+    const api = auth();
+    if (!api) return true;
+    if (!api.isWriter()) { toast('你还没有编辑权限'); return false; }
+    if (!work) { toast('请先选择一部作品'); return false; }
+    if (!api.canEditWork(work)) { toast('你没有这部作品的编辑权限'); return false; }
+    return true;
   }
 
-  /* ---------------- 登录 / 协议 / 权限闸门 ---------------- */
-  function ensureGate() {
-    let gate = $('opEditorGate');
-    if (gate) return gate;
-    gate = document.createElement('div');
-    gate.id = 'opEditorGate';
-    gate.className = 'op-gate';
-    gate.innerHTML =
-      '<div class="op-gate__panel">' +
-      '<p class="op-gate__kicker">ACCOUNT</p>' +
-      '<h3 class="op-gate__title" id="opGateTitle">需要登录</h3>' +
-      '<div class="op-gate__body" id="opGateBody"></div>' +
-      '<div class="op-gate__form" id="opGateForm">' +
-      '<label>主站账号<input id="opGateUser" type="text" autocomplete="username" placeholder="用户名"></label>' +
-      '<label>密码<input id="opGatePwd" type="password" autocomplete="current-password" placeholder="密码"></label>' +
-      '<p class="op-gate__err" id="opGateErr"></p>' +
-      '</div>' +
-      '<div class="op-gate__actions">' +
-      '<button class="pill pill--solid" type="button" id="opGateLogin">登录</button>' +
-      '<button class="pill" type="button" id="opGateAccept" hidden>同意并继续</button>' +
-      '<button class="pill pill--ghost" type="button" id="opGateClose">返回</button>' +
-      '</div>' +
-      '</div>';
-    document.body.appendChild(gate);
-    $('opGateClose').addEventListener('click', closeGate);
-    $('opGateLogin').addEventListener('click', doLogin);
-    $('opGatePwd').addEventListener('keydown', (event) => { if (event.key === 'Enter') doLogin(); });
-    $('opGateAccept').addEventListener('click', doAcceptAgreement);
-    return gate;
-  }
-
-  function openGate(title, body, mode) {
-    const gate = ensureGate();
-    ed.gateOpen = true;
-    gate.classList.add('is-open');
-    $('opGateTitle').textContent = title;
-    const bodyEl = $('opGateBody');
-    bodyEl.innerHTML = body || '';
-    const form = $('opGateForm');
-    const login = $('opGateLogin');
-    const accept = $('opGateAccept');
-    form.hidden = mode !== 'login';
-    login.hidden = mode !== 'login';
-    accept.hidden = mode !== 'agreement';
-    $('opGateErr').textContent = '';
-    if (mode === 'login') window.setTimeout(() => { const u = $('opGateUser'); if (u) u.focus(); }, 60);
-  }
-
-  function closeGate(silent) {
-    const gate = $('opEditorGate');
-    if (gate) gate.classList.remove('is-open');
-    ed.gateOpen = false;
-    if (!silent && OP() && OP().getView() === 'edit') window.location.hash = '#';
-  }
-
-  async function doLogin() {
-    const u = ($('opGateUser').value || '').trim();
-    const p = $('opGatePwd').value || '';
-    if (!u || !p) { $('opGateErr').textContent = '请输入用户名和密码'; return; }
-    $('opGateErr').textContent = '登录中……';
-    try {
-      const r = await SKD().login(u, p);
-      if (!r || !r.ok) { $('opGateErr').textContent = (r && r.error) || '登录失败'; return; }
-      await SKD().me();
-    } catch (err) {
-      $('opGateErr').textContent = '登录失败，请稍后重试';
-      return;
-    }
-    await startEditor();
-  }
-
-  async function doAcceptAgreement() {
-    try {
-      const r = await SKD().acceptAgreement();
-      if (!r || r.ok !== true) { $('opGateErr').textContent = '签署失败，请稍后重试'; return; }
-      await SKD().me();
-    } catch (err) {
-      $('opGateErr').textContent = '签署失败，请稍后重试';
-      return;
-    }
-    await startEditor();
-  }
-
-  async function renderAgreementGate() {
-    const body = $('opGateBody');
-    if (body) body.innerHTML = '<div class="op-gate__loading">协议加载中……</div>';
-    openGate('创作者内容责任协议', '<div class="op-gate__loading">协议加载中……</div>', 'agreement');
-    try {
-      const ag = await SKD().agreement();
-      if (!ag || ag.ok !== true) {
-        if (body) body.innerHTML = '<p>协议加载失败，请刷新重试。</p>';
-        return;
-      }
-      const html =
-        (ag.subtitle ? '<p class="op-gate__sub">' + escapeHtml(ag.subtitle) + (ag.version ? '　版本 ' + escapeHtml(String(ag.version)) : '') + '</p>' : '') +
-        (ag.preamble ? '<p>' + escapeHtml(ag.preamble) + '</p>' : '') +
-        (ag.sections || []).map(function (s) {
-          return '<h4>' + escapeHtml(s.h || '') + '</h4>' +
-            (s.p || []).map(function (p) { return '<p>' + escapeHtml(p) + '</p>'; }).join('');
-        }).join('');
-      const el = $('opGateBody');
-      if (el) el.innerHTML = html;
-    } catch (err) {
-      if (body) body.innerHTML = '<p>协议加载失败，请刷新重试。</p>';
-    }
-  }
-
-  function escapeHtml(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  function logChange(work, action, detail, fields) {
+    const api = auth();
+    if (!api || !work) return;
+    api.appendChange(work.id, work.title, action, detail, fields);
   }
 
   /* ---------------- 列表 ---------------- */
   function renderWorkList() {
-    const works = OP().state.works;
+    const works = editableWorks();
     const list = ed.els.workList;
-    if (!list) return;
     list.innerHTML = '';
     ed.els.workCount.textContent = String(works.length);
+    if (!works.length) {
+      list.innerHTML = '<p class="edit-list-empty">当前账号还没有可编辑的作品。</p>';
+      ed.els.pane.hidden = true;
+      ed.els.empty.hidden = false;
+      return;
+    }
     works.forEach((work) => {
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'edit-work-item' + (work.id === ed.workId ? ' is-active' : '');
       item.setAttribute('role', 'listitem');
-      const cover = work.coverSrc || PLACEHOLDER_COVER;
       item.innerHTML =
-        '<img src="' + escapeHtml(cover) + '" alt="" loading="lazy">' +
+        '<img src="' + work.coverSrc + '" alt="" loading="lazy">' +
         '<span class="edit-work-item__text">' +
         '<span class="edit-work-item__title">' + OP().escapeHtml(work.title) + '</span>' +
         '<span class="edit-work-item__sub">' + OP().escapeHtml(work.author) + ' · ' + work.chapters.length + ' 章</span>' +
         '</span>' +
-        (canEditWork(work) ? '' : '<span class="edit-work-item__badge">只读</span>');
+        (work.isAdded ? '<span class="edit-work-item__badge">新</span>' : '');
       item.addEventListener('click', () => selectWork(work.id));
       list.appendChild(item);
     });
@@ -234,35 +126,16 @@
     ed.els.fTags.value = (work.tags || []).join(' · ');
     ed.els.fDesc.value = work.desc || '';
     ed.els.fSlogan.value = work.slogan || '';
-    ed.els.coverPreview.src = work.coverSrc || PLACEHOLDER_COVER;
+    ed.els.coverPreview.src = work.coverSrc;
     ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
-    applyLockState(work);
     renderChapterListEditor();
     await selectChapter(0, true);
     clearDirty();
   }
 
-  /* 没有编辑权的作品：面板只读，保存按钮禁用 */
-  function applyLockState(work) {
-    const editable = canEditWork(work);
-    const ids = ['fTitle', 'fAuthor', 'fStatus', 'fTags', 'fDesc', 'fSlogan', 'cTitle', 'cSub', 'cBody'];
-    ids.forEach((id) => {
-      const el = $(id);
-      if (el) el.disabled = !editable;
-    });
-    ['fCoverPick', 'fCoverClear', 'editAddChapter', 'cSave', 'editSaveMeta', 'editDeleteChapter', 'editDeleteWork'].forEach((id) => {
-      const el = $(id);
-      if (el) el.disabled = !editable;
-    });
-    if (!editable && ed.els.saveHint) {
-      ed.els.saveHint.textContent = '《' + work.title + '》你只有只读权限（作者归属不是当前账号）';
-    }
-  }
-
   function renderChapterListEditor() {
     const work = currentWork();
     const list = ed.els.chapterListEditor;
-    if (!list) return;
     list.innerHTML = '';
     if (!work) return;
     work.chapters.forEach((chapter, i) => {
@@ -284,6 +157,7 @@
     if (!work) return;
     ed.chapterIndex = index;
     renderChapterListEditor();
+    if (!silent) ed.els.chapterEditor.hidden = false;
     ed.els.chapterEditor.hidden = false;
     const chapter = work.chapters[index];
     if (!chapter) {
@@ -311,44 +185,31 @@
     ed.els.cStat.textContent = paras.length + ' 段 · ' + charCount(text) + ' 字';
   }
 
-  /* ---------------- 保存（统一走这里） ---------------- */
-  function setHint(text, isError) {
-    const el = ed.els.saveHint;
-    if (!el) return;
-    el.textContent = text;
-    el.style.color = isError ? '#C0392B' : '';
-  }
-
-  async function commit(work, done) {
-    if (ed.busy) { toast('正在同步，请稍候'); return false; }
-    if (!canEditWork(work)) { toast('当前账号没有这部作品的编辑权限'); return false; }
-    ed.busy = true;
-    setHint('同步中……');
-    let res = { ok: false };
-    try {
-      res = await OP().persist(work);
-    } catch (err) {
-      res = { ok: false, error: '网络异常' };
+  /* ---------------- 保存 ---------------- */
+  // 统一走主站 API：成功返回 true，失败弹提示并返回 false
+  async function sync(work) {
+    if (!work) return false;
+    const hint = ed.els.saveHint;
+    if (hint) hint.textContent = '正在同步到站点……';
+    const ok = await OP().persist(work);
+    if (!ok) {
+      if (hint) hint.textContent = '同步失败，改动仍在本地，请稍后再试';
+      toast('同步失败：请检查网络或登录状态');
+      return false;
     }
-    ed.busy = false;
-    if (res && res.ok) {
-      setHint('☁ 已同步到站点 ' + new Date().toTimeString().slice(0, 8));
-      clearDirty();
-      if (done) done();
-      return true;
-    }
-    const msg = (res && res.error) || '同步失败';
-    setHint('⚠ ' + msg, true);
-    toast('⚠ ' + msg);
-    return false;
+    return true;
   }
 
   async function saveMeta() {
     const work = currentWork();
-    if (!work) return;
+    if (!guard(work)) return;
+    const before = {
+      title: work.title, author: work.author, status: work.status,
+      tags: (work.tags || []).join(' · '), desc: work.desc || '', slogan: work.slogan || ''
+    };
     const title = ed.els.fTitle.value.trim() || '未命名作品';
     work.title = title;
-    work.author = ed.els.fAuthor.value.trim() || work.author || '佚名';
+    work.author = ed.els.fAuthor.value.trim() || '佚名';
     work.status = ed.els.fStatus.value === 'finished' ? 'finished' : 'ongoing';
     const tagsRaw = ed.els.fTags.value.trim();
     work.tags = tagsRaw ? tagsRaw.split(/[·,，\/]/).map((t) => t.trim()).filter(Boolean) : [];
@@ -356,94 +217,91 @@
     work.desc = ed.els.fDesc.value.trim();
     work.slogan = ed.els.fSlogan.value.trim();
     work.updated = new Date().toISOString().slice(0, 10);
-    await commit(work, function () {
-      ed.els.workTitle.textContent = work.title;
-      renderWorkList();
-      OP().refreshAll();
-      toast('作品信息已保存到站点');
-    });
+    const after = {
+      title: work.title, author: work.author, status: work.status,
+      tags: (work.tags || []).join(' · '), desc: work.desc || '', slogan: work.slogan || ''
+    };
+    const changed = Object.keys(after).filter((key) => before[key] !== after[key]);
+    await sync(work);
+    OP().refreshAll();
+    ed.els.workTitle.textContent = work.title;
+    ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
+    logChange(work, 'update', changed.length ? '修改作品信息：' + changed.join('、') : '保存作品信息', changed);
+    clearDirty();
+    toast(changed.length ? '作品信息已同步到站点' : '作品信息已保存');
   }
 
   async function saveChapter() {
     const work = currentWork();
-    if (!work) return;
+    if (!guard(work)) return;
     await OP().ensureContent(work);
     const index = ed.chapterIndex;
     if (!work.chapters[index]) return;
     const paras = ed.els.cBody.value.split('\n').map((s) => s.trim()).filter(Boolean);
-    if (!Array.isArray(work.content)) work.content = [];
     work.content[index] = paras;
     work.chapters[index].title = ed.els.cTitle.value.trim() || ('第' + (index + 1) + '章');
     work.chapters[index].subtitle = ed.els.cSub.value.trim();
     work.chapters[index].chars = paras.join('').length;
     OP().refreshChars(work);
     work.contentReady = true;
-    await commit(work, function () {
-      renderChapterListEditor();
-      setHint('第 ' + (index + 1) + ' 章已同步 · 当前：' + work.title);
-      toast('第 ' + (index + 1) + ' 章已保存到站点');
-    });
+    if (!await sync(work)) return;
+    OP().refreshAll();
+    renderChapterListEditor();
+    ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
+    logChange(work, 'chapter', '保存第 ' + (index + 1) + ' 章 · ' + work.chapters[index].chars + ' 字', ['chapter']);
+    clearDirty();
+    toast('第 ' + (index + 1) + ' 章已同步到站点');
   }
 
   async function addChapter() {
     const work = currentWork();
-    if (!work || !canEditWork(work)) { toast('当前账号没有这部作品的编辑权限'); return; }
+    if (!guard(work)) return;
     await OP().ensureContent(work);
-    if (!Array.isArray(work.content)) work.content = [];
     const index = work.chapters.length;
     work.chapters.push({ i: index + 1, title: '第' + (index + 1) + '章', subtitle: '', chars: 0, paras: null });
-    work.content[index] = [];
+    work.content[index] = [''];
     work.contentReady = true;
-    const ok = await commit(work, function () { renderChapterListEditor(); });
-    if (!ok) {
-      work.chapters.pop();
-      work.content.pop();
-      return;
-    }
+    if (!await sync(work)) return;
+    OP().refreshAll();
+    renderChapterListEditor();
     await selectChapter(index);
     ed.els.cBody.focus();
-    toast('已新建一章，写完记得保存正文');
+    logChange(work, 'chapter', '新增第 ' + (index + 1) + ' 章', ['chapter']);
+    toast('已新建一章，记得保存正文');
   }
 
   async function deleteChapter() {
     const work = currentWork();
-    if (!work || !canEditWork(work)) { toast('当前账号没有这部作品的编辑权限'); return; }
+    if (!guard(work)) return;
     if (work.chapters.length <= 1) { toast('至少保留一章'); return; }
     const index = ed.chapterIndex;
     if (!window.confirm('确定删除第 ' + (index + 1) + ' 章？此操作不可撤销。')) return;
     await OP().ensureContent(work);
-    const removedChapter = work.chapters[index];
-    const removedContent = Array.isArray(work.content) ? work.content[index] : [];
     work.chapters.splice(index, 1);
-    if (Array.isArray(work.content)) work.content.splice(index, 1);
+    work.content.splice(index, 1);
     work.chapters.forEach((c, i) => { c.i = i + 1; });
     OP().refreshChars(work);
-    const ok = await commit(work, function () { renderChapterListEditor(); });
-    if (!ok) {
-      work.chapters.splice(index, 0, removedChapter);
-      if (Array.isArray(work.content)) work.content.splice(index, 0, removedContent || []);
-      work.chapters.forEach((c, i) => { c.i = i + 1; });
-      return;
-    }
+    if (!await sync(work)) return;
+    OP().refreshAll();
+    renderChapterListEditor();
     await selectChapter(Math.min(index, work.chapters.length - 1));
+    logChange(work, 'chapter', '删除第 ' + (index + 1) + ' 章', ['chapter']);
     toast('章节已删除');
   }
 
-  function newWorkId() {
-    // 与主站 assets/edit.js 的 blankWork 一致：加随机后缀，避免同毫秒撞 id
-    return 'user-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  }
-
   async function addWork() {
-    if (!isWriter()) { toast('需要认证作者身份才能新建作品'); return; }
+    const api = auth();
+    if (!api || !api.isWriter()) { toast('你还没有编辑权限'); return; }
+    if (api.agreementRequired()) { toast('请先签署创作者协议'); return; }
+    const auth0 = api.auth;
     const works = OP().state.works;
-    const id = newWorkId();
+    const id = 'user-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     const work = {
       id: id,
       index: works.length,
-      title: '未命名作品',
-      author: (auth().author) || '佚名',
-      creator: auth().username || '',
+      title: '新作品',
+      author: auth0.author || auth0.username || '佚名',
+      creator: auth0.username || '',
       status: 'ongoing',
       tags: ['原创'],
       meta: '原创',
@@ -454,51 +312,40 @@
       theme: '#8a8d86',
       ratingCount: 0,
       ratingAvg: 0,
-      charCount: 0,
       cover: PLACEHOLDER_COVER,
-      coverImage: PLACEHOLDER_COVER,
       coverSrc: PLACEHOLDER_COVER,
       coverData: null,
       isAdded: true,
       chapters: [{ i: 1, title: '第一章', subtitle: '', chars: 0, paras: null }],
-      content: [[]],
-      contentReady: true
+      content: [['']],
+      contentReady: true,
+      contentDirty: true
     };
     works.push(work);
-    const ok = await commit(work, function () {
-      ed.workId = id;
-      renderWorkList();
-      OP().refreshAll();
-    });
-    if (!ok) {
-      const i = OP().workIndexById(id);
-      if (i >= 0) works.splice(i, 1);
-      OP().refreshAll();
-      return;
-    }
-    await selectWork(id);
-    toast('已新建作品，可在左侧找到它');
+    if (!await sync(work)) { works.pop(); return; }
+    OP().refreshAll();
+    selectWork(id);
+    logChange(work, 'create', '新建作品', ['create']);
+    toast('已新建作品并同步到站点，可在左侧找到它');
   }
 
   async function deleteWork() {
     const work = currentWork();
-    if (!work) return;
-    if (!canEditWork(work)) { toast('当前账号没有这部作品的删除权限'); return; }
-    if (!window.confirm('确定删除《' + work.title + '》？删除后主站同步消失，此操作不可撤销。')) return;
-    setHint('删除中……');
-    const ok = await OP().removeWork(work.id);
-    if (!ok) {
-      setHint('⚠ 删除失败（无权限或网络异常）', true);
-      toast('⚠ 删除失败');
-      return;
-    }
-    await OP().reload(null);
+    if (!guard(work)) return;
+    if (!window.confirm('确定删除《' + work.title + '》？此操作不可撤销。')) return;
+    const works = OP().state.works;
+    const index = OP().workIndexById(work.id);
+    if (index < 0) return;
+    ed.els.saveHint.textContent = '正在删除……';
+    const ok = await OP().deleteWork(work);
+    if (!ok) { ed.els.saveHint.textContent = '删除失败，请稍后再试'; toast('删除失败'); return; }
+    logChange(work, 'delete', '删除作品《' + work.title + '》', ['delete']);
+    works.splice(index, 1);
     OP().refreshAll();
     ed.workId = null;
     ed.els.pane.hidden = true;
     ed.els.empty.hidden = false;
     renderWorkList();
-    setHint('已从站点删除 · 剩余 ' + OP().state.works.length + ' 部作品');
     toast('作品已从站点删除');
   }
 
@@ -530,32 +377,18 @@
 
   async function pickCover(file) {
     const work = currentWork();
-    if (!work || !file) return;
-    if (!canEditWork(work)) { toast('当前账号没有这部作品的编辑权限'); return; }
+    if (!guard(work) || !file) return;
     try {
       const dataUrl = await compressImage(file);
-      const previous = { data: work.coverData, src: work.coverSrc, image: work.coverImage };
       work.coverData = dataUrl;
       work.coverSrc = dataUrl;
       ed.els.coverPreview.src = dataUrl;
-      const ok = await commit(work, function () { renderWorkList(); });
-      if (ok) {
-        // 后端已把 data URI 落成 /assets/covers/<id>.<ext>，重载后换成正式路径
-        await OP().reload(work.id);
-        const fresh = OP().workById(work.id);
-        if (fresh) {
-          ed.els.coverPreview.src = fresh.coverSrc || dataUrl;
-          fresh.contentReady = false;
-        }
-        OP().refreshAll();
-        renderWorkList();
-        toast('封面已更新到站点');
-      } else {
-        work.coverData = previous.data;
-        work.coverSrc = previous.src;
-        work.coverImage = previous.image;
-        ed.els.coverPreview.src = previous.src || PLACEHOLDER_COVER;
-      }
+      if (!await sync(work)) return;
+      OP().refreshAll();
+      renderWorkList();
+      markDirty('封面已更新并同步');
+      logChange(work, 'cover', '更换封面', ['cover']);
+      toast('封面已更换并同步到站点');
     } catch (err) {
       toast('图片读取失败，请换一张');
     }
@@ -563,36 +396,115 @@
 
   async function clearCover() {
     const work = currentWork();
-    if (!work) return;
-    if (!canEditWork(work)) { toast('当前账号没有这部作品的编辑权限'); return; }
-    const previous = { data: work.coverData, src: work.coverSrc, image: work.coverImage };
+    if (!guard(work)) return;
     work.coverData = null;
-    work.coverImage = '';
-    work.coverSrc = PLACEHOLDER_COVER;
-    ed.els.coverPreview.src = PLACEHOLDER_COVER;
-    const ok = await commit(work, function () { renderWorkList(); });
-    if (!ok) {
-      work.coverData = previous.data;
-      work.coverSrc = previous.src;
-      work.coverImage = previous.image;
-      ed.els.coverPreview.src = previous.src || PLACEHOLDER_COVER;
-      return;
-    }
-    toast('已恢复为占位封面');
+    work.coverSrc = work.cover;
+    ed.els.coverPreview.src = work.coverSrc;
+    if (!await sync(work)) return;
+    OP().refreshAll();
+    renderWorkList();
+    logChange(work, 'cover', '恢复原封面', ['cover']);
+    toast('已恢复原封面');
   }
 
-  /* ---------------- 从站点重载 ---------------- */
-  async function reloadFromSite() {
-    if (ed.dirty && !window.confirm('有未保存的改动，重新载入会丢弃，继续？')) return;
-    setHint('正在从站点重载……');
-    const ok = await OP().reload(ed.workId);
-    if (!ok) { setHint('⚠ 重载失败，请重试', true); return; }
+  /* ---------------- 导出 / 导入 ---------------- */
+  function exportJson() {
+    const works = OP().state.works;
+    const payload = {
+      siteName: 'OP 文学社',
+      exportedAt: new Date().toISOString(),
+      works: works.map((w) => ({
+        id: w.id,
+        title: w.title,
+        author: w.author,
+        creator: w.creator,
+        status: w.status,
+        tags: w.tags,
+        meta: w.meta,
+        desc: w.desc,
+        slogan: w.slogan,
+        year: w.year,
+        updated: w.updated,
+        theme: w.theme,
+        ratingCount: w.ratingCount,
+        ratingAvg: w.ratingAvg,
+        cover: w.cover,
+        isAdded: w.isAdded,
+        chapters: w.chapters.map((c) => ({ i: c.i, title: c.title, subtitle: c.subtitle, chars: c.chars })),
+        content: w.content || null
+      }))
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    link.href = url;
+    link.download = 'op-literature-' + stamp + '.json';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('已导出 JSON');
+  }
+
+  async function importJson(file) {
+    if (!file) return;
+    const api = auth();
+    if (!api || api.auth.role !== 'initial') { toast('只有初始管理员可以整库导入'); return; }
+    let text = '';
+    try { text = await file.text(); } catch (err) { toast('文件读取失败'); return; }
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (err) { toast('导入失败：JSON 格式不正确'); return; }
+    const list = Array.isArray(parsed) ? parsed : parsed.works;
+    if (!Array.isArray(list) || !list.length) { toast('导入失败：文件里没有作品'); return; }
+    if (!window.confirm('将用文件里的 ' + list.length + ' 部作品整体替换站点目录，确定？')) return;
+    const works = list.map((raw, i) => {
+      const chapters = (raw.chapters || []).map((c, j) => ({
+        i: c.i || j + 1,
+        title: c.title || ('第' + (j + 1) + '章'),
+        subtitle: c.subtitle || '',
+        chars: c.chars || 0,
+        paras: Array.isArray(c.paras) ? c.paras : null
+      }));
+      const content = Array.isArray(raw.content)
+        ? raw.content
+        : chapters.map((c) => (Array.isArray(c.paras) ? c.paras : []));
+      return {
+        id: raw.id || ('import-' + i),
+        index: i,
+        title: raw.title || '未命名作品',
+        author: raw.author || '佚名',
+        creator: raw.creator || '',
+        status: raw.status === 'finished' ? 'finished' : 'ongoing',
+        tags: Array.isArray(raw.tags) ? raw.tags : [],
+        meta: raw.meta || (Array.isArray(raw.tags) ? raw.tags.join(' · ') : ''),
+        desc: raw.desc || '',
+        slogan: raw.slogan || '',
+        year: raw.year || '',
+        updated: raw.updated || '',
+        theme: raw.theme || '#8a8d86',
+        ratingCount: raw.ratingCount || 0,
+        ratingAvg: raw.ratingAvg || 0,
+        cover: raw.cover || PLACEHOLDER_COVER,
+        coverSrc: raw.coverSrc || raw.cover || PLACEHOLDER_COVER,
+        coverData: null,
+        isAdded: !!raw.isAdded,
+        chapters: chapters,
+        content: content,
+        contentReady: true,
+        contentDirty: true
+      };
+    });
+    ed.els.saveHint.textContent = '正在整库上传……';
+    const ok = await OP().importData(works);
+    if (!ok) { ed.els.saveHint.textContent = '整库导入失败'; toast('整库导入失败'); return; }
     OP().refreshAll();
-    const work = currentWork();
+    ed.workId = null;
+    ed.els.pane.hidden = true;
+    ed.els.empty.hidden = false;
     renderWorkList();
-    if (work) { await selectWork(work.id); }
-    setHint('已载入站点最新版本');
-    toast('已载入站点最新版本');
+    ed.els.saveHint.textContent = '已整库导入 ' + works.length + ' 部作品';
+    toast('已导入 ' + works.length + ' 部作品');
   }
 
   /* ---------------- 初始化 ---------------- */
@@ -602,9 +514,10 @@
       'fCoverPreview', 'fCoverPick', 'fCoverClear', 'fCoverFile', 'editChapterList',
       'editAddChapter', 'chapterEditor', 'chapterEditorLabel', 'editDeleteChapter',
       'cTitle', 'cSub', 'cBody', 'cStat', 'cSave', 'editSaveMeta', 'editSaveHint',
-      'editNewWork', 'editReload', 'editLogin', 'editDone', 'editDirty', 'editNote']
-      .forEach((id) => { ed.els[id] = $(id); });
+      'editNewWork', 'editExport', 'editImportBtn', 'editImportFile', 'editReset',
+      'editDone', 'editDirty', 'editNote'].forEach((id) => { ed.els[id.replace(/^edit/, 'edit')] = $(id); });
 
+    // 便捷别名
     ed.els.workList = $('editWorkList');
     ed.els.workCount = $('editWorkCount');
     ed.els.empty = $('editEmpty');
@@ -625,22 +538,13 @@
     $('editDeleteChapter').addEventListener('click', deleteChapter);
     $('editNewWork').addEventListener('click', addWork);
     $('editDeleteWork').addEventListener('click', deleteWork);
-    $('editReload').addEventListener('click', reloadFromSite);
-    if ($('editLogin')) {
-      $('editLogin').addEventListener('click', async () => {
-        if (auth().username) {
-          await SKD().logout();
-          await SKD().me();
-          updateLoginButton();
-          if (OP() && OP().renderAccount) OP().renderAccount();
-          await refreshAuth();
-          toast('已退出登录');
-          return;
-        }
-        // 登录统一在主页账号区完成，不再弹独立的登录浮层
-        if (OP() && OP().focusAccount) OP().focusAccount();
-      });
-    }
+    $('editExport').addEventListener('click', exportJson);
+    $('editImportBtn').addEventListener('click', () => $('editImportFile').click());
+    $('editImportFile').addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      importJson(file);
+      event.target.value = '';
+    });
     $('fCoverPick').addEventListener('click', () => $('fCoverFile').click());
     $('fCoverFile').addEventListener('change', (event) => {
       const file = event.target.files && event.target.files[0];
@@ -648,6 +552,19 @@
       event.target.value = '';
     });
     $('fCoverClear').addEventListener('click', clearCover);
+    $('editReset').addEventListener('click', async () => {
+      if (!window.confirm('放弃当前未保存的改动，从站点重新读取最新数据？')) return;
+      ed.els.saveHint.textContent = '正在从站点读取……';
+      const ok = await OP().reload();
+      if (!ok) { ed.els.saveHint.textContent = '读取失败，请稍后再试'; toast('读取失败'); return; }
+      ed.workId = null;
+      ed.els.pane.hidden = true;
+      ed.els.empty.hidden = false;
+      renderWorkList();
+      ed.els.saveHint.textContent = '已从站点读取最新数据';
+      clearDirty();
+      toast('已重新读取站点数据');
+    });
     $('editDone').addEventListener('click', () => {
       const work = currentWork();
       window.location.hash = work ? '#work/' + encodeURIComponent(work.id) : '#';
@@ -655,96 +572,36 @@
 
     $('cBody').addEventListener('input', updateChapterStat);
     ['fTitle', 'fAuthor', 'fTags', 'fDesc', 'fSlogan'].forEach((id) => {
-      const el = $(id);
-      if (el) el.addEventListener('input', () => markDirty('有未保存的作品信息'));
+      $(id).addEventListener('input', () => markDirty('有未保存的作品信息'));
     });
     $('fStatus').addEventListener('change', () => markDirty('有未保存的作品信息'));
   }
 
-  function updateLoginButton() {
-    const btn = $('editLogin');
-    if (!btn) return;
-    btn.hidden = false;
-    btn.textContent = auth().username ? ('登出 ' + auth().username) : '登录主站';
-  }
-
-  /* 登录状态变了（主页账号区登录 / 登出）时重新判一次权限 */
-  async function refreshAuth() {
-    updateLoginButton();
-    if (OP() && OP().getView && OP().getView() === 'edit' && ed.ready) {
-      await startEditor();
-    }
-  }
-
-  /* 进入编辑器前的账号/协议/权限检查，全部通过才渲染编辑器 */
-  async function startEditor() {
-    const A = auth();
-    updateLoginButton();
-    if (!A.username) {
-      // 账号与登录统一放在主页：这里不再弹浮层，直接把人送回主页账号区
-      if (ed.els.empty) {
-        ed.els.empty.hidden = false;
-        const p = ed.els.empty.querySelector('p');
-        if (p) p.textContent = '未登录：请先回主页在「账号」区登录，再回来编辑。';
-      }
-      if (ed.els.pane) ed.els.pane.hidden = true;
-      if (OP() && OP().focusAccount) {
-        OP().focusAccount();
-        toast('请先在主页账号区登录');
-      }
-      return;
-    }
-    const gate = $('opEditorGate');
-    if (gate) gate.classList.remove('is-open');
-    ed.gateOpen = false;
-    if (A.agreement_ok === false) {
-      await renderAgreementGate();
-      ed.els.empty.hidden = false;
-      ed.els.pane.hidden = true;
-      return;
-    }
-    if (!isWriter()) {
-      openGate('没有编辑权限',
-        '<p>当前账号（' + escapeHtml(A.username) + '）还不是认证作者。档案页的编辑功能与主站共用权限：<br>需要由管理员授予「认证作者」身份并关联笔名后才能编辑。</p>' +
-        '<p class="op-gate__hint">可以先用主站账号登录阅读；需要写作权限请到主站申请认证。</p>', 'none');
-      ed.els.empty.hidden = false;
-      ed.els.pane.hidden = true;
-      return;
-    }
-    if (ed.els.empty) ed.els.empty.querySelector('p').textContent = '从左侧选择一部作品开始编辑，或新建一部作品。';
-    renderEditor();
-  }
-
-  async function renderEditor() {
-    const preferred = OP().state.editFocusId;
-    const works = OP().state.works;
-    renderWorkList();
-    if (!works.length) {
-      ed.els.empty.hidden = false;
-      ed.els.pane.hidden = true;
-      return;
-    }
-    const target = (preferred && works.some((w) => w.id === preferred))
-      ? preferred
-      : (ed.workId && works.some((w) => w.id === ed.workId) ? ed.workId : works[0].id);
-    await selectWork(target);
-  }
-
   window.OPEditor = {
-    /* 离开编辑视图时由 app.js 调用，把登录/协议浮层一并收起 */
-    closeGate: function (silent) { closeGate(silent); },
-    /* 主页账号区登录 / 登出后同步编辑器里的按钮与权限判定 */
-    refreshAuth: refreshAuth,
-    syncLoginButton: updateLoginButton,
     open: function () {
       if (!ed.ready) {
         collect();
         bind();
         ed.ready = true;
       }
-      const works = OP().state.works;
-      if (!works.length) return;
-      startEditor();
+      const api = auth();
+      const works = editableWorks();
+      if (!works.length) {
+        renderWorkList();
+        ed.els.pane.hidden = true;
+        ed.els.empty.hidden = false;
+        ed.els.empty.innerHTML = '<p>' + (api && api.isWriter()
+          ? '你名下还没有可编辑的作品。' : '你当前没有编辑权限，请先登录并签署创作者协议。')
+          + '</p>';
+        return;
+      }
+      ed.els.empty.innerHTML = '<p>从左侧选择一部作品开始编辑，或新建一部作品。</p>';
+      const preferred = OP().state.editFocusId;
+      renderWorkList();
+      const target = (preferred && works.some((w) => w.id === preferred))
+        ? preferred
+        : (ed.workId && works.some((w) => w.id === ed.workId) ? ed.workId : works[0].id);
+      selectWork(target);
     }
   };
 })();

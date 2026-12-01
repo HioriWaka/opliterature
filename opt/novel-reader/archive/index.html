@@ -32,6 +32,7 @@
     </button>
 
     <div class="header-links">
+      <button class="text-link account-link magnetic" id="accountLink" type="button" title="登录 / 注册主站账号">登录</button>
       <a class="text-link back-link magnetic" href="/">主站</a>
       <button class="text-link edit-link magnetic" id="editLink" type="button" data-action="edit">编辑</button>
       <button class="text-link about-link magnetic" id="aboutLink" type="button" data-action="about">关于</button>
@@ -44,6 +45,32 @@
       <div class="home-edition" aria-hidden="true">
         <span>OP LITERATURE</span>
         <span>2023—2026</span>
+      </div>
+
+      <!-- 账号区：登录态、登录 / 注册都在主页这一块里完成（与主站同一套账号） -->
+      <div class="home-account" id="homeAccount" aria-live="polite">
+        <p class="home-account__kicker">ACCOUNT&nbsp; / &nbsp;账号</p>
+
+        <p class="home-account__state" id="accountState">正在确认登录状态……</p>
+
+        <form class="home-account__form" id="accountForm" hidden autocomplete="on">
+          <label>用户名<input id="accountUser" type="text" name="username" autocomplete="username" placeholder="3-32 位字母 / 数字 / 中文" spellcheck="false"></label>
+          <label>密码<input id="accountPwd" type="password" name="password" autocomplete="current-password" placeholder="至少 6 位"></label>
+          <p class="home-account__err" id="accountErr"></p>
+          <div class="home-account__actions">
+            <button class="pill pill--solid" type="submit" id="accountSubmit">登录</button>
+            <button class="pill" type="button" id="accountSwitch">注册新账号</button>
+          </div>
+        </form>
+
+        <div class="home-account__signed" id="accountSigned" hidden>
+          <p class="home-account__name" id="accountName"></p>
+          <p class="home-account__meta" id="accountMeta"></p>
+          <div class="home-account__actions">
+            <a class="pill" href="/me" title="主站个人主页">个人主页</a>
+            <button class="pill pill--ghost" type="button" id="accountLogout">退出登录</button>
+          </div>
+        </div>
       </div>
 
       <div class="rail-shell" id="railShell">

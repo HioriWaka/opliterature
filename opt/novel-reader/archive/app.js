@@ -1004,6 +1004,169 @@
   }
 
   /* ------------------------------------------------------------------
+     10.5 主页账号区（与主站同一套账号，走 /api/me /api/login /api/register）
+     ------------------------------------------------------------------ */
+  const ROLE_TEXT = {
+    initial: '初始管理员',
+    certified: '认证作者',
+    regular: '普通用户'
+  };
+
+  let accountMode = 'login';   // 'login' | 'register'
+  let accountBusy = false;
+
+  function authState() {
+    return window.AUTH || {};
+  }
+
+  function accountMetaText(A) {
+    const bits = [];
+    if (A.role) bits.push(ROLE_TEXT[A.role] || A.role);
+    if (A.author) bits.push('笔名 ' + A.author);
+    if (A.uid) bits.push('UID ' + A.uid);
+    if (A.agreement_ok === false) bits.push('尚未签署创作者协议');
+    return bits.join(' · ');
+  }
+
+  function setAccountError(message) {
+    if (els.accountErr) els.accountErr.textContent = message || '';
+  }
+
+  function syncAccountMode() {
+    const isReg = accountMode === 'register';
+    if (els.accountSubmit) els.accountSubmit.textContent = isReg ? '注册并登录' : '登录';
+    if (els.accountSwitch) els.accountSwitch.textContent = isReg ? '已有账号，去登录' : '注册新账号';
+    if (els.accountPwd) els.accountPwd.setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+    setAccountError('');
+  }
+
+  /* 把 window.AUTH 的结果画到主页账号区；同时刷新编辑器里的登录按钮 */
+  function renderAccount() {
+    const A = authState();
+    const signedIn = !!A.username;
+
+    if (els.accountState) els.accountState.hidden = signedIn;
+    if (els.accountState && !signedIn) {
+      els.accountState.textContent = '还没有登录。作品档案与主站共用同一套账号，登录后即可评分、收藏与编辑。';
+    }
+    if (els.accountForm) els.accountForm.hidden = signedIn;
+    if (els.accountSigned) els.accountSigned.hidden = !signedIn;
+
+    if (signedIn) {
+      if (els.accountName) els.accountName.textContent = A.username;
+      if (els.accountMeta) els.accountMeta.textContent = accountMetaText(A) || '已登录';
+    }
+
+    if (els.accountLink) {
+      els.accountLink.textContent = signedIn ? A.username : '登录';
+      els.accountLink.title = signedIn
+        ? '已登录：' + A.username + '（点击回到账号区）'
+        : '登录 / 注册主站账号';
+      els.accountLink.classList.toggle('is-signed', signedIn);
+    }
+
+    if (window.OPEditor && typeof window.OPEditor.syncLoginButton === 'function') {
+      window.OPEditor.syncLoginButton();
+    }
+  }
+
+  function focusAccountBlock() {
+    if (state.view !== 'home') navigate('#');
+    window.setTimeout(() => {
+      const A = authState();
+      if (els.accountUser && !A.username) {
+        try { els.accountUser.focus({ preventScroll: true }); } catch (err) { /* 忽略 */ }
+      }
+      if (els.homeAccount && els.homeAccount.scrollIntoView) {
+        try { els.homeAccount.scrollIntoView({ block: 'nearest' }); } catch (err) { /* 忽略 */ }
+      }
+    }, 80);
+  }
+
+  async function submitAccount(event) {
+    if (event) event.preventDefault();
+    if (accountBusy) return;
+    const sdk = skd();
+    if (!sdk) { setAccountError('接口未加载，请刷新重试'); return; }
+
+    const username = (els.accountUser && els.accountUser.value || '').trim();
+    const password = (els.accountPwd && els.accountPwd.value) || '';
+    if (!username || !password) { setAccountError('请输入用户名和密码'); return; }
+
+    accountBusy = true;
+    if (els.accountSubmit) els.accountSubmit.disabled = true;
+    setAccountError(accountMode === 'register' ? '注册中……' : '登录中……');
+    try {
+      const res = accountMode === 'register'
+        ? await sdk.register(username, password)
+        : await sdk.login(username, password);
+      if (!res || res.ok !== true) {
+        setAccountError((res && res.error) || (accountMode === 'register' ? '注册失败' : '登录失败'));
+        return;
+      }
+      // 注册接口只建账号不建会话：注册成功后立刻登录一次
+      if (accountMode === 'register') {
+        const loginRes = await sdk.login(username, password);
+        if (!loginRes || loginRes.ok !== true) {
+          setAccountError('注册成功，但自动登录失败，请手动登录');
+          accountMode = 'login';
+          syncAccountMode();
+          return;
+        }
+      }
+      await sdk.me();
+      if (els.accountPwd) els.accountPwd.value = '';
+      setAccountError('');
+      renderAccount();
+      toast('已登录：' + (authState().username || username));
+      // 账号变了，编辑权限要重新判一次
+      if (window.OPEditor && typeof window.OPEditor.refreshAuth === 'function') {
+        window.OPEditor.refreshAuth();
+      }
+    } catch (err) {
+      setAccountError('网络异常，请稍后重试');
+    } finally {
+      accountBusy = false;
+      if (els.accountSubmit) els.accountSubmit.disabled = false;
+    }
+  }
+
+  async function logoutAccount() {
+    const sdk = skd();
+    if (!sdk) return;
+    if (els.accountLogout) els.accountLogout.disabled = true;
+    try {
+      await sdk.logout();
+      await sdk.me();
+    } catch (err) { /* 忽略，按未登录处理 */ }
+    if (els.accountLogout) els.accountLogout.disabled = false;
+    accountMode = 'login';
+    syncAccountMode();
+    renderAccount();
+    toast('已退出登录');
+    if (window.OPEditor && typeof window.OPEditor.refreshAuth === 'function') {
+      window.OPEditor.refreshAuth();
+    }
+  }
+
+  function bindAccount() {
+    if (els.accountForm) els.accountForm.addEventListener('submit', submitAccount);
+    if (els.accountSwitch) {
+      els.accountSwitch.addEventListener('click', () => {
+        accountMode = accountMode === 'register' ? 'login' : 'register';
+        syncAccountMode();
+        if (els.accountUser) els.accountUser.focus();
+      });
+    }
+    if (els.accountLogout) els.accountLogout.addEventListener('click', logoutAccount);
+    if (els.accountLink) els.accountLink.addEventListener('click', focusAccountBlock);
+    if (els.accountUser) {
+      els.accountUser.addEventListener('input', () => setAccountError(''));
+    }
+    syncAccountMode();
+  }
+
+  /* ------------------------------------------------------------------
      11. 杂项交互
      ------------------------------------------------------------------ */
   function toast(message) {
@@ -1146,7 +1309,10 @@
       'indexSearch', 'aboutWorkCount', 'aboutChapterCount', 'aboutStatWorks',
       'aboutStatChapters', 'aboutStatWords', 'footerStats', 'aboutCollage1',
       'aboutCollage2', 'aboutCollage3', 'centerNavLabel', 'aboutLink', 'tocDrawer',
-      'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer'
+      'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer',
+      'homeAccount', 'accountLink', 'accountState', 'accountForm', 'accountUser',
+      'accountPwd', 'accountErr', 'accountSubmit', 'accountSwitch', 'accountSigned',
+      'accountName', 'accountMeta', 'accountLogout'
     ].forEach((id) => { els[id] = $(id); });
 
     els.rail = $('projectRail');
@@ -1177,6 +1343,9 @@
     try {
       if (window.SKD && window.SKD.me) await window.SKD.me();
     } catch (err) { /* 未登录也能读 */ }
+
+    bindAccount();
+    renderAccount();
 
     buildRail();
     bindRailEvents();
@@ -1263,6 +1432,8 @@
     rebuildIndex: buildIndex,
     fillAbout: fillAbout,
     showWork: showWork,
+    renderAccount: renderAccount,
+    focusAccount: focusAccountBlock,
     getView: function () { return state.view; }
   };
 

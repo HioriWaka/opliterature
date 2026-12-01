@@ -627,9 +627,18 @@
     $('editDeleteWork').addEventListener('click', deleteWork);
     $('editReload').addEventListener('click', reloadFromSite);
     if ($('editLogin')) {
-      $('editLogin').addEventListener('click', () => {
-        if (auth().username) { SKD().logout().then(() => window.location.reload()); return; }
-        openGate('登录主站账号', '<p>作品档案与主站共用同一套账号。登录后即可编辑你有权限的作品。</p>', 'login');
+      $('editLogin').addEventListener('click', async () => {
+        if (auth().username) {
+          await SKD().logout();
+          await SKD().me();
+          updateLoginButton();
+          if (OP() && OP().renderAccount) OP().renderAccount();
+          await refreshAuth();
+          toast('已退出登录');
+          return;
+        }
+        // 登录统一在主页账号区完成，不再弹独立的登录浮层
+        if (OP() && OP().focusAccount) OP().focusAccount();
       });
     }
     $('fCoverPick').addEventListener('click', () => $('fCoverFile').click());
@@ -659,15 +668,30 @@
     btn.textContent = auth().username ? ('登出 ' + auth().username) : '登录主站';
   }
 
+  /* 登录状态变了（主页账号区登录 / 登出）时重新判一次权限 */
+  async function refreshAuth() {
+    updateLoginButton();
+    if (OP() && OP().getView && OP().getView() === 'edit' && ed.ready) {
+      await startEditor();
+    }
+  }
+
   /* 进入编辑器前的账号/协议/权限检查，全部通过才渲染编辑器 */
   async function startEditor() {
     const A = auth();
     updateLoginButton();
     if (!A.username) {
-      openGate('登录主站账号', '<p>作品档案与主站共用同一套账号。登录后即可编辑你有权限的作品。</p>', 'login');
-      ed.els.empty.hidden = false;
-      ed.els.pane.hidden = true;
-      if (ed.els.empty) ed.els.empty.querySelector('p').textContent = '未登录：请先在右上角「登录主站」中登录，再回来编辑。';
+      // 账号与登录统一放在主页：这里不再弹浮层，直接把人送回主页账号区
+      if (ed.els.empty) {
+        ed.els.empty.hidden = false;
+        const p = ed.els.empty.querySelector('p');
+        if (p) p.textContent = '未登录：请先回主页在「账号」区登录，再回来编辑。';
+      }
+      if (ed.els.pane) ed.els.pane.hidden = true;
+      if (OP() && OP().focusAccount) {
+        OP().focusAccount();
+        toast('请先在主页账号区登录');
+      }
       return;
     }
     const gate = $('opEditorGate');
@@ -709,6 +733,9 @@
   window.OPEditor = {
     /* 离开编辑视图时由 app.js 调用，把登录/协议浮层一并收起 */
     closeGate: function (silent) { closeGate(silent); },
+    /* 主页账号区登录 / 登出后同步编辑器里的按钮与权限判定 */
+    refreshAuth: refreshAuth,
+    syncLoginButton: updateLoginButton,
     open: function () {
       if (!ed.ready) {
         collect();

@@ -86,8 +86,27 @@ body[data-view="read"] .site-header button,body[data-view="edit"] .site-header b
 .main-stage{z-index:1;overflow:hidden}
 .home-view{opacity:1;visibility:visible;transition:opacity .6s,visibility .6s}
 body:not([data-view="home"]) .home-view{opacity:0;visibility:hidden;pointer-events:none}
-.home-edition{position:absolute;left:var(--pad);bottom:calc(96px + 8vh);display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:8px;letter-spacing:.1em;opacity:.6}
+.home-edition{position:absolute;left:var(--pad);bottom:96px;display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:8px;letter-spacing:.1em;opacity:.6}
 .home-edition span:first-child{color:var(--page-fg)}
+
+/* ---------- 主页账号区 ---------- */
+.home-account{position:absolute;left:var(--pad);bottom:150px;width:auto;max-width:min(600px,52vw);display:flex;flex-direction:column;gap:8px;opacity:0;transform:translateY(7px);transition:opacity .9s .75s,transform .9s .75s var(--ease)}
+.is-ready .home-account{opacity:1;transform:translateY(0)}
+.home-account__kicker{margin:0;font-family:var(--cond);font-size:8px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.home-account__state{margin:0;font-size:9px;line-height:1.6;letter-spacing:.02em;color:var(--muted)}
+.home-account__form{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.home-account__form label{display:flex;flex-direction:column;gap:5px;flex:0 1 172px;min-width:0;font-size:8px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.home-account__form input{height:26px;padding:0 0 4px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--page-fg);font-family:var(--sans);font-size:10px;letter-spacing:.02em;outline:none;transition:border-color .3s}
+.home-account__form input::placeholder{color:#6e706a;font-size:9px}
+.home-account__form input:focus{border-color:var(--accent)}
+.home-account__err{flex:1 1 100%;margin:0;font-size:8px;line-height:1.5;color:#d98a7a}
+.home-account__err:empty{display:none}
+.home-account__actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:1px}
+.home-account__actions .pill{height:27px;padding:0 13px;font-size:8px}
+.home-account__signed{display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.home-account__signed[hidden],.home-account__form[hidden]{display:none!important}
+.home-account__name{margin:0;font-family:var(--serif);font-size:17px;font-weight:600;line-height:1.25;letter-spacing:.02em;color:var(--page-fg);word-break:break-all}
+.home-account__meta{margin:0;font-size:8px;line-height:1.6;letter-spacing:.04em;color:var(--muted)}
 
 .rail-title{position:absolute;z-index:2;left:var(--pad);top:50%;width:40vw;max-width:560px;transform:translateY(-54%);pointer-events:none}
 .rail-title__meta{display:flex;align-items:center;gap:11px;margin-bottom:18px;font-family:var(--cond);font-size:9px;letter-spacing:.14em;color:var(--muted)}
@@ -352,6 +371,10 @@ body[data-view="about"]{--page-bg:#d8d4c9;--page-fg:#1a1a18;--muted:#6d6a62;--ac
   .ruler span:nth-child(5n+1){height:16px}
   .center-nav{top:36px}
   .home-edition{top:auto;bottom:24%;font-size:7px}
+  .home-account{bottom:calc(24% + 44px);width:min(320px,calc(41vw - var(--pad) * 2));max-width:320px}
+  .home-account__state{display:none}
+  .home-account__form label{flex:1 1 100%}
+  .home-account__signed{flex-direction:column;align-items:flex-start;gap:7px}
   .rail-title{width:34vw;max-width:360px}
   .rail-title__lines{font-size:max(22px,min(8vw,calc(30vw / var(--chars,6))))}
   .rail-title__cn{font-size:10px;margin-top:14px}
@@ -401,6 +424,11 @@ body[data-view="about"]{--page-bg:#d8d4c9;--page-fg:#1a1a18;--muted:#6d6a62;--ac
   .slice{flex-basis:52px;height:31vh;min-height:210px;max-height:300px}
   .slice.is-active{flex-basis:clamp(120px,36vw,155px);transform:translateY(-5px)}
   .rail-hint{left:var(--pad);top:auto;bottom:18vh;font-size:6px;width:150px}
+  .home-account{left:var(--pad);right:var(--pad);top:200px;bottom:auto;max-width:none;gap:6px}
+  .home-account__state{display:none}
+  .home-account__form{gap:10px 12px}
+  .home-account__form label{flex:1 1 42%}
+  .home-account__name{font-size:15px}
   .footer-status{left:var(--pad);bottom:25px;max-width:56vw;font-size:6px;line-height:1.4}
   .footer-links{right:var(--pad);bottom:23px}
   .footer-links button{font-size:7px}

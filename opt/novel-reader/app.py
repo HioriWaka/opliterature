@@ -855,6 +855,14 @@ def _cache_policy(resp):
     path = request.path
     if path.startswith("/api/") or path.startswith("/stylecheck/api/"):
         resp.headers["Cache-Control"] = "no-store"
+    elif path.startswith("/archive/assets/fonts/"):
+        # 档案子站自带 7 个 ttf（约 1.2MB），文件名不变内容就不变，值得长缓存；
+        # 其余 /archive/ 资源（app.js / editor.js / styles.css）改一次就要生效，走 no-cache。
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif path.startswith("/archive/assets/covers/"):
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+    elif path.startswith("/archive/"):
+        resp.headers["Cache-Control"] = "no-cache"
     elif path.startswith("/assets/content/") or path.startswith("/assets/covers/"):
         resp.headers["Cache-Control"] = "no-cache"
     elif path.startswith("/assets/"):
@@ -1970,8 +1978,8 @@ def robots_txt():
 def sitemap_xml():
     """把全部作品子页、章节子页与作者子页列给搜索引擎，子页才有被收录的可能。"""
     esc = _html.escape
-    # 原先还收录 /archive/，现在它只是 302 到 /?layout=rail 的兼容入口，
-    # sitemap 里不该出现跳转地址，交给搜索引擎自然处理即可。
+    # /archive/ 是档案子站，按需求不在主站任何位置给入口，sitemap 里也不收录，
+    # 只保留直接访问可用。
     rows = [(SITE_ORIGIN + "/", None)]
     data = read_novel_data()
     pens = []
@@ -2332,13 +2340,74 @@ def api_search():
     return jsonify(res)
 
 
-# 旧的作品档案子站 /archive/ 已下线：轨道版式不再提供，主站只有书架网格一版。
-# 保留 302 是为了不打断旧分享链接与浏览器缓存里的书签。
-@app.route("/archive", strict_slashes=False)
+# ---------------------------------------------------------------------------
+# /archive/ —— 作品档案子站（轨道式首页 + 阅读器 + 编辑器）
+#
+# 与旧版（commit 18fd8c0 下线的那一版）的区别：
+#   1. 不再自带一份作品数据。目录读 /api/data，正文读 /api/content/<id>，
+#      保存写 /api/work/<id>，删作品走 DELETE /api/work/<id>：
+#      档案页与主站是同一份数据、同一套账号、同一套权限判定。
+#   2. 不再用 localStorage 假装登录，编辑时用主站 session cookie。
+#   3. 静态文件走独立白名单，不进 assets/ 根目录（那一层是 30 天 immutable 缓存，
+#      同名文件原地覆盖会长期命中旧版本）。
+#   4. /archive 不带斜杠也直接 200（旧版踩过 308 把分享链接打断的坑）。
+# ---------------------------------------------------------------------------
+ARCHIVE_DIR = os.path.join(BASE, "archive")
+ARCHIVE_ALLOWED_FILES = {"index.html", "styles.css", "app.js", "editor.js"}
+ARCHIVE_ASSET_DIRS = {
+    "assets/fonts": (".ttf", ".woff", ".woff2"),
+    "assets/covers": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"),
+    "data": (".json",),
+}
+
+
+def _archive_target(rel):
+    """把 /archive/<rel> 映射到磁盘路径；不合法返回 None。"""
+    if not rel or rel in ("index.html", "archive.html"):
+        return os.path.join(ARCHIVE_DIR, "index.html")
+    rel = rel.replace("\\", "/").strip("/")
+    if not rel or ".." in rel.split("/"):
+        return None
+    allowed = rel in ARCHIVE_ALLOWED_FILES
+    if not allowed:
+        best = None
+        for prefix in ARCHIVE_ASSET_DIRS:
+            if rel.startswith(prefix + "/"):
+                if best is None or len(prefix) > len(best):
+                    best = prefix
+        if best:
+            rest = rel[len(best) + 1:]
+            if rest and "/" not in rest and not rest.startswith("."):
+                ext = os.path.splitext(rest)[1].lower()
+                if ext in ARCHIVE_ASSET_DIRS[best]:
+                    allowed = True
+    if not allowed:
+        return None
+    target = os.path.join(ARCHIVE_DIR, *rel.split("/"))
+    if not os.path.abspath(target).startswith(os.path.abspath(ARCHIVE_DIR) + os.sep):
+        return None
+    return target
+
+
+@app.route("/archive", defaults={"p": ""}, strict_slashes=False)
 @app.route("/archive/<path:p>", strict_slashes=False)
 def archive_route(p=""):
-    """旧的作品档案子站入口：一律 302 回主站书架。"""
-    return redirect("/", code=302)
+    """作品档案子站。不带斜杠的 /archive 也直接返回页面，不做 308。"""
+    target = _archive_target(p)
+    if not target or not os.path.isfile(target):
+        abort(404)
+    resp = send_file(target, conditional=True)
+    rel = os.path.relpath(target, ARCHIVE_DIR).replace("\\", "/")
+    if rel.endswith(".html"):
+        resp.headers["Cache-Control"] = "no-cache"
+    elif rel.startswith("assets/fonts/"):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif rel.startswith("assets/covers/"):
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+    else:
+        # app.js / editor.js / styles.css / themes.json：改一次就要立刻生效
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 @app.route("/", defaults={"p": "index.html"})
 @app.route("/<path:p>")

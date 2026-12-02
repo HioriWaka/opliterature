@@ -67,7 +67,7 @@
   --ease-in-out:cubic-bezier(.76,0,.24,1);
   --sans:Inter,-apple-system,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --cond:Oswald,-apple-system,"Segoe UI",sans-serif;
-  --serif:"Noto Serif SC","Songti SC",Georgia,serif;
+  --serif:"Noto Serif SC","Songti SC","STSong","SimSun","Noto Serif CJK SC","Source Han Serif SC",Georgia,serif;
 }
 
 /* 浅色主题：变量整体换一套，其余规则不动 */

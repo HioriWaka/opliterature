@@ -2353,7 +2353,10 @@ def api_search():
 #   4. /archive 不带斜杠也直接 200（旧版踩过 308 把分享链接打断的坑）。
 # ---------------------------------------------------------------------------
 ARCHIVE_DIR = os.path.join(BASE, "archive")
-ARCHIVE_ALLOWED_FILES = {"index.html", "styles.css", "fonts.css", "app.js", "auth.js", "account.js", "editor.js"}
+ARCHIVE_ALLOWED_FILES = {
+    "index.html", "styles.css", "fonts.css", "app.js", "auth.js", "account.js", "editor.js",
+    "mock.js", "opgirl.js", "relay.js",
+}
 ARCHIVE_ASSET_DIRS = {
     "assets/fonts": (".ttf", ".woff", ".woff2"),
     "assets/covers": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"),

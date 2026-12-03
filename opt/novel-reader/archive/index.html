@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -56,6 +56,7 @@
         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.8v2.1M12 19.1v2.1M4.3 4.3l1.5 1.5M18.2 18.2l1.5 1.5M2.8 12h2.1M19.1 12h2.1M18.2 5.8l-1.5 1.5M5.8 18.2l-1.5 1.5"/></svg>
         <span class="sr-only">外观设置</span>
       </button>
+      <button class="text-link nav-link magnetic" id="navLink" type="button" data-action="nav">目录</button>
       <button class="text-link edit-link magnetic" id="editLink" type="button" data-action="edit" hidden>编辑</button>
       <a class="text-link back-link magnetic" href="/" title="返回 OP 文学社主站">主站</a>
       <button class="text-link about-link magnetic" id="aboutLink" type="button" data-action="about">关于</button>
@@ -198,6 +199,7 @@
     </div>
 
     <nav class="footer-links" aria-label="快捷导航">
+      <button class="magnetic" type="button" data-action="nav">栏目</button>
       <button class="magnetic" type="button" data-action="index">作品索引</button>
       <button class="magnetic" type="button" data-action="random">随机一部</button>
       <button class="magnetic" id="resetView" type="button" data-action="reset">回到起点</button>
@@ -257,6 +259,208 @@
         <p class="index-empty" id="indexEmpty" hidden>没有符合条件的作品。</p>
       </div>
     </div>
+  </section>
+
+  <!-- ============ 栏目：总目录 ============ -->
+  <section class="overlay nav-view" id="navView" aria-label="栏目" aria-hidden="true">
+    <div class="nav-layout">
+      <div class="nav-head">
+        <p class="section-kicker">CONTENTS&nbsp; / &nbsp;栏目&nbsp; / &nbsp;OP LITERATURE CLUB</p>
+        <h2 class="nav-title">栏目</h2>
+        <p class="nav-note">作品是摊开的轨道，OP娘 是书店里读过全部书的那个人，接龙是一张大家轮流写的纸。四个入口，同一套阅读语气。</p>
+      </div>
+
+      <ol class="nav-list">
+        <li class="nav-row" style="--i:0">
+          <button type="button" data-action="home">
+            <span class="nav-row__num">01</span>
+            <span class="nav-row__main">
+              <span class="nav-row__title">作品档案</span>
+              <span class="nav-row__en">ARCHIVE</span>
+            </span>
+            <span class="nav-row__desc">20 部原创小说，按轨道顺序摊开。滚动或拖动，停到中间再进去读。</span>
+            <span class="nav-row__go" aria-hidden="true">↗</span>
+          </button>
+        </li>
+        <li class="nav-row" style="--i:1">
+          <button type="button" data-action="opgirl">
+            <span class="nav-row__num">02</span>
+            <span class="nav-row__main">
+              <span class="nav-row__title">OP娘 · 问答</span>
+              <span class="nav-row__en">Q &amp; A</span>
+            </span>
+            <span class="nav-row__desc">问她书里的细节、人物的去向，或者让她按心情替你挑一本。</span>
+            <span class="nav-row__go" aria-hidden="true">↗</span>
+          </button>
+        </li>
+        <li class="nav-row" style="--i:2">
+          <button type="button" data-action="relay">
+            <span class="nav-row__num">03</span>
+            <span class="nav-row__main">
+              <span class="nav-row__title">故事接龙</span>
+              <span class="nav-row__en">STORY RELAY</span>
+            </span>
+            <span class="nav-row__desc">一条从一句话开始，后面的走向由接的人决定。可以分岔，也可以收束。</span>
+            <span class="nav-row__go" aria-hidden="true">↗</span>
+          </button>
+        </li>
+        <li class="nav-row" style="--i:3">
+          <button type="button" data-action="index">
+            <span class="nav-row__num">04</span>
+            <span class="nav-row__main">
+              <span class="nav-row__title">作品索引</span>
+              <span class="nav-row__en">INDEX</span>
+            </span>
+            <span class="nav-row__desc">全部作品按状态与关键词排开，适合找一个具体的名字。</span>
+            <span class="nav-row__go" aria-hidden="true">↗</span>
+          </button>
+        </li>
+        <li class="nav-row" style="--i:4">
+          <button type="button" data-action="about">
+            <span class="nav-row__num">05</span>
+            <span class="nav-row__main">
+              <span class="nav-row__title">关于</span>
+              <span class="nav-row__en">ABOUT</span>
+            </span>
+            <span class="nav-row__desc">OP（Orginator's Party）文学社是什么，以及这个阅读空间怎么用。</span>
+            <span class="nav-row__go" aria-hidden="true">↗</span>
+          </button>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============ OP娘 · 问答 ============ -->
+  <section class="overlay og-view" id="opgirlView" aria-label="OP娘问答" aria-hidden="true">
+    <div class="og-layout">
+      <aside class="og-aside">
+        <p class="section-kicker">OP GIRL&nbsp; / &nbsp;书店问答&nbsp; / &nbsp;DEMO</p>
+        <h2 class="og-title">OP娘</h2>
+        <p class="og-lead">在主站后端里读过全部 20 部作品的那位。问她书里的细节、人物的去向，或者让她按心情挑一本。</p>
+        <figure class="og-figure">
+          <img src="/assets/opgirl-avatar.jpg" alt="OP娘">
+          <figcaption>OP娘<br>在架 20 部</figcaption>
+        </figure>
+
+        <div class="og-mode" role="group" aria-label="回答模式">
+          <button type="button" class="is-active" data-mode-btn="pro" aria-pressed="true"><span>PRO</span><i>完整检索</i></button>
+          <button type="button" data-mode-btn="flash" aria-pressed="false"><span>FLASH</span><i>快速作答</i></button>
+        </div>
+        <p class="og-status" id="ogStatusMode">OP娘-pro</p>
+
+        <dl class="og-stats">
+          <div><dt>对话</dt><dd id="ogQuota">还没有开始对话</dd></div>
+        </dl>
+        <button class="og-clear" type="button" id="ogClear">清空对话</button>
+      </aside>
+
+      <div class="og-main">
+        <div class="og-stream" id="ogStream" aria-live="polite"></div>
+        <div class="og-prompts" id="ogPrompts" role="group" aria-label="快捷问题"></div>
+        <form class="og-form" id="ogForm">
+          <span class="og-form__mark" aria-hidden="true">问</span>
+          <textarea id="ogInput" rows="1" placeholder="问她任何关于这些作品的事，回车发送" autocomplete="off"></textarea>
+          <button type="submit" id="ogSend">发送 <span aria-hidden="true">↗</span></button>
+        </form>
+        <p class="og-foot">演示回答由本地数据生成 —— 接入 ai-qa-assistant 后，这里会走真实的检索与模型。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 故事接龙 · 列表 ============ -->
+  <section class="overlay relay-view" id="relayView" aria-label="故事接龙" aria-hidden="true">
+    <div class="relay-layout">
+      <div class="relay-heading">
+        <p class="section-kicker">STORY RELAY&nbsp; / &nbsp;故事接龙&nbsp; / &nbsp;一人一节</p>
+        <h2 class="relay-title">接龙<br>现场</h2>
+        <p class="relay-meta"><span id="relayCount">04</span> 条接龙<br>每条从一句话开始，<br>后面的走向由接的人决定。</p>
+      </div>
+
+      <div class="relay-tools">
+        <div class="filters" role="group" aria-label="按状态筛选">
+          <button type="button" class="is-active" data-rfilter="all" aria-pressed="true">全部</button>
+          <button type="button" data-rfilter="open" aria-pressed="false">开放中</button>
+          <button type="button" data-rfilter="closed" aria-pressed="false">已收束</button>
+        </div>
+        <div class="relay-tools__right">
+          <div class="filters filters--sort" role="group" aria-label="排序">
+            <button type="button" class="is-active" data-rsort="recent" aria-pressed="true">最近</button>
+            <button type="button" data-rsort="nodes" aria-pressed="false">节点最多</button>
+          </div>
+          <label class="search-box">
+            <span class="sr-only">搜索接龙</span>
+            <input id="relaySearch" type="search" placeholder="搜索接龙 / 起头人" autocomplete="off">
+          </label>
+        </div>
+      </div>
+
+      <ol class="relay-list" id="relayList"></ol>
+      <p class="relay-empty" id="relayEmpty" hidden>没有找到符合条件的接龙。</p>
+    </div>
+  </section>
+
+  <!-- ============ 故事接龙 · 详情 ============ -->
+  <section class="overlay relay-story-view" id="relayStoryView" aria-label="接龙详情" aria-hidden="true">
+    <div class="rs-layout">
+      <button class="rs-home" type="button" id="rsHome"><span aria-hidden="true">←</span> 接龙主页</button>
+      <header class="rs-head">
+        <p class="section-kicker" id="rsKicker"></p>
+        <h2 class="rs-title" id="rsTitle"></h2>
+        <p class="rs-lead" id="rsLead"></p>
+      </header>
+
+      <div class="rs-strip">
+        <dl class="rs-facts" id="rsFacts"></dl>
+        <div class="rs-actions">
+          <button class="pill pill--solid" type="button" id="rsStartRead">从开头读 ↗</button>
+          <button class="pill" type="button" id="rsNewNode">接一段</button>
+        </div>
+      </div>
+
+      <p class="rs-work" id="rsWork" hidden></p>
+
+      <figure class="rs-graph">
+        <figcaption class="rs-graph__head">
+          <span class="rs-graph__kicker">NODE GRAPH / 节点图</span>
+          <span class="rs-graph__hint" id="rsGraphHint">点节点看这一段，点空白处收起</span>
+        </figcaption>
+        <div class="rs-graph__view" id="rsGraphView"></div>
+        <figcaption class="rs-graph__cap" id="rsGraphCap"></figcaption>
+      </figure>
+
+      <ol class="rs-tree" id="rsTree"></ol>
+
+      <aside class="rs-writer" id="rsWrite" hidden>
+        <p class="rs-writer__ctx"></p>
+        <input class="rs-writer__title" type="text" placeholder="给这一节起个标题（可选）" maxlength="40">
+        <textarea class="rs-writer__body" placeholder="从上一节断掉的地方往下写。空行分段。"></textarea>
+        <div class="rs-writer__foot">
+          <button class="pill pill--ghost" type="button" data-writer-cancel>取消</button>
+          <button class="pill pill--solid" type="button" data-writer-submit>接上去 ↗</button>
+        </div>
+        <p class="rs-writer__note">演示：写下的这一节只存在浏览器里，刷新前都在。</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ 故事接龙 · 阅读 ============ -->
+  <section class="relay-read" id="relayReadView" aria-label="阅读接龙" aria-hidden="true">
+    <div class="relay-read__bar"><span id="rrBar"></span></div>
+    <header class="relay-read__top">
+      <button type="button" id="rBack">← 回到接龙</button>
+      <span class="relay-read__kicker" id="rrKicker"></span>
+      <button type="button" id="rToc">节点目录</button>
+    </header>
+    <article class="relay-read__article">
+      <p class="relay-read__by" id="rrBy"></p>
+      <h1 class="relay-read__title" id="rrTitle"></h1>
+      <div class="relay-read__body" id="rrBody"></div>
+      <nav class="relay-read__nav">
+        <button type="button" id="rrPrev">← 上一节</button>
+        <span id="rrPos"></span>
+        <button type="button" id="rrNext">下一节 →</button>
+      </nav>
+    </article>
   </section>
 
   <!-- ============ 编辑（同步到主站） ============ -->
@@ -539,5 +743,8 @@
   <script src="/archive/app.js"></script>
   <script src="/archive/account.js"></script>
   <script src="/archive/editor.js"></script>
+  <script src="/archive/mock.js"></script>
+  <script src="/archive/opgirl.js"></script>
+  <script src="/archive/relay.js"></script>
 </body>
 </html>

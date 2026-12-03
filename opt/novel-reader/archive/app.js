@@ -994,7 +994,18 @@
     read: 'readView',
     about: 'aboutView',
     index: 'indexView',
-    edit: 'editView'
+    edit: 'editView',
+    nav: 'navView',
+    opgirl: 'opgirlView',
+    relay: 'relayView',
+    relayStory: 'relayStoryView',
+    relayRead: 'relayReadView'
+  };
+
+  const VIEW_LABELS = {
+    work: '作品', read: '作品', index: '索引', about: '关于',
+    relay: '接龙', relayStory: '接龙', relayRead: '接龙',
+    opgirl: '问答', nav: '目录'
   };
 
   function setView(view) {
@@ -1004,11 +1015,14 @@
       const el = $(VIEWS[key]);
       if (el) el.setAttribute('aria-hidden', key === view ? 'false' : 'true');
     });
-    els.centerNavLabel.textContent = view === 'work' || view === 'read' ? '作品' : (view === 'index' ? '索引' : '首页');
+    els.centerNavLabel.textContent = VIEW_LABELS[view] || '首页';
     els.aboutLink.textContent = view === 'about' ? '关闭' : '关于';
-    if (view === 'about' || view === 'index' || view === 'edit') clearTheme();
+    if (view === 'about' || view === 'index' || view === 'edit' ||
+        view === 'nav' || view === 'opgirl' || view === 'relay' ||
+        view === 'relayStory' || view === 'relayRead') clearTheme();
     if (view !== 'read') closeToc();
     if (view === 'edit' && window.OPEditor && typeof window.OPEditor.open === 'function') window.OPEditor.open();
+    if (view === 'opgirl' && window.OPGirl) window.OPGirl.open();
   }
 
   function announce(text) {
@@ -1050,6 +1064,33 @@
     if (hash === '#about') { setView('about'); document.title = '关于 — OP 文学社'; return; }
     if (hash === '#index') { setView('index'); document.title = '作品索引 — OP 文学社'; return; }
     if (hash === '#edit') { setView('edit'); document.title = '编辑 — OP 文学社'; return; }
+    if (hash === '#nav') { setView('nav'); document.title = '栏目 — OP 文学社'; return; }
+    if (hash === '#opgirl') { setView('opgirl'); document.title = 'OP娘 · 问答 — OP 文学社'; return; }
+    if (hash === '#relay') {
+      setView('relay');
+      if (window.OPRelay) window.OPRelay.openList();
+      document.title = '故事接龙 — OP 文学社';
+      return;
+    }
+    if (hash.indexOf('#relay-read/') === 0) {
+      const parts = hash.slice(12).split('/');
+      const id = decodeURIComponent(parts[0] || '');
+      const node = decodeURIComponent(parts[1] || '');
+      setView('relayRead');
+      if (!window.OPRelay || !window.OPRelay.showRead(id, node)) {
+        navigate('#relay/' + encodeURIComponent(id));
+      }
+      return;
+    }
+    if (hash.indexOf('#relay/') === 0) {
+      const id = decodeURIComponent(hash.slice(7));
+      if (window.OPRelay && window.OPRelay.showStory(id)) {
+        setView('relayStory');
+        return;
+      }
+      navigate('#relay');
+      return;
+    }
 
     setView('home');
     applyTheme(homeTheme(state.works[state.focusIndex]));
@@ -1088,6 +1129,9 @@
       else if (action === 'about') navigate(location.hash === '#about' ? '#' : '#about');
       else if (action === 'index') navigate('#index');
       else if (action === 'edit') navigate('#edit');
+      else if (action === 'nav') navigate(location.hash === '#nav' ? '#' : '#nav');
+      else if (action === 'opgirl') navigate('#opgirl');
+      else if (action === 'relay') navigate('#relay');
       else if (action === 'random') {
         const index = Math.floor(Math.random() * state.works.length);
         selectWork(index, { force: true, moveRail: true });
@@ -1300,7 +1344,7 @@
     ].forEach((id) => { els[id] = $(id); });
 
     els.rail = $('projectRail');
-    els.filters = document.querySelector('.filters');
+    els.filters = document.querySelector('#indexView .filters');
   }
 
   async function loadThemeMap() {

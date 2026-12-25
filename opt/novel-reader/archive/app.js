@@ -432,6 +432,7 @@
       clearTheme();
     }
     refreshThemeButtons();
+    refreshReaderButtons();
   }
 
   function setThemeMode(mode) {
@@ -443,6 +444,62 @@
 
   function toggleTheme() {
     setThemeMode(currentMode() === 'light' ? 'dark' : 'light');
+  }
+
+  /* ------------------------------------------------------------------
+     3b. 阅读器字号 + 目录内的明暗开关
+     阅读器（作品阅读 / 接龙阅读）的目录里都带这两个设置，
+     字号写到 --reader-font，CSS 用它覆盖正文与行高。
+     ------------------------------------------------------------------ */
+  const READER_PX_KEY = 'skd_reader_px';
+  const READER_PX_MIN = 15;
+  const READER_PX_MAX = 23;
+
+  function readerDefaultPx() {
+    return window.matchMedia && window.matchMedia('(max-width: 600px)').matches ? 16 : 17;
+  }
+
+  function readerPx() {
+    let raw = parseInt(localStorage.getItem(READER_PX_KEY) || '', 10);
+    if (!raw || isNaN(raw)) raw = readerDefaultPx();
+    return clamp(raw, READER_PX_MIN, READER_PX_MAX);
+  }
+
+  function applyReaderPx(px, persist) {
+    const value = clamp(px, READER_PX_MIN, READER_PX_MAX);
+    document.documentElement.style.setProperty('--reader-font', value + 'px');
+    document.querySelectorAll('[data-reader-px]').forEach((el) => { el.textContent = value; });
+    if (persist) {
+      try { localStorage.setItem(READER_PX_KEY, String(value)); } catch (err) { /* ignore */ }
+    }
+    refreshReaderButtons();
+  }
+
+  function stepReaderPx(delta) {
+    applyReaderPx(readerPx() + delta, true);
+  }
+
+  function refreshReaderButtons() {
+    const mode = currentMode();
+    document.querySelectorAll('[data-reader-theme-label]').forEach((el) => {
+      el.textContent = mode === 'light' ? '切成深色' : '切成浅色';
+      el.setAttribute('aria-label', mode === 'light' ? '切换到深色主题' : '切换到浅色主题');
+    });
+  }
+
+  function bindReaderSettings() {
+    document.querySelectorAll('[data-reader-font]').forEach((btn) => {
+      if (btn.dataset.bound) return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        stepReaderPx(parseInt(btn.getAttribute('data-reader-font'), 10) || 0);
+      });
+    });
+    document.querySelectorAll('[data-reader-theme]').forEach((btn) => {
+      if (btn.dataset.bound) return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => { toggleTheme(); refreshReaderButtons(); });
+    });
   }
 
   const THEME_ICON = {
@@ -997,6 +1054,7 @@
     edit: 'editView',
     nav: 'navView',
     opgirl: 'opgirlView',
+    stylecheck: 'stylecheckView',
     relay: 'relayView',
     relayStory: 'relayStoryView',
     relayRead: 'relayReadView'
@@ -1005,7 +1063,7 @@
   const VIEW_LABELS = {
     work: '作品', read: '作品', index: '索引', about: '关于',
     relay: '接龙', relayStory: '接龙', relayRead: '接龙',
-    opgirl: '问答', nav: '目录'
+    opgirl: '问答', stylecheck: '鉴定', nav: '目录'
   };
 
   function setView(view) {
@@ -1018,7 +1076,7 @@
     els.centerNavLabel.textContent = VIEW_LABELS[view] || '首页';
     els.aboutLink.textContent = view === 'about' ? '关闭' : '关于';
     if (view === 'about' || view === 'index' || view === 'edit' ||
-        view === 'nav' || view === 'opgirl' || view === 'relay' ||
+        view === 'nav' || view === 'opgirl' || view === 'stylecheck' || view === 'relay' ||
         view === 'relayStory' || view === 'relayRead') clearTheme();
     if (view !== 'read') closeToc();
     if (view === 'edit' && window.OPEditor && typeof window.OPEditor.open === 'function') window.OPEditor.open();
@@ -1066,6 +1124,7 @@
     if (hash === '#edit') { setView('edit'); document.title = '编辑 — OP 文学社'; return; }
     if (hash === '#nav') { setView('nav'); document.title = '栏目 — OP 文学社'; return; }
     if (hash === '#opgirl') { setView('opgirl'); document.title = 'OP娘 · 问答 — OP 文学社'; return; }
+    if (hash === '#stylecheck') { setView('stylecheck'); document.title = '文风鉴定 — OP 文学社'; return; }
     if (hash === '#relay') {
       setView('relay');
       if (window.OPRelay) window.OPRelay.openList();
@@ -1131,6 +1190,7 @@
       else if (action === 'edit') navigate('#edit');
       else if (action === 'nav') navigate(location.hash === '#nav' ? '#' : '#nav');
       else if (action === 'opgirl') navigate('#opgirl');
+      else if (action === 'stylecheck') navigate('#stylecheck');
       else if (action === 'relay') navigate('#relay');
       else if (action === 'random') {
         const index = Math.floor(Math.random() * state.works.length);
@@ -1359,6 +1419,7 @@
   async function boot() {
     collectElements();
     refreshThemeButtons();
+    applyReaderPx(readerPx(), false);
 
     await loadThemeMap();
 
@@ -1382,6 +1443,7 @@
     buildRail();
     bindRailEvents();
     bindGlobalEvents();
+    bindReaderSettings();
     fillAbout();
     buildIndex();
 
@@ -1427,6 +1489,9 @@
     hasLocal: hasLocal,
     toast: toast,
     themeFor: themeFor,
+    toggleTheme: toggleTheme,
+    setThemeMode: setThemeMode,
+    readerFont: { get: readerPx, apply: applyReaderPx, step: stepReaderPx },
     escapeHtml: escapeHtml,
     refreshAll: function () {
       buildRail();

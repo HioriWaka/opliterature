@@ -25,7 +25,7 @@
     }
     .btn {
       border: 1px solid var(--border); background: var(--surface); color: var(--text);
-      border-radius: 10px; padding: 8px 16px; font-size: .82rem; cursor: pointer;
+      border-radius: 10px; padding: 8px 16px; font-size: calc(.82rem + 3px); cursor: pointer;
       font-family: inherit; box-shadow: 0 1px 4px rgba(0,0,0,.06); transition: .15s;
     }
     .btn:hover { border-color: var(--pink); color: var(--pink); }
@@ -34,7 +34,7 @@
     .btn-danger:hover { border-color: var(--red); color: var(--red); }
     .filters { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
     .filters input, .filters select {
-      padding: 9px 12px; font-size: .85rem; font-family: inherit;
+      padding: 9px 12px; font-size: calc(.85rem + 3px); font-family: inherit;
       border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text);
     }
     .filters input { flex: 1; min-width: 180px; }
@@ -49,9 +49,9 @@
     .panel h3 { font-size: .95rem; margin-bottom: 12px; color: var(--text); }
     .form-grid { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
     .form-grid .fld { display: flex; flex-direction: column; gap: 4px; }
-    .form-grid label { font-size: .72rem; color: var(--muted); }
+    .form-grid label { font-size: calc(.72rem + 3px); color: var(--muted); }
     .form-grid input, .form-grid select, .form-grid textarea {
-      padding: 9px 12px; font-size: .85rem; font-family: inherit;
+      padding: 9px 12px; font-size: calc(.85rem + 3px); font-family: inherit;
       border: 1px solid var(--border); border-radius: 10px; background: var(--surface2); color: var(--text);
     }
     .form-grid input, .form-grid select { min-width: 160px; }
@@ -65,25 +65,25 @@
       border-radius: 14px; box-shadow: 0 2px 12px rgba(0,0,0,.06);
     }
     table { width: 100%; min-width: 720px; border-collapse: collapse; background: transparent; }
-    th, td { text-align: left; padding: 10px 12px; font-size: .82rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { background: var(--surface2); color: var(--muted); font-weight: 600; font-size: .74rem; position: sticky; top: 0; z-index: 1; }
+    th, td { text-align: left; padding: 10px 12px; font-size: calc(.82rem + 3px); border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--surface2); color: var(--muted); font-weight: 600; font-size: calc(.74rem + 3px); position: sticky; top: 0; z-index: 1; }
     tr:last-child td { border-bottom: none; }
     th.col-name { width: 108px; }
     th.col-cat  { width: 86px; }
     th.col-desc { width: 30%; }
     th.col-ex   { width: 26%; }
     th.col-act  { width: 112px; }
-    .cat-badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: .68rem; font-weight: 700; color: #fff; white-space: nowrap; }
-    .td-desc { color: var(--muted); max-width: 340px; overflow-wrap: anywhere; font-size: .8rem; }
+    .cat-badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: calc(.68rem + 3px); font-weight: 700; color: #fff; white-space: nowrap; }
+    .td-desc { color: var(--muted); max-width: 340px; overflow-wrap: anywhere; font-size: calc(.8rem + 3px); }
     /* 覆盖 style.css 里给主站表格用的粉色小字：后台表格用正文色更易读 */
-    .td-examples { color: var(--text); font-size: .8rem; line-height: 1.5; max-width: none; overflow-wrap: anywhere; }
+    .td-examples { color: var(--text); font-size: calc(.8rem + 3px); line-height: 1.5; max-width: none; overflow-wrap: anywhere; }
     .row-actions { display: flex; gap: 6px; white-space: nowrap; }
     .row-actions button { border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
-      padding: 4px 10px; font-size: .74rem; cursor: pointer; font-family: inherit; color: var(--text); }
+      padding: 4px 10px; font-size: calc(.74rem + 3px); cursor: pointer; font-family: inherit; color: var(--text); }
     .row-actions button:hover { border-color: var(--pink); color: var(--pink); }
     .row-actions .del:hover { border-color: var(--red); color: var(--red); }
     .empty { text-align: center; color: var(--muted); padding: 28px; }
-    .count { color: var(--muted); font-size: .76rem; margin-bottom: 8px; }
+    .count { color: var(--muted); font-size: calc(.76rem + 3px); margin-bottom: 8px; }
     .btn-main { text-decoration: none; }
 
     /* 中小屏：表单竖排、表格转卡片，避免 5 列被挤压溢出 */
@@ -110,7 +110,7 @@
       td { border: none; padding: 3px 0; display: flex; gap: 8px; }
       td::before {
         content: attr(data-label); flex: 0 0 58px; color: var(--muted);
-        font-size: .72rem; font-weight: 600; line-height: 1.6;
+        font-size: calc(.72rem + 3px); font-weight: 600; line-height: 1.6;
       }
       .td-desc, .td-examples { max-width: none; }
       td.empty { justify-content: center; }

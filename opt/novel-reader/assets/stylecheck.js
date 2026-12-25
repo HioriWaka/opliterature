@@ -30,7 +30,9 @@
   // ── 主题：由 assets/theme.js 统一管理（localStorage['skd_theme']）──────
   // 早先这里自己读写 localStorage['theme']，键名和主站的 skd_theme 不是同一个，
   // 结果从主站切到本页主题会跳回浅色。现在只保留一个转发，由 theme.js 负责持久化。
-  var btnTheme = $("themeBtn");
+  // archive 的顶栏由 archive/app.js 统一接管主题，不能在这里再绑一次，
+  // 否则点一下会连续切换两次。独立 /stylecheck.html 仍沿用原来的绑定。
+  var btnTheme = $("stylecheckView") ? null : $("themeBtn");
   if (btnTheme) {
     btnTheme.addEventListener("click", function () {
       if (window.OPTheme) {

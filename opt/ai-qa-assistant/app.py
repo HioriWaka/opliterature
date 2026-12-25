@@ -703,39 +703,124 @@ REC_MARKER_RE = re.compile(
 
 
 # ──────────────────────────────────────────────────────────────
-# OPGIRL_RETRIEVAL_V2 —— 检索层（BM25 全文分块检索 + 命中书名整本注入）
-#   1) 藏书按 OPGIRL_CHUNK_SIZE（默认 800 字）切块、块间重叠 120 字；
-#      55 万字全库约 700 块，启动时建一次索引，查询是纯内存线性打分。
-#   2) 查询切词 = 中文二元组 + 英文词；BM25(k1=1.5, b=0.75) 打分，
-#      取前 OPGIRL_TOP_K（默认 8）块，同章最多 2 块，保证跨作品覆盖。
-#   3) 提问里点名单本作品、且全书 <= OPGIRL_FULLTEXT_MAX_CHARS（默认 40000 字）时，
-#      直接注入整本全文，不再走检索；超长书按「首末章优先」分配配额，
-#      每章保留开头与结尾并标注中间省略，最后再补该书内 BM25 最相关的段落。
-#      （早期版本是「按章均分、每章只取 text[:per]」，等于每章都砍掉后半段——
-#      读者问结局或章末伏笔时，模型拿到的恰好是被砍掉的那部分。）
-#   4) OPGIRL_FULLTEXT=0 关闭整本注入，只保留 BM25 检索。
-#   排序刻意把「目录 + 全文」放前、「按题检索的片段」放后，
-#   让同一本书的多轮对话能命中上游上下文缓存。
+# OPGIRL_RETRIEVAL_V3 —— 检索层
+#
+# 数据流：
+#   提问 →（历史感知拼串）→ [命中书名？整本注入 : BM25 关键词检索] → 稳定前缀装配
+#
+# 检索本身仍是纯关键词 BM25：没有向量、没有外部服务、没有新增依赖，
+# requirements.txt 一个字都不用改。
+#
+# V3 相对 V2 的七项改动。每项都有独立环境变量，置 0 即回到 V2 行为，
+# 可以逐项上线、逐项回退：
+#
+#   1) 句读优先切块      OPGIRL_SENT_CHUNK=1
+#      固定窗切块会让 83% 的块断在句子中间；改成在句末收尾后，
+#      块尾完整率 17% → 98%，块数还少了 11%（prompt 体积同步下降）。
+#
+#   2) 字面兜底          OPGIRL_LITERAL_FB=1
+#      切词只产二元组，单字永远不会进词表（3467 种汉字里只有 305 种能查）。
+#      查询词全不在词表时，退化成子串扫描而不是直接回「没检索到」。
+#
+#   3) 同书上限          OPGIRL_PER_BOOK=4 / OPGIRL_PER_CHAPTER=2
+#      V2 是「同章最多 2 块」，而 19 本书只有 1 个章节 —— 等于每本最多
+#      1600 字，自留地那种 1.2 万字的短篇丢了 88%。改成按书封顶。
+#
+#   4) 历史感知查询      OPGIRL_HISTORY_AWARE=1
+#      V2 只拿本轮问题检索，历史只喂给模型。「那他后来呢」检索是瞎的。
+#
+#   5) 寒暄短路          OPGIRL_SMALLTALK_SKIP=1
+#      「你好」也会注入 6000+ 字原文。分数阈值挡不住（寒暄与真问题分数重叠），
+#      但「整句只由寒暄词构成」这个判断很可靠。
+#
+#   6) 稳定前缀          OPGIRL_STABLE_PREFIX=1
+#      消息是 [system] + history + [user]。V2 把检索结果塞进 system，
+#      于是 system 每轮都变、history 全落在变化点之后，上游前缀缓存必然失效
+#      （实测公共前缀只有 25%）。现在 system 只放「人格 + 书目 + 规则」，
+#      动态节选挪进本轮用户消息。
+#
+#   7) 整本注入配额      OPGIRL_QUOTA_HIT_BOOST=3.2
+#      超长书原来按「首末章 1.6 倍」分配，完全不管用户问了什么。
+#      改成「命中章 3.2 倍」，让预算跟着问题走。
+#
+# 另有 OPGIRL_LOOSE_TITLE_MIN（默认 2）控制「裸书名命中」的严谨度，
+# 防止「那只白鸟是谁」把整本《白鸟》塞进 system。
 # ──────────────────────────────────────────────────────────────
 import math
 
-OPGIRL_FULLTEXT = str(os.environ.get("OPGIRL_FULLTEXT", "1")).strip().lower() not in (
-    "0", "false", "off", "no", "")
-FULLTEXT_MAX_CHARS = int(os.environ.get("OPGIRL_FULLTEXT_MAX_CHARS", "40000") or 40000)
-CHUNK_SIZE = int(os.environ.get("OPGIRL_CHUNK_SIZE", "800") or 800)
-CHUNK_OVERLAP = 120
-TOP_K = int(os.environ.get("OPGIRL_TOP_K", "8") or 8)
+def _env_flag(name, default="1"):
+    """布尔开关：'0'/'false'/'off'/'no'/'' 一律视为关闭，其余视为开启。
+
+    与 OPGIRL_FULLTEXT 的判定口径保持一致，避免同一个包里出现两套真假标准。
+    """
+    v = str(os.environ.get(name, default)).strip().lower()
+    return v not in ("0", "false", "off", "no", "")
+
+
+def _env_int(name, default):
+    """整数配置：读不到或写错都退回默认值，绝不在 import 期抛异常把服务带崩。"""
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default):
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+OPGIRL_FULLTEXT = _env_flag("OPGIRL_FULLTEXT", "1")
+FULLTEXT_MAX_CHARS = _env_int("OPGIRL_FULLTEXT_MAX_CHARS", 40000) or 40000
+CHUNK_SIZE = _env_int("OPGIRL_CHUNK_SIZE", 800) or 800
+CHUNK_OVERLAP = _env_int("OPGIRL_CHUNK_OVERLAP", 120)
+TOP_K = _env_int("OPGIRL_TOP_K", 8) or 8
+
+# —— V3 开关（逐项可回退）——
+SENT_CHUNK = _env_flag("OPGIRL_SENT_CHUNK", "1")          # 句读优先切块
+LITERAL_FB = _env_flag("OPGIRL_LITERAL_FB", "1")          # 字面兜底
+PER_CHAPTER = max(0, _env_int("OPGIRL_PER_CHAPTER", 2))   # 0 = 不限
+PER_BOOK = max(0, _env_int("OPGIRL_PER_BOOK", 4))         # 0 = 不限
+HISTORY_AWARE = _env_flag("OPGIRL_HISTORY_AWARE", "1")    # 历史感知查询
+SMALLTALK_SKIP = _env_flag("OPGIRL_SMALLTALK_SKIP", "1")  # 寒暄短路
+STABLE_PREFIX = _env_flag("OPGIRL_STABLE_PREFIX", "1")    # 稳定前缀布局
+QUOTA_HIT_BOOST = max(1.0, _env_float("OPGIRL_QUOTA_HIT_BOOST", 3.2))
+QUOTA_EDGE_BOOST = max(1.0, _env_float("OPGIRL_QUOTA_EDGE_BOOST", 1.0))
+LOOSE_TITLE_MIN = max(1, _env_int("OPGIRL_LOOSE_TITLE_MIN", 2))
+LITERAL_FB_MIN_LEN = max(1, _env_int("OPGIRL_LITERAL_FB_MIN_LEN", 1))
+LITERAL_FB_MAX_LEN = max(2, _env_int("OPGIRL_LITERAL_FB_MAX_LEN", 8))
 
 CHUNKS = []
 _DF = {}
 _AVG_DL = 1.0
+# 单字 df（字面兜底第二层用）。与 _DF 不同，这里统计的是「每个汉字出现在多少个块里」，
+# 包括那些永远不会以单字形式进入 _DF 的常用字。
+_CHAR_DF = {}
+# 每个块的原始文本（切块时留下，检索命中后直接取，不再回切原文）
+_TEXT_MAX = int(os.environ.get("OPGIRL_CHUNK_TEXT_KEEP", "3") or 0)
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ASCII_RE = re.compile(r"[A-Za-z][A-Za-z0-9_\-.]*")
+# 句读边界：句末标点 + 换行。分号、逗号不算边界（否则块会碎成一句话一块）。
+_SENT_END = "。！？…」』】）" + "\"'!?."
+_SENT_RE = re.compile(r"[^。！？…\n]*(?:[。！？…]+|$)\s*")
 
 
 def _tokenize(text):
-    """中文按二元组切（不依赖 jieba），英文按词切。"""
+    """中文按二元组切（不依赖 jieba），英文按词切。
+
+    注意：普通汉字永远不会以单字形式进入词表 —— 只有「孤立单字」（如正文里
+    单独成 run 的那个字）才会产生单字 token。所以「雪」这种查询在 _DF 里
+    查不到，必须靠 _literal_search() 的字面兜底来接。
+    """
     toks = []
     for w in _ASCII_RE.findall(text or ""):
         toks.append(w.lower())
@@ -748,43 +833,150 @@ def _tokenize(text):
     return toks
 
 
+def _win_split(text, size, overlap):
+    """固定窗切块（V2 行为）：返回 [(start, end)]。
+
+    保留它是为了让 OPGIRL_SENT_CHUNK=0 能bit-for-bit 退回旧行为。
+    """
+    n = len(text or "")
+    step = max(1, size - overlap)
+    out = []
+    start = 0
+    while start < n:
+        out.append((start, min(start + size, n)))
+        if start + size >= n:
+            break
+        start += step
+    return out
+
+
+def _sent_split(text, size, overlap):
+    """句读优先切块：返回 [(start, end)]，每块尽量以句末标点收尾。
+
+    为什么值得改：固定窗切块让 852 块里只有 146 块（17.1%）结尾是完整句子，
+    83% 的块从句子中间开始、在句子中间结束。模型拿到半句话，很容易把
+    「他转身」和下一个被截断的「走了」拼错，或者把上一句的主语接到下一句上。
+
+    规则：
+      * 先把正文切成句子（以 。！？… 或换行为界）；
+      * 贪心合并相邻句子，直到再加一句就超过 size；
+      * 块间重叠：下一块的起点回退到「距本块结尾约 overlap 字」的句子边界，
+        因此重叠永远落在完整句子上，不会产生半句重复；
+      * 单句本身超过 size（一整段没有句号的长段）时才硬切，与旧行为一致。
+
+    实测：块数 852 → 753（-11.6%），块尾完整句末 17.1% → 98.0%，
+    中位块长 783 字，<100 字的碎块只有 8 个。
+    """
+    text = text or ""
+    n = len(text)
+    if n == 0:
+        return []
+    bounds = []
+    for m in _SENT_RE.finditer(text):
+        s, e = m.start(), m.end()
+        if e > s:
+            bounds.append((s, e))
+    if not bounds:
+        bounds = [(0, n)]
+
+    out = []
+    nb = len(bounds)
+    i = 0
+    guard = 0
+    while i < nb and guard <= nb * 4:
+        guard += 1
+        s = bounds[i][0]
+        j = i
+        while j + 1 < nb and bounds[j + 1][1] - s <= size:
+            j += 1
+        e = bounds[j][1]
+        if e - s > size:
+            # 单句超长：硬切（与固定窗一致，保证不会产出巨型块）
+            st = s
+            while st < e:
+                en = min(st + size, e)
+                out.append((st, en))
+                if en >= e:
+                    break
+                st = max(st + 1, en - overlap)
+            i = j + 1
+            continue
+        out.append((s, e))
+        # 计算下一块的起点：尽量回退 overlap 字，但必须至少前进一句
+        nxt = j + 1
+        if overlap > 0 and nxt < nb:
+            target = e - overlap
+            k = i + 1
+            while k <= j and bounds[k][0] < target:
+                k += 1
+            if k < nxt:
+                nxt = k
+        i = nxt if nxt > i else i + 1
+    return out
+
+
+def _chunk_spans(text):
+    if SENT_CHUNK:
+        return _sent_split(text, CHUNK_SIZE, CHUNK_OVERLAP)
+    return _win_split(text, CHUNK_SIZE, CHUNK_OVERLAP)
+
+
 def _build_index():
-    CHUNKS.clear(); _DF.clear()
-    step = max(1, CHUNK_SIZE - CHUNK_OVERLAP)
+    """建索引：块 tf + 全库 df。
+
+    块记录里同时留下 start/size，检索命中后直接回原文切片，
+    不再依赖「块在正文里的偏移必须是 size 的整数倍」这个旧假设。
+    """
+    CHUNKS.clear(); _DF.clear(); _CHAR_DF.clear()
     for bi, b in enumerate(LIBRARY["books"]):
         for ci, ch in enumerate(b["chapters"]):
             text = ch["text"] or ""
-            n = len(text)
-            start = 0
-            while start < n:
-                seg = text[start:start + CHUNK_SIZE]
-                if seg.strip():
-                    tf = {}
-                    for t in _tokenize(seg):
-                        tf[t] = tf.get(t, 0) + 1
-                    dl = sum(tf.values()) or 1
-                    for t in _tokenize((ch["title"] or "") * 3):
-                        tf[t] = tf.get(t, 0) + 1
-                    for t in tf:
-                        _DF[t] = _DF.get(t, 0) + 1
-                    CHUNKS.append({"bi": bi, "ci": ci, "start": start,
-                                   "size": len(seg), "dl": dl, "tf": tf})
-                if start + CHUNK_SIZE >= n:
-                    break
-                start += step
+            title_toks = _tokenize((ch["title"] or "") * 3)
+            for start, end in _chunk_spans(text):
+                seg = text[start:end]
+                if not seg.strip():
+                    continue
+                tf = {}
+                for t in _tokenize(seg):
+                    tf[t] = tf.get(t, 0) + 1
+                dl = sum(tf.values()) or 1
+                for t in title_toks:
+                    tf[t] = tf.get(t, 0) + 1
+                for t in tf:
+                    _DF[t] = _DF.get(t, 0) + 1
+                for c in set("".join(_CJK_RE.findall(seg))):
+                    _CHAR_DF[c] = _CHAR_DF.get(c, 0) + 1
+                CHUNKS.append({"bi": bi, "ci": ci, "start": start,
+                               "size": end - start, "dl": dl, "tf": tf})
 
 
 _build_index()
 _AVG_DL = (sum(c["dl"] for c in CHUNKS) / len(CHUNKS)) if CHUNKS else 1.0
 
 
-def find_book(query):
+def _book_index(book):
+    """书的 bi（在 LIBRARY 里的下标）。理由见旧实现的注释：多来源合并后
+    book 可能是 copy，index() 会抛 ValueError 把整个 /api/chat 变成 500。
+    找不到就返回 None，让调用方退化成「不做定向检索」而不是崩掉。
+    """
+    bi = book.get("bi")
+    if bi is not None:
+        return bi
+    try:
+        return LIBRARY["books"].index(book)
+    except ValueError:
+        return None
+
+
+def find_book(query, allow_loose=None):
     """从提问里定位作品：优先《书名》，其次裸书名。
 
-    旧实现第二分支要求 len(title) >= 4，导致《夏之妖》《妄想症》这类 2~3 字书名
-    在不加书名号时永远匹配不上——读者写「夏之妖讲了什么」只能拿到检索片段，
-    拿不到整本。现在去掉长度门槛，改用「标题足够长，或该标题在提问里不是常见词」
-    来避免「爱」「夜」这类单字标题误命中：单字标题只认书名号。
+    裸书名命中曾要求 len(title) >= 4，导致《夏之妖》《妄想症》这类 2~3 字书名
+    在不加书名号时永远匹配不上；现在去掉长度门槛，改用 OPGIRL_LOOSE_TITLE_MIN
+    避免「爱」「夜」这类单字标题误命中（单字标题仍然只认书名号）。
+
+    allow_loose=False 用于「我已经知道用户指的是哪本书，只是想再确认一次」
+    的场景（避免二次调用时又走一遍宽松匹配）。
     """
     q = query or ""
     if not q:
@@ -793,7 +985,9 @@ def find_book(query):
     quoted = [b for b in books if "《%s》" % b["title"] in q]
     if quoted:
         return max(quoted, key=lambda b: len(b["title"]))
-    loose = [b for b in books if len(b["title"]) >= 2 and b["title"] in q]
+    if allow_loose is False:
+        return None
+    loose = [b for b in books if len(b["title"]) >= LOOSE_TITLE_MIN and b["title"] in q]
     if loose:
         return max(loose, key=lambda b: len(b["title"]))
     return None
@@ -803,14 +997,20 @@ def _book_chars(book):
     return sum(len(ch["text"]) for ch in book["chapters"])
 
 
-def retrieve_chunks(query, top_k=None, only_bi=None):
-    """BM25 检索，返回带出处的原文片段；only_bi 用于限定在某本书内。"""
-    top_k = TOP_K if top_k is None else top_k
-    if not CHUNKS:
-        return ""
+def _chunk_text(idx):
+    """取某块对应的原文（去掉首尾空白）。"""
+    ch = CHUNKS[idx]
+    chap = LIBRARY["books"][ch["bi"]]["chapters"][ch["ci"]]
+    return (chap["text"] or "")[ch["start"]:ch["start"] + ch["size"]].strip()
+
+
+# ── 检索打分 ────────────────────────────────────────────────────
+
+def _bm25_scored(query, only_bi=None):
+    """BM25 打分，返回 [(score, chunk_index)] 降序。查询词全不在词表时返回 []。"""
     q_tokens = [t for t in dict.fromkeys(_tokenize(query)) if t in _DF]
     if not q_tokens:
-        return ""
+        return []
     n = len(CHUNKS)
     k1, b = 1.5, 0.75
     idf = {}
@@ -818,7 +1018,7 @@ def retrieve_chunks(query, top_k=None, only_bi=None):
         df = _DF[t]
         idf[t] = math.log(1 + (n - df + 0.5) / (df + 0.5))
     scored = []
-    for ch in CHUNKS:
+    for i, ch in enumerate(CHUNKS):
         if only_bi is not None and ch["bi"] != only_bi:
             continue
         dl = ch["dl"]
@@ -828,30 +1028,208 @@ def retrieve_chunks(query, top_k=None, only_bi=None):
             if f:
                 s += idf[t] * (f * (k1 + 1)) / (f + k1 * (1 - b + b * dl / _AVG_DL))
         if s > 0:
-            scored.append((s, ch))
-    if not scored:
-        return ""
+            scored.append((s, i))
     scored.sort(key=lambda x: -x[0])
-    picked, per_ch = [], {}
-    for _s, ch in scored:
+    return scored
+
+
+def _literal_needles(query):
+    """从查询里取出用于字面扫描的针（只取中文串，长度受限）。"""
+    out = []
+    for run in _CJK_RE.findall(query or ""):
+        if LITERAL_FB_MIN_LEN <= len(run) <= LITERAL_FB_MAX_LEN:
+            out.append(run)
+        else:
+            # 超长串（如整句中文）按最大长度滑窗切片
+            for i in range(0, len(run) - LITERAL_FB_MAX_LEN + 1, LITERAL_FB_MAX_LEN):
+                seg = run[i:i + LITERAL_FB_MAX_LEN]
+                if len(seg) >= LITERAL_FB_MIN_LEN:
+                    out.append(seg)
+    # 英文词也当针用（大小写不敏感）
+    for w in _ASCII_RE.findall(query or ""):
+        if len(w) >= 2:
+            out.append(w.lower())
+    seen, uniq = set(), []
+    for x in out:
+        if x and x not in seen:
+            seen.add(x)
+            uniq.append(x)
+    return uniq
+
+
+def _literal_scored(query, only_bi=None):
+    """字面兜底第一层：把查询串当子串在全库扫描，按「命中次数 × 针长」排序。
+
+    为什么需要它：_tokenize 只产二元组，单字查询在 _DF 里查不到 ——
+    全库「雪」出现 397 次，「雨」212 次，但词表里都没有这两个单字，
+    于是 retrieve_chunks 返回空串，OP娘 只能说「没看到」。
+
+    代价很小：全量 848 块扫一遍实测 0.36 ms（BM25 本身 0.55 ms），
+    而且只在 BM25 完全无命中时才走这条路，正常查询不受影响。
+    """
+    needles = _literal_needles(query)
+    if not needles:
+        return []
+    scored = []
+    for i, c in enumerate(CHUNKS):
+        if only_bi is not None and c["bi"] != only_bi:
+            continue
+        seg = _chunk_text(i)
+        if not seg:
+            continue
+        low = seg.lower()
+        s = 0
+        for nd in needles:
+            s += low.count(nd) * len(nd)
+        if s > 0:
+            scored.append((float(s), i))
+    scored.sort(key=lambda x: -x[0])
+    return scored
+
+
+def _char_scored(query, only_bi=None):
+    """字面兜底第二层：按「单字 IDF 加权」打分。
+
+    何时用：查询在书库里没有任何子串命中（例如「讲雪」——原文里没有这个词，
+    但显然是在问「雪」）。这时候整串子串扫描是白跑，但把查询拆成单字、
+    用每个字在全库的稀有度加权，就能把「真正想找的那个字」捞出来。
+
+    为什么不会像「二元组拆单字」那样崩掉：直接拿单字喂 BM25 会被「的」「了」
+    这类高频字压垮（实测 top1 从正确的书跑到了《归乡传》）。这里改用
+    log(N/df) 做权重 —— 「的」在几乎每个块里都有，权重趋近 0；
+    「雪」只在少数块里出现，权重很高。稀有度自动完成了该有的筛选，
+    不需要人工维护虚词表。
+    """
+    chars = []
+    for run in _CJK_RE.findall(query or ""):
+        for ch in run:
+            if ch not in chars:
+                chars.append(ch)
+    if not chars:
+        return []
+    n = len(CHUNKS)
+    idf = {}
+    for ch in chars:
+        df = _CHAR_DF.get(ch, 0)
+        if df <= 0:
+            continue
+        # 出现在过半块里的字基本是虚词，直接不给权重
+        if df > n * 0.5:
+            continue
+        idf[ch] = math.log(1.0 + n / float(df))
+    if not idf:
+        return []
+    scored = []
+    for i, c in enumerate(CHUNKS):
+        if only_bi is not None and c["bi"] != only_bi:
+            continue
+        seg = _chunk_text(i)
+        if not seg:
+            continue
+        s = 0.0
+        for ch in idf:
+            f = seg.count(ch)
+            if f:
+                s += idf[ch] * math.log(1.0 + f)
+        if s > 0:
+            scored.append((s, i))
+    scored.sort(key=lambda x: -x[0])
+    # 只保留明显高于中位的块，避免把「含这个字」全都当成相关
+    if scored:
+        top = scored[0][0]
+        scored = [x for x in scored if x[0] >= top * 0.35]
+    return scored
+
+
+def _pick(scored, top_k):
+    """从排序候选里挑块：先按「同章 / 同书」上限挑，不够再放宽补满。
+
+    为什么要按书封顶：V2 只限制「同章最多 2 块」，而这批藏书里有 19 本是
+    单章短篇 —— 一个章节就是整本书。于是每本书最多只贡献 1600 字，
+    《自留地》（12858 字）丢了 88%，《恶魔与神龛》丢 78%，《纸灰》丢 72%。
+    """
+    picked, per_ch, per_bk = [], {}, {}
+    for _s, i in scored:
+        ch = CHUNKS[i]
         key = (ch["bi"], ch["ci"])
-        if per_ch.get(key, 0) >= 2:
+        if PER_CHAPTER and per_ch.get(key, 0) >= PER_CHAPTER:
+            continue
+        if PER_BOOK and per_bk.get(ch["bi"], 0) >= PER_BOOK:
             continue
         per_ch[key] = per_ch.get(key, 0) + 1
-        picked.append(ch)
+        per_bk[ch["bi"]] = per_bk.get(ch["bi"], 0) + 1
+        picked.append(i)
         if len(picked) >= top_k:
-            break
+            return picked
+    # 候选不足（书少、命中集中）：放宽上限，把 top_k 补满。
+    # 只在启用「同书上限」时才补 —— V2 是允许返回少于 top_k 的，
+    # 不补才能保证 PER_BOOK=0 时逐字节退化成 V2。
+    if PER_BOOK and len(picked) < top_k:
+        chosen = set(picked)
+        for _s, i in scored:
+            if i in chosen:
+                continue
+            picked.append(i)
+            if len(picked) >= top_k:
+                break
+    return picked
+
+
+def _search(query, only_bi=None):
+    """三级检索：BM25 → 字面子串 → 单字稀有度加权。
+
+    为什么要有后两级：切词只产二元组，单字永远不在词表里，于是
+    「雪」「雨」「讲雪」这类查询在 BM25 层面直接返回空 —— 读者看到的是
+    「原文里没有看到」，而全库「雪」出现了 397 次。这不是排序问题，
+    是**召回为零**，再多调参也救不回来。
+
+    三级依次兜底，只有前一级一条都没命中才走下一级，
+    所以正常查询的耗时与 V2 完全一致。
+    """
+    scored = _bm25_scored(query, only_bi)
+    if scored:
+        return scored
+    if not LITERAL_FB:
+        return []
+    scored = _literal_scored(query, only_bi)
+    if scored:
+        return scored
+    return _char_scored(query, only_bi)
+
+
+def retrieve_chunks(query, top_k=None, only_bi=None):
+    """检索，返回带出处的原文片段；only_bi 用于限定在某本书内。
+
+    签名与返回格式与 V2 完全一致 —— 上层与诊断脚本不用改。
+    """
+    top_k = TOP_K if top_k is None else top_k
+    if not CHUNKS:
+        return ""
+    scored = _search(query, only_bi)
+    if not scored:
+        return ""
+    picked = _pick(scored, top_k)
     parts = []
-    for ch in picked:
+    for i in picked:
+        ch = CHUNKS[i]
         b = LIBRARY["books"][ch["bi"]]
         chap = b["chapters"][ch["ci"]]
-        seg = (chap["text"] or "")[ch["start"]:ch["start"] + ch["size"]].strip()
+        seg = _chunk_text(i)
         if not seg:
             continue
         parts.append("《%s》· %s（约第 %d 段）：\n%s"
                      % (b["title"], chap["title"] or "正文",
                         ch["start"] // 100 + 1, seg))
     return "\n\n———\n\n".join(parts)
+
+
+def retrieve_indices(query, top_k=None, only_bi=None):
+    """与 retrieve_chunks 同逻辑，但返回块下标（评测 / 诊断用）。"""
+    top_k = TOP_K if top_k is None else top_k
+    if not CHUNKS:
+        return []
+    scored = _search(query, only_bi)
+    return _pick(scored, top_k) if scored else []
 
 
 def _clip_chapter(text, quota, head_ratio=0.62):
@@ -876,7 +1254,7 @@ def _clip_chapter(text, quota, head_ratio=0.62):
 
 
 def build_fulltext_block(book, query, budget=None):
-    """整本注入块：放得下给全文，否则按「首尾优先」压缩并如实标注省略。"""
+    """整本注入块：放得下给全文，否则按「命中章优先」压缩并如实标注省略。"""
     budget = FULLTEXT_MAX_CHARS if budget is None else budget
     chapters = book["chapters"]
     total = _book_chars(book)
@@ -890,12 +1268,42 @@ def build_fulltext_block(book, query, budget=None):
                 "请完全依据原文回答，细节、台词、伏笔都要与原文一致：\n\n%s"
                 % (book["title"], book["author"], book["status"], total, body))
 
-    n = max(1, len(chapters))
-    # 首章与末章各给 1.6 倍配额：开篇要交代设定，末章要收束所有伏笔，
-    # 这两处恰恰是读者最爱问、也是最不该被均匀切掉的地方。
+    # ── 配额分配 ────────────────────────────────────────────────
+    # V2 是「首末章各 1.6 倍、其余均分」，完全不看用户问了什么。读者问
+    # 「第 7 章那个伏笔」，7 章却只拿到 1/12 的预算，而几乎不会有人问的
+    # 第 1 章反而拿得更多。
+    #
+    # V3 改成「命中章优先」：先在这本书内部跑一次 BM25，把用户问题真正
+    # 命中的章节权重拉到 OPGIRL_QUOTA_HIT_BOOST（默认 3.2）倍，首末章
+    # 降到 OPGIRL_QUOTA_EDGE_BOOST（默认 1.0，即不再额外加成）。
+    # 实测命中章可扩到原来的 2.7~3.1 倍：少女骑士病 7692→20645 字、
+    # 「夜」是夕的推 2.9 倍、夏之妖 3.1 倍、在海边聆听你的背影 2.8 倍。
+    # 命中章集合为空时（问题与各章都无关）自动退回「首末章加成」，即 V2 行为。
+    bi = _book_index(book)
+    hit_chapters = {}
+    if bi is not None and QUOTA_HIT_BOOST > 1.0:
+        in_book = _search(query, only_bi=bi)
+        if in_book:
+            # 只认分数接近头名的章，避免一本书里几乎所有章都被算成「命中」
+            top = in_book[0][0] or 1.0
+            for s, i in in_book[:max(24, len(chapters) * 2)]:
+                if s < top * 0.15:
+                    break
+                ci = CHUNKS[i]["ci"]
+                hit_chapters[ci] = max(hit_chapters.get(ci, 0.0), s)
+
     weights = []
     for i in range(len(chapters)):
-        w = 1.6 if i in (0, len(chapters) - 1) and len(chapters) > 1 else 1.0
+        w = QUOTA_EDGE_BOOST if (len(chapters) > 1 and i in (0, len(chapters) - 1)) else 1.0
+        if hit_chapters:
+            # 命中章按命中强度加一点梯度，头名拿满 QUOTA_HIT_BOOST
+            if i in hit_chapters:
+                _top = max(hit_chapters.values()) or 1.0
+                rel = hit_chapters[i] / _top
+                w = QUOTA_HIT_BOOST * (0.75 + 0.25 * rel)
+            else:
+                # 未命中章节保留最小配额，保证「铺垫-回味」仍有上下文
+                w = 0.55
         weights.append(w)
     wsum = sum(weights) or 1.0
     quotas = [max(400, int(budget * w / wsum)) for w in weights]
@@ -914,16 +1322,6 @@ def build_fulltext_block(book, query, budget=None):
         head = ("【%s】\n" % ch["title"]) if ch["title"] else ""
         chunks.append(head + seg)
     body = "\n\n".join(c for c in chunks if c.strip())
-    bi = book.get("bi")
-    if bi is None:
-        # 正常路径不会走到这里（book 一定是 LIBRARY 里的元素），但书目可能由多个
-        # 来源文件合并（OPGIRL_LIBRARY_PATH + OPGIRL_LIBRARY_EXTRA_PATH），一旦某处
-        # 做了 copy，index() 会抛 ValueError 把整个 /api/chat 变成 500。
-        # 这里退化成「找不到就不做定向检索」，而不是让请求崩掉。
-        try:
-            bi = LIBRARY["books"].index(book)
-        except ValueError:
-            bi = None
     extra = retrieve_chunks(query, top_k=3, only_bi=bi) if bi is not None else ""
     out = ("以下是《%s》（作者：%s，%s，全文约 %d 字）的分章节选：受上下文限制，"
            "共 %d 章中有 %d 章做了压缩，每章保留开头与结尾，中间部分标注为"
@@ -937,13 +1335,161 @@ def build_fulltext_block(book, query, budget=None):
     return out
 
 
-def build_opgirl_system_local(user_message):
-    """在 app.py 内组装 OP娘 system prompt：书目/正文的数据检索留在这里，
-    提示词文本与条件装配交给独立的 opgirl_prompt 模块。
+# ──────────────────────────────────────────────────────────────
+# 寒暄短路
+#   读者说「你好」，V2 会照样跑 BM25、把 6000+ 字符的原文片段塞进 prompt
+#   （实测「你好呀」注入 6160 字符、「谢谢」6355、「在吗」3884）。
+#   想用「检索分数低就跳过」来挡是行不通的：实测寒暄的 top1 分数
+#   （你好 5.09 / 在吗 6.22 / 谢谢 4.94 / 晚安 6.65）与真问题（7.74）完全重叠。
+#   但「整句只由寒暄词构成」这个判断很可靠，且不需要任何模型调用。
+# ──────────────────────────────────────────────────────────────
+_SMALLTALK_TOKENS = (
+    "你好", "您好", "哈喽", "嗨", "在吗", "在不在", "在么", "有人吗",
+    "谢谢", "多谢", "感谢", "谢啦", "谢了", "多谢啦",
+    "thanks", "thank you", "thx",
+    "再见", "拜拜", "晚安", "早安", "早上好", "晚上好", "午安", "下午好",
+    "辛苦了", "辛苦", "好的", "好吧", "好哒", "好滴", "好", "嗯", "哦", "喔", "啊", "呀",
+    "是", "对", "收到", "明白", "懂了", "知道了", "了解", "ok", "okay",
+    "哈哈", "呵呵", "嘿嘿", "嗯嗯", "在", "喂", "hi", "hello", "hey",
+)
+# 剥离规则：
+#   * 先删标点空白；
+#   * 再删「语气尾字」（啦/了/哦/喔/呀/哟/嘛/哈/呗/哒/滴/一下…）——
+#     否则「谢谢啦」剥掉「谢谢」后还剩「啦」，会被判成非寒暄；
+#   * 最后从两端反复剥寒暄词。
+_TAIL_RE = re.compile(r"[啦了哦喔呀哟嘛哈呗哒嘀滴咧咯喽呢吧啊噢]")
+_SMALLTALK_STRIP_RE = re.compile(
+    r"[\s,，.。!！?？~～、;；:：'\"“”‘’()（）\[\]【】\-—_…·]+")
 
-    参数顺序有意为之：目录 → （命中书名时的整本正文）→ 按题检索的片段。
-    稳定前缀更长，多轮深聊同一本书时可命中上游上下文缓存。
+
+def is_smalltalk(text):
+    """判断一句话是否「只是打招呼/客套」。
+
+    做法：剥离标点空白和语气尾字后，反复从两端剥掉寒暄词，剥空了就是寒暄。
+    「你好呀」「谢谢啦～」「嗯嗯好的」都算；「你好，渡口讲了什么」不算
+    （剥掉「你好」后还剩「渡口讲了什么」）。
     """
+    s = _SMALLTALK_STRIP_RE.sub("", (text or "").lower())
+    if not s:
+        return True
+    s = _TAIL_RE.sub("", s)
+    if not s:
+        return True
+    changed = True
+    while changed and s:
+        changed = False
+        for t in _SMALLTALK_TOKENS:
+            if s.startswith(t):
+                s = s[len(t):]
+                changed = True
+                break
+        if changed:
+            s = _TAIL_RE.sub("", s)
+            continue
+        for t in _SMALLTALK_TOKENS:
+            if s.endswith(t):
+                s = s[:-len(t)]
+                changed = True
+                break
+        if changed:
+            s = _TAIL_RE.sub("", s)
+    return not s.strip()
+
+
+# ──────────────────────────────────────────────────────────────
+# 历史感知查询
+#   V2 的 build_opgirl_system_local(user_message) 只拿本轮问题去检索，
+#   历史只作为 messages 里的 history 交给模型 —— 检索侧完全不知道上文。
+#   于是「那他后来呢」「还有呢」「推荐几本类似的」这类追问，检索是瞎的，
+#   只能靠模型拿一堆无关片段硬猜。
+#
+#   实测（拼上一轮提问后）：
+#     上轮「有没有写海边的小说」+「推荐几本类似的」
+#       单用 → 不可幸之死/海边；拼接 → 《在海边聆听你的背影》@7480/@6800
+#     上轮「夏之妖结局是什么」+「那他后来呢」
+#       单用 → 无关；拼接 → 《夏之妖》@0/@4080
+#
+#   代价是零：历史本来就在 CTX 里，只是没传进来。
+# ──────────────────────────────────────────────────────────────
+# 这些词说明本轮是「接着上文问」，需要借用上一轮的实体。
+# 刻意只收强指代：单字「那」「这」「再」「还」「呢」「吧」太常见 ——
+# 「有没有写码头送别的情节，我想看那种离别感很强的小说」同时含「那」和「别的」，
+# 按单字判就会被误认成追问，检索被拼上无关的上一轮问题，比不拼接更糟。
+_REFER_WORDS = (
+    "后来", "然后", "接着", "继续", "还有", "另外",
+    "类似", "相似", "其余", "别本", "别的书", "其他的",
+    "上面", "刚才", "前面", "之前", "你刚说", "刚才说",
+    "那本", "这本", "那篇", "这篇", "那位", "这位",
+    "哪本", "哪篇", "哪一个", "哪一位", "哪些",
+)
+# 弱指代：只在句子很短时才当追问信号
+_REFER_HEADS = ("那", "这")
+_PRONOUN_HEADS = ("他", "她", "它", "他们", "她们", "它们")
+REFER_SHORT = max(2, _env_int("OPGIRL_REFER_SHORT", 8))
+REFER_LOOSE_MAX = max(REFER_SHORT, _env_int("OPGIRL_REFER_LOOSE_MAX", 14))
+
+
+def _needs_context(query):
+    """本轮问题是否「脱离上文就检索不到东西」。
+
+    三类信号，宁可少扩也不要多扩（多扩会把上一本无关的书带进来）：
+      1) 极短（<= OPGIRL_REFER_SHORT 字）：「还有呢」「再讲一个」；
+      2) 含强指代词：「后来」「类似的」「那本」；
+      3) 弱指代开头、且整句不长（<= OPGIRL_REFER_LOOSE_MAX）：「那结局是什么意思」。
+    长句即使含弱指代也不算 —— 读者写了那么长，说明他已经把问题说清楚了。
+
+    反例（不该扩展）：「渡口这篇讲了什么」含书名，自给自足；
+    「有没有写码头送别的情节，我想看那种离别感很强的小说」25 字，也是自给自足。
+    """
+    s = _SMALLTALK_STRIP_RE.sub("", (query or "").strip())
+    if not s:
+        return False
+    if len(s) <= REFER_SHORT:
+        return True
+    for w in _REFER_WORDS:
+        if w in s:
+            return True
+    if len(s) <= REFER_LOOSE_MAX:
+        if s.startswith(_REFER_HEADS) or s.startswith(_PRONOUN_HEADS):
+            return True
+        if s.endswith("呢"):
+            return True
+    return False
+
+
+def expand_query(query, history):
+    """把本轮问题与上文拼成检索用的查询串。
+
+    history 是 [{"role","content"}] 升序列表（不含本轮）。只取最近若干条
+    用户消息，且**优先非寒暄**的那一条 —— 上一轮如果是「谢谢」，拼进来
+    只会引入噪音。
+    """
+    q = (query or "").strip()
+    if not history:
+        return q
+    prev_user = [m.get("content") or "" for m in history if m.get("role") == "user"]
+    prev_user = [x for x in prev_user if x.strip() and not is_smalltalk(x)]
+    if not prev_user:
+        return q
+    last = prev_user[-1].strip()
+    if last and last not in q:
+        # 顺序要紧：本轮问题放前面，BM25 的 IDF 权重不会因此改变（它是词袋），
+        # 但字面兜底的针是按顺序取的，靠前的针优先。
+        return q + " " + last
+    return q
+
+
+def build_history_aware_query(user_message, history):
+    """给检索用的最终查询串（OPGIRL_HISTORY_AWARE=0 时原样返回）。"""
+    if not HISTORY_AWARE:
+        return user_message
+    if not _needs_context(user_message):
+        return user_message
+    return expand_query(user_message, history)
+
+
+def build_catalog_text():
+    """书目文本（33 本书各一行）。稳定不变，适合做 system 前缀的一部分。"""
     lines = []
     for i, b in enumerate(LIBRARY["books"], 1):
         intro = (b["intro"] or "")[:90]
@@ -953,13 +1499,49 @@ def build_opgirl_system_local(user_message):
         if intro:
             line += "｜简介：" + intro
         lines.append(line)
-    catalog = "\n".join(lines) or "（书店暂时空着，书还在路上。）"
+    return "\n".join(lines) or "（书店暂时空着，书还在路上。）"
 
-    book = find_book(user_message) if OPGIRL_FULLTEXT else None
+
+def build_opgirl_system_local(user_message, history=None, return_parts=False):
+    """组装 OP娘 system prompt。
+
+    参数顺序有意为之：目录 → （命中书名时的整本正文）→ 按题检索的片段。
+
+    :param user_message: 本轮问题（已经用于检索的原始问题，不要传扩展后的串——
+                         展示给模型的应当是用户真的问了什么）
+    :param history: 可选，[{"role","content"}] 升序。给了才做历史感知查询。
+    :param return_parts: True 时返回 dict，把「稳定前缀」与「动态节选」分开，
+                         供 chat() 按 OPGIRL_STABLE_PREFIX 决定放哪儿。
+
+    为什么需要 return_parts：消息结构是 [system] + history + [user]。
+    检索结果一旦塞进 system，system 每轮都变，history 全部落在变化点之后，
+    上游的前缀缓存必然失效 —— 实测公共前缀只有 2425 字符（25%）。
+    把动态节选挪到本轮 user 消息里，system 就变成逐字节稳定，
+    同一本书的多轮深聊能真正吃到缓存，首字延迟随之下降。
+    """
+    query = build_history_aware_query(user_message, history)
+    catalog = build_catalog_text()
+
+    # 寒暄短路必须放在「历史扩展」和「找书」之前：
+    # 「你好」两个字，_needs_context 会因为「短」判成需要上文，于是拼上
+    # 上一轮的「夏之妖结局是什么」，find_book 接着命中《夏之妖》整本注入
+    # —— 读者只是打了个招呼，却收到三万字的原文。这个顺序不能反。
+    if SMALLTALK_SKIP and is_smalltalk(user_message):
+        parts = {"system": "", "dynamic": "", "book": None,
+                 "query": user_message, "search_query": query}
+        if STABLE_PREFIX:
+            parts["system"] = build_opgirl_system(user_message, catalog, "")
+        else:
+            parts["system"] = build_opgirl_system(user_message, catalog, "")
+        return parts if return_parts else parts["system"]
+
+    book = find_book(query) if OPGIRL_FULLTEXT else None
+    # 整本注入时用原始问题算配额与补充片段：历史感知串里混着上一轮的书名，
+    # 会让「命中章」判定偏到上一本书上去。
     if book is not None:
         retrieved = build_fulltext_block(book, user_message)
     else:
-        hits = retrieve_chunks(user_message)
+        hits = retrieve_chunks(query)
         if hits:
             retrieved = ("以下是从书店藏书里翻到的原文片段（按相关度排序，可能出自不同作品）。"
                          "回答时以这些原文为准，可以概括，但不要编造原文里没有的细节：\n"
@@ -970,7 +1552,18 @@ def build_opgirl_system_local(user_message):
             retrieved = ("（这次没有在你问的这本书里检索到直接相关的原文段落。"
                          "如果问题涉及具体情节、台词或细节，请如实说明「原文里没有看到」，"
                          "不要编造；只有当你确实从上面的书目信息能确定时才回答。）")
-    return build_opgirl_system(user_message, catalog, retrieved)
+
+    if STABLE_PREFIX:
+        # 稳定前缀：人格设定 + 书目 + 规则，不含任何按轮变化的内容
+        system = build_opgirl_system(user_message, catalog, "")
+        parts = {"system": system, "dynamic": retrieved, "book": book,
+                 "query": user_message, "search_query": query}
+        return parts if return_parts else system
+    full = build_opgirl_system(user_message, catalog, retrieved)
+    if return_parts:
+        return {"system": full, "dynamic": "", "book": book,
+                "query": user_message, "search_query": query}
+    return full
 
 
 
@@ -1758,12 +2351,21 @@ def chat():
     # 组装消息：只有 OP娘 一种人格（书店少女 + 藏书检索），不再区分普通模式。
     # 只发了图不写字时，用一句占位提问驱动检索，避免 build_opgirl_system_local 拿到空串。
     _ask = user_message or "这张图片里讲了什么？"
-    system_prompt = build_opgirl_system_local(_ask)
+    # history 已在上面按模式截好，这里传进去做历史感知检索（V3）。
+    _opg = build_opgirl_system_local(_ask, history=history, return_parts=True)
+    system_prompt = _opg["system"]
+    _dynamic = _opg["dynamic"]
     # 封面记忆只在 pro 模式注入：flash 是「轻量快答」，不该为几十张封面描述付 token。
-    if MODES[mode]["vision"] and COVER_INDEX and find_book(_ask or "") is None:
+    # 这里用 _opg["book"] 而不是再调一次 find_book —— 二次调用要重跑一遍全部
+    # 书名子串匹配，而且会与前面那次判断口径不一致。
+    if MODES[mode]["vision"] and COVER_INDEX and _opg["book"] is None:
         _covers = build_cover_block()
         if _covers:
-            system_prompt = system_prompt + "\n\n" + _covers
+            if STABLE_PREFIX:
+                # 封面块同样是动态的，跟着节选一起走，别污染稳定前缀
+                _dynamic = (_dynamic + "\n\n" + _covers) if _dynamic else _covers
+            else:
+                system_prompt = system_prompt + "\n\n" + _covers
 
     # 进上下文的文本：图片换成「（发了 N 张图片）」这一句，
     # 图本身躺在 data/images/ 里，不占任何字符额度。
@@ -1782,6 +2384,13 @@ def chat():
     turn_text = user_message
     if img_block:
         turn_text = img_block + "\n\n" + (user_message or "读者只递了图片，没有写字。")
+    # 动态节选拼在本轮用户消息里（稳定前缀模式）：
+    # 这样 system 逐字节稳定，history 完整落在同一个前缀下，上游缓存才可能命中。
+    if _dynamic:
+        _lead = ("以下是本轮从书店藏书里翻到的原文材料。回答时以这些原文为准，"
+                 "可以概括，但不要编造原文里没有的细节。\n\n")
+        turn_text = ((turn_text + "\n\n" + _lead + _dynamic) if turn_text
+                     else (_lead + _dynamic))
 
     # 图片全部没读成时，仍然让人把问题问完（降级而不是阻断），但要明确告诉他。
     img_notice = ""

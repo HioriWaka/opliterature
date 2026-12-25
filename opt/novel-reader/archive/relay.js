@@ -2,7 +2,7 @@
    故事接龙（静态前端版）
 
    列表 → 详情（节点树）→ 阅读（沿路径拼接）。
-   数据来自 mock.js；本地新增的节点存在 sessionStorage 里，
+   数据来自 relay-data.js（由 story-relay 的 SQLite 导出）；本地新增的节点存在 sessionStorage 里，
    刷新页面仍在，但不会写入服务器 —— 接后端时把 submitNode() 换成
    POST /relay/<id>/node 即可。
    ------------------------------------------------------------------ */
@@ -20,6 +20,7 @@
     writeParent: null,
     pin: null,
     popTimer: null,
+    graphExpanded: {},
     read: { id: null, path: [], at: 0 }
   };
 
@@ -182,6 +183,7 @@
   function renderStory(id) {
     var relay = relayById(id);
     if (!relay) return false;
+    if (String(state.storyId) !== String(id)) state.graphExpanded = {};
     state.storyId = id;
     state.storyClosed = relay.status === 'closed';
     var nodes = nodesOf(relay);
@@ -221,6 +223,8 @@
     state.storyNodes = nodes;
     renderTree(relay, nodes);
     renderGraph(relay, nodes);
+    var graphFig = document.querySelector('#relayStoryView .rs-graph');
+    if (graphFig) graphFig.hidden = nodes.length === 0;
     return true;
   }
 
@@ -228,6 +232,11 @@
     var wrap = els.sTree;
     if (!wrap) return;
     wrap.innerHTML = '';
+
+    if (!nodes.length) {
+      wrap.innerHTML = '<li class="rs-empty">这一页还空着。点「接一段」，写下第一句，故事就开始了。</li>';
+      return;
+    }
 
     nodes.forEach(function (n, i) {
       var depth = displayDepth(nodes, n);
@@ -269,43 +278,57 @@
      节点图（SVG）：深度向下、分支横向，线是 1px 的细线
      ================================================================ */
 
-  var G = { COL: 148, ROW: 66, PADX: 56, PADY: 26 };
+  var G = { COL: 64, ROW: 112, PADX: 40, PADY: 30 };
+
+  function graphBranchKey(id) {
+    return String(state.storyId) + '::' + String(id);
+  }
+
+  function graphIsExpanded(id) {
+    return state.graphExpanded[graphBranchKey(id)] === true;
+  }
 
   function computeGraph(nodes) {
     var byParent = {};
+    var byId = {};
     nodes.forEach(function (n) {
+      byId[String(n.id)] = n;
       var k = n.parent ? String(n.parent) : '';
       (byParent[k] || (byParent[k] = [])).push(n);
     });
 
     var cursor = 0;
     var wires = [];
+    var placed = [];
 
     function place(n, depth) {
       var kids = byParent[String(n.id)] || [];
+      n._fold = kids.length > 3;
+      n._kidCount = kids.length;
+      n._collapsed = n._fold && !graphIsExpanded(n.id);
+      placed.push(n);
+      if (n._collapsed) kids = [];
       kids.forEach(function (k) { place(k, depth + 1); });
-      if (kids.length) n._x = (kids[0]._x + kids[kids.length - 1]._x) / 2;
-      else { n._x = G.PADX + cursor * G.COL; cursor += 1; }
-      n._y = G.PADY + depth * G.ROW;
+      if (kids.length) n._y = (kids[0]._y + kids[kids.length - 1]._y) / 2;
+      else { n._y = G.PADY + cursor * G.COL; cursor += 1; }
+      n._x = G.PADX + depth * G.ROW;
       kids.forEach(function (k) { wires.push([n, k]); });
     }
 
-    var roots = nodes.filter(function (n) { return !n.parent; });
-    nodes.forEach(function (n) {
-      if (n.parent && !byParent[String(n.id)] && !byParent[String(n.parent)]) roots.push(n);
-    });
+    var roots = nodes.filter(function (n) { return !n.parent || !byId[String(n.parent)]; });
     roots.forEach(function (r) { place(r, 0); });
 
     var maxX = 0, maxY = 0;
-    nodes.forEach(function (n) {
+    placed.forEach(function (n) {
       if (n._x > maxX) maxX = n._x;
       if (n._y > maxY) maxY = n._y;
     });
 
     return {
+      nodes: placed,
       wires: wires,
-      width: Math.ceil(maxX + G.PADX),
-      height: Math.ceil(maxY + 52)
+      width: Math.ceil(maxX + 104),
+      height: Math.ceil(maxY + 56)
     };
   }
 
@@ -318,24 +341,32 @@
     html += '<g class="rg-wires">';
     g.wires.forEach(function (w) {
       var a = w[0], b = w[1];
-      var y1 = a._y + 10, y2 = b._y - 10, my = (y1 + y2) / 2;
-      html += '<path class="rg-wire" data-to="' + esc(String(b.id)) + '" d="M' + a._x + ' ' + y1 +
-        ' C' + a._x + ' ' + my + ', ' + b._x + ' ' + my + ', ' + b._x + ' ' + y2 + '"/>';
+      var x1 = a._x + 10, x2 = b._x - 10, mx = (x1 + x2) / 2;
+      html += '<path class="rg-wire" data-to="' + esc(String(b.id)) + '" d="M' + x1 + ' ' + a._y +
+        ' C' + mx + ' ' + a._y + ', ' + mx + ' ' + b._y + ', ' + x2 + ' ' + b._y + '"/>';
     });
     html += '</g>';
 
-    nodes.forEach(function (n, i) {
+    g.nodes.forEach(function (n) {
+      var i = nodes.indexOf(n);
       var root = !n.parent;
       var num = String(i + 1).padStart(2, '0');
       var name = root ? (relay.host || '起头') : (n.author || '');
       var cls = 'rg-node' + (root ? ' is-root' : '') + (n.added ? ' is-extra' : '') +
-        (String(state.pin) === String(n.id) ? ' is-pinned' : '');
+        (String(state.pin) === String(n.id) ? ' is-pinned' : '') +
+        (n._fold ? (n._collapsed ? ' is-folded' : ' is-unfolded') : '');
+      var foldLabel = n._fold
+        ? '，' + n._kidCount + ' 条分支，' + (n._collapsed ? '已收起，点击展开' : '已展开，点击收起')
+        : '';
       html += '<g class="' + cls + '" data-id="' + esc(String(n.id)) + '" tabindex="0" role="button"' +
-        ' aria-label="' + esc(num + ' ' + (n.title || '无题') + ' ' + name) + '"' +
+        (n._fold ? ' data-branch-toggle="true" aria-expanded="' + (n._collapsed ? 'false' : 'true') + '"' : '') +
+        ' aria-label="' + esc(num + ' ' + (n.title || '无题') + ' ' + name + foldLabel) + '"' +
         ' transform="translate(' + n._x + ' ' + n._y + ')">' +
+        (n._fold ? '<title>' + esc(n._kidCount + ' 条分支 · 点击' + (n._collapsed ? '展开' : '收起')) + '</title>' : '') +
         '<circle r="' + (root ? 11 : 9) + '"/>' +
         '<text class="rg-num" y="2.9" text-anchor="middle">' + num + '</text>' +
-        '<text class="rg-name" y="' + (root ? 25 : 22) + '" text-anchor="middle">' + esc(name) + '</text>' +
+        '<text class="rg-name" x="17" y="3" text-anchor="start">' + esc(name) + '</text>' +
+        (n._fold ? '<text class="rg-fold" y="-18" text-anchor="middle">' + (n._collapsed ? '+' : '−') + n._kidCount + '</text>' : '') +
         '</g>';
     });
 
@@ -472,6 +503,18 @@
     graphHot(null);
   }
 
+  function toggleBranches(id) {
+    var relay = relayById(state.storyId);
+    var nodes = state.storyNodes || [];
+    if (!relay || nodeKids(nodes, id) <= 3) return;
+    unpin();
+    var key = graphBranchKey(id);
+    state.graphExpanded[key] = !state.graphExpanded[key];
+    renderGraph(relay, nodes);
+    var el = nodeEl(id);
+    if (el) graphHot(el);
+  }
+
   function graphDefaultCap(nodes, relay) {
     if (!els.graphCap) return;
     var leaves = leavesOf(nodes).length;
@@ -532,6 +575,11 @@
     var relay = relayById(state.storyId);
     if (!relay || relay.status === 'closed') {
       if (window.OP && window.OP.toast) window.OP.toast('这条接龙已经收束了');
+      return;
+    }
+    if (!(window.AUTH && window.AUTH.username)) {
+      if (window.OPAccount && window.OPAccount.openAuth) window.OPAccount.openAuth('login');
+      if (window.OP && window.OP.toast) window.OP.toast('登录后才能接龙');
       return;
     }
     state.writeParent = parentId || null;
@@ -611,11 +659,41 @@
     var path = pathTo(nodes, nodeId);
     if (!path.length) return false;
 
-    state.read = { id: id, path: path, at: path.length - 1 };
+    state.read = { id: id, path: path, at: 0 };
 
     document.title = (path[path.length - 1].title || relay.title) + ' · 故事接龙 — OP 文学社';
     paintRead();
+    setSide(window.matchMedia('(min-width: 901px)').matches);
     return true;
+  }
+
+  /* 侧边目录：桌面默认展开，手机上收成抽屉 */
+  function setSide(open) {
+    if (!els.sSide) return;
+    document.body.classList.toggle('rr-side-open', !!open);
+    els.sSide.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (els.rToc) els.rToc.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function toggleSide() {
+    setSide(!document.body.classList.contains('rr-side-open'));
+  }
+
+  function renderToc(read) {
+    if (!els.sToc) return;
+    els.sToc.innerHTML = read.path.map(function (n, i) {
+      var cur = i === read.at;
+      return '<li><button type="button" class="rr-toc__item' + (cur ? ' is-current' : '') + '"' +
+        ' data-toc-index="' + i + '"' + (cur ? ' aria-current="true"' : '') + '>' +
+        '<span class="rr-toc__num">' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span class="rr-toc__title">' + esc(n.title || '无题') + '</span>' +
+        '<span class="rr-toc__by">' + esc(n.author || '') + '</span>' +
+        '</button></li>';
+    }).join('');
+    var cur = els.sToc.querySelector('.is-current');
+    if (cur && els.sSide && els.sSide.scrollHeight > els.sSide.clientHeight) {
+      cur.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   function paintRead() {
@@ -629,12 +707,16 @@
     if (els.rTitle) els.rTitle.textContent = node.title || '无题';
     if (els.rBy) els.rBy.textContent = node.author + '  ·  ' + (node.time || '') + '  ·  《' + relay.title + '》';
     if (els.rBody) {
-      els.rBody.innerHTML = (node.paras || []).map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('');
+      els.rBody.innerHTML = (node.paras || []).length
+        ? node.paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('')
+        : '<p class="rr-empty">（这一节只有标题，正文还空着。）</p>';
     }
     if (els.rPos) els.rPos.textContent = String(pos).padStart(2, '0') + ' / ' + String(read.path.length).padStart(2, '0');
     if (els.rPrev) els.rPrev.disabled = read.at <= 0;
     if (els.rNext) els.rNext.disabled = read.at >= read.path.length - 1;
     if (els.rBar) els.rBar.style.width = (read.path.length ? ((pos / read.path.length) * 100) : 0) + '%';
+
+    renderToc(read);
 
     var shell = document.querySelector('.relay-read');
     if (shell) shell.scrollTop = 0;
@@ -657,12 +739,14 @@
   function openList() {
     state.pin = null;
     hidePop();
+    setSide(false);
     state.storyId = null;
     renderList();
     document.title = '故事接龙 — OP 文学社';
   }
 
   function showStory(id) {
+    setSide(false);
     if (String(state.storyId) !== String(id)) { state.pin = null; hidePop(); }
     var ok = renderStory(id);
     if (!ok) { location.hash = '#relay'; return false; }
@@ -704,6 +788,9 @@
     els.rBar = $('rrBar');
     els.rBack = $('rBack');
     els.rToc = $('rToc');
+    els.sSide = $('rrSide');
+    els.sToc = $('rrToc');
+    els.sSideClose = $('rrSideClose');
 
     if (!els.list) return;
 
@@ -793,6 +880,7 @@
         var el = e.target.closest('.rg-node');
         if (!el) { if (state.pin != null) unpin(); return; }
         var id = el.getAttribute('data-id');
+        if (el.hasAttribute('data-branch-toggle')) { toggleBranches(id); return; }
         if (state.pin != null && String(state.pin) === String(id)) unpin();
         else pinNode(id);
       });
@@ -802,6 +890,7 @@
         if (!el) return;
         e.preventDefault();
         var id = el.getAttribute('data-id');
+        if (el.hasAttribute('data-branch-toggle')) { toggleBranches(id); return; }
         if (state.pin != null && String(state.pin) === String(id)) unpin();
         else pinNode(id);
       });
@@ -811,6 +900,7 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && state.pin != null && document.body.dataset.view === 'relayStory') unpin();
+      if (e.key === 'Escape' && document.body.dataset.view === 'relayRead' && document.body.classList.contains('rr-side-open')) setSide(false);
     });
 
     if (els.rBack) els.rBack.addEventListener('click', function () {
@@ -818,8 +908,19 @@
     });
     if (els.rPrev) els.rPrev.addEventListener('click', function () { stepRead(-1); });
     if (els.rNext) els.rNext.addEventListener('click', function () { stepRead(1); });
-    if (els.rToc) els.rToc.addEventListener('click', function () {
-      if (state.read.id) location.hash = '#relay/' + encodeURIComponent(state.read.id);
+    if (els.rToc) els.rToc.addEventListener('click', toggleSide);
+    if (els.sSideClose) els.sSideClose.addEventListener('click', function () { setSide(false); });
+    if (els.sToc) els.sToc.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-toc-index]');
+      if (!btn || !state.read.id) return;
+      var idx = parseInt(btn.getAttribute('data-toc-index'), 10);
+      if (!isFinite(idx) || idx < 0 || idx >= state.read.path.length) return;
+      state.read.at = idx;
+      paintRead();
+      var node = state.read.path[idx];
+      try {
+        history.replaceState(null, '', '#relay-read/' + encodeURIComponent(state.read.id) + '/' + encodeURIComponent(node.id));
+      } catch (err) { /* ignore */ }
     });
 
     document.addEventListener('keydown', function (e) {

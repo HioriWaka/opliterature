@@ -16,7 +16,7 @@
       color: var(--pink-deep);
       background: linear-gradient(135deg, var(--pink), var(--pink-deep));
       -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
-    .login-box p { color: var(--muted); font-size: .8rem; margin-bottom: 18px; }
+    .login-box p { color: var(--muted); font-size: calc(.8rem + 3px); margin-bottom: 18px; }
     #login-pw {
       width: 100%; padding: 11px 14px; font-size: .95rem; font-family: inherit;
       border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px;
@@ -29,7 +29,7 @@
       background: linear-gradient(135deg, var(--pink), var(--pink-deep));
     }
     #login-submit:hover { opacity: .9; }
-    #login-err { color: var(--red); font-size: .8rem; min-height: 1.2em; margin-top: 8px; }
+    #login-err { color: var(--red); font-size: calc(.8rem + 3px); min-height: 1.2em; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -43,7 +43,7 @@
       <div id="login-err"></div>
     </div>
     <div style="text-align:center;margin-top:18px;">
-      <a href="{{ app_base }}/" style="color:var(--muted);font-size:.82rem;text-decoration:none;">← 返回主页面</a>
+      <a href="{{ app_base }}/" style="color:var(--muted);font-size:calc(.82rem + 3px);text-decoration:none;">← 返回主页面</a>
     </div>
   </div>
   <script>

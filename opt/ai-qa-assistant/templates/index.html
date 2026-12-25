@@ -57,7 +57,7 @@
     }
     .brand .name em { font-style: normal; color: var(--accent); }
     .brand-port {
-      font-family: var(--sans); font-size: 13px; letter-spacing: 2px;
+      font-family: var(--sans); font-size: 16px; letter-spacing: 2px;
       color: var(--ink-3); padding-left: 14px; margin-left: 4px;
       border-left: 1px solid var(--line-strong); align-self: center;
       white-space: nowrap;
@@ -67,7 +67,7 @@
       display: flex; align-items: center; gap: 10px;
       flex-wrap: wrap; justify-content: flex-end; row-gap: 8px;
     }
-    .status { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; white-space: nowrap; }
+    .status { font-size: 15px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; white-space: nowrap; }
     .status .dot {
       width: 8px; height: 8px; border-radius: 50%;
       background: var(--ok); box-shadow: 0 0 8px var(--ok); transition: all .3s ease;
@@ -89,7 +89,7 @@
       display: inline-flex; align-items: center; gap: 6px;
       height: 42px; padding: 0 14px; border-radius: 21px;
       border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
-      font-family: var(--sans); font-size: 13px; letter-spacing: 1px;
+      font-family: var(--sans); font-size: 16px; letter-spacing: 1px;
       cursor: pointer; transition: all .25s ease;
       text-decoration: none; white-space: nowrap;
     }
@@ -153,7 +153,7 @@
     .avatar-text {
       width: 38px; height: 38px; border-radius: 50%; flex: 0 0 auto;
       display: grid; place-items: center;
-      font-size: 13px; font-weight: 600; letter-spacing: 1px; color: #fff;
+      font-size: 16px; font-weight: 600; letter-spacing: 1px; color: #fff;
       background: linear-gradient(135deg, var(--accent-soft), var(--accent));
       box-shadow: 0 2px 10px rgba(35,41,46,.10);
     }
@@ -162,7 +162,7 @@
     .bubble-wrap { display: flex; flex-direction: column; max-width: 76%; min-width: 0; }
     .msg.user .bubble-wrap { align-items: flex-end; }
     .msg-meta {
-      font-size: 11.5px; color: var(--ink-3); letter-spacing: 1.5px;
+      font-size: 14.5px; color: var(--ink-3); letter-spacing: 1.5px;
       margin: 0 6px 5px; font-family: var(--serif);
     }
 
@@ -196,7 +196,7 @@
     /* 回答被上游长度上限截断时的提示（不占气泡位置，附在气泡下方） */
     .trunc-note {
       max-width: 76%; margin: 6px 0 0 2px;
-      font-size: 12.5px; line-height: 1.5;
+      font-size: 15.5px; line-height: 1.5;
       color: var(--ink-3);
     }
 
@@ -238,23 +238,23 @@
     .rec-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .rec-cover-fallback { display: grid; place-items: center; height: 100%; font-size: 26px; opacity: .55; }
     .rec-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-    .rec-cap { font-size: 11px; letter-spacing: 1.5px; color: var(--accent); }
+    .rec-cap { font-size: 14px; letter-spacing: 1.5px; color: var(--accent); }
     .rec-title {
       font-family: var(--serif); font-weight: 700; font-size: 15.5px;
       color: var(--ink); line-height: 1.4;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
-    .rec-meta { font-size: 12px; color: var(--ink-3); }
+    .rec-meta { font-size: 15px; color: var(--ink-3); }
     .rec-intro {
-      font-size: 12.5px; line-height: 1.55; color: var(--ink-2);
+      font-size: 15.5px; line-height: 1.55; color: var(--ink-2);
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
-    .rec-go { font-size: 12px; color: var(--accent); margin-top: 3px; letter-spacing: 1px; }
+    .rec-go { font-size: 15px; color: var(--accent); margin-top: 3px; letter-spacing: 1px; }
     .rec-chan {
       display: inline-block; align-self: flex-start; margin-top: 2px;
       padding: 1px 8px; border-radius: 999px;
       border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
-      font-size: 11.5px; color: var(--accent);
+      font-size: 14.5px; color: var(--accent);
       max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     /* ---------- 书页浮窗：一次只展开一本，两侧半透明翻页 ---------- */
@@ -286,7 +286,7 @@
     .rec-nav[hidden] { display: none; }
     .rec-page {
       position: absolute; top: -9px; left: 26px;
-      font-size: 10.5px; letter-spacing: 1px; color: var(--ink-3);
+      font-size: 13.5px; letter-spacing: 1px; color: var(--ink-3);
       background: var(--bg); padding: 0 5px; border-radius: 6px;
     }
     .rec-page[hidden] { display: none; }
@@ -385,14 +385,14 @@
     .img-chip .x {
       position: absolute; top: 2px; right: 2px; width: 18px; height: 18px;
       border: none; border-radius: 50%; cursor: pointer; padding: 0;
-      background: rgba(10,14,20,.68); color: #fff; font-size: 12px; line-height: 18px;
+      background: rgba(10,14,20,.68); color: #fff; font-size: 15px; line-height: 18px;
       font-family: var(--sans); text-align: center;
     }
     .img-chip .x:hover { background: var(--danger); }
     .img-chip.is-error { border-color: var(--danger); }
     .img-chip .err {
       position: absolute; inset: 0; display: grid; place-items: center;
-      font-size: 10px; color: var(--danger); text-align: center; padding: 2px;
+      font-size: 13px; color: var(--danger); text-align: center; padding: 2px;
       font-family: var(--sans); background: color-mix(in srgb, var(--danger) 12%, transparent);
     }
 
@@ -412,7 +412,7 @@
     /* 图片提示条（读图失败等） */
     .img-note {
       max-width: var(--prose-max); margin: 0 auto 8px; padding: 6px 12px;
-      border-radius: 10px; font-size: 12px; font-family: var(--sans); line-height: 1.6;
+      border-radius: 10px; font-size: 15px; font-family: var(--sans); line-height: 1.6;
       color: var(--ink-2); background: color-mix(in srgb, var(--accent) 10%, transparent);
       border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
     }
@@ -444,7 +444,7 @@
       position: relative; display: inline-flex; align-items: center; gap: 5px;
       border: none; background: none; cursor: pointer;
       padding: 4px 12px; border-radius: 999px;
-      font-family: var(--sans); font-size: 12px; letter-spacing: .5px;
+      font-family: var(--sans); font-size: 15px; letter-spacing: .5px;
       color: var(--ink-3); transition: background .22s, color .22s, box-shadow .22s;
       white-space: nowrap;
     }
@@ -472,21 +472,21 @@
     /* 模式变动提示条：只告知，不锁输入（区别于 .deny-bar 的权限拒绝） */
     .mode-notice {
       display: none; max-width: var(--prose-max); margin: 0 auto 8px;
-      padding: 8px 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.5;
+      padding: 8px 14px; border-radius: 10px; font-size: 15.5px; line-height: 1.5;
       background: color-mix(in srgb, #C9A96E 16%, transparent);
       border: 1px solid color-mix(in srgb, #C9A96E 38%, transparent);
       color: var(--ink-2);
     }
     /* 模式附注：一句话说清当前模式能做什么（读图 / 省 token） */
     .mode-hint {
-      font-size: 12px; color: var(--ink-3); opacity: .85;
+      font-size: 15px; color: var(--ink-3); opacity: .85;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       min-width: 0;
     }
     .mode-hint b { color: var(--ink-2); font-weight: 600; }
     @media (max-width: 640px) {
       .mode-hint { display: none; }
-      .mode-switch button { padding: 4px 10px; font-size: 11.5px; }
+      .mode-switch button { padding: 4px 10px; font-size: 14.5px; }
     }
     /* flash 模式：隐藏贴图入口（服务端也会拒收，这里只是别让人白点） */
     body.mode-flash .attach-btn { display: none; }
@@ -496,11 +496,11 @@
     .ctx-quota {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       max-width: var(--prose-max); margin: 0 auto 6px; padding: 0 12px;
-      font-size: 12px; color: var(--ink-3); font-family: var(--sans);
+      font-size: 15px; color: var(--ink-3); font-family: var(--sans);
     }
     .ctx-quota .q-clear {
       border: none; background: none; padding: 2px 4px; cursor: pointer;
-      color: var(--accent); font-size: 12px; font-family: var(--sans);
+      color: var(--accent); font-size: 15px; font-family: var(--sans);
       text-decoration: underline; text-underline-offset: 3px;
     }
     .ctx-quota .q-clear:disabled { opacity: .45; cursor: default; text-decoration: none; }
@@ -510,11 +510,11 @@
     /* 输入框下方的保留期提示：告诉用户上下文几小时后/几天后自动清空 */
     .ctx-tip {
       max-width: var(--prose-max); margin: 6px auto 0; padding: 0 12px;
-      font-size: 12px; line-height: 1.6; color: var(--ink-3); font-family: var(--sans);
+      font-size: 15px; line-height: 1.6; color: var(--ink-3); font-family: var(--sans);
       text-align: center; opacity: .85;
     }
     .empty-note {
-      margin-top: 6px; font-size: 12px; color: var(--ink-3);
+      margin-top: 6px; font-size: 15px; color: var(--ink-3);
     }
 
     .cursor::after {
@@ -540,21 +540,21 @@
       .top-actions { gap: 6px; }
       .icon-btn { width: 34px; height: 34px; }
       .icon-btn svg { width: 17px; height: 17px; }
-      .admin-btn { height: 34px; padding: 0 10px; border-radius: 17px; font-size: 12px; }
+      .admin-btn { height: 34px; padding: 0 10px; border-radius: 17px; font-size: 15px; }
       .admin-btn svg { width: 16px; height: 16px; }
       .home-link span { display: none; }    /* 窄屏只留图标，与主站一致 */
       .home-link { padding: 0 10px; }
       .status { display: none; }            /* 窄屏隐藏服务状态，给按钮让位 */
-      .who { max-width: 104px; font-size: 11px; padding: 5px 8px; }
+      .who { max-width: 104px; font-size: 14px; padding: 5px 8px; }
       .messages { padding: 16px 14px 12px; gap: 12px; }
       .bubble-wrap { max-width: 82%; }
       .bubble { font-size: 14.5px; }
-      .avatar, .avatar-text { width: 32px; height: 32px; font-size: 12px; }
+      .avatar, .avatar-text { width: 32px; height: 32px; font-size: 15px; }
       .input-area { padding: 8px 12px 14px; }
       .composer { border-radius: 22px; padding: 5px 5px 5px 8px; }
       .send-btn { width: 42px; height: 42px; }
       .bg-art { background-size: auto 60%; background-position: right -26px bottom -12px; }
-      .empty .sub { font-size: 13px; padding: 0 16px; }
+      .empty .sub { font-size: 16px; padding: 0 16px; }
       .rec-dock { padding: 0 18px; max-width: 100%; }
       .rec-card { max-width: 100%; padding: 10px 12px; gap: 10px; }
       .rec-cover { width: 58px; height: 82px; }
@@ -563,7 +563,7 @@
 
     /* ---------- 使用权限：身份标签 / 提示条 / 设置弹窗 ---------- */
     .who {
-      font-size: 12px; letter-spacing: 1px; color: var(--ink-3);
+      font-size: 15px; letter-spacing: 1px; color: var(--ink-3);
       padding: 6px 10px; border-radius: 16px; border: 1px dashed var(--line);
       white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis;
     }
@@ -572,7 +572,7 @@
       margin: 0 24px 10px; padding: 12px 16px; border-radius: 12px;
       background: color-mix(in srgb, var(--danger) 12%, transparent);
       border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
-      color: var(--ink-2); font-size: 13px; line-height: 1.7; text-align: center;
+      color: var(--ink-2); font-size: 16px; line-height: 1.7; text-align: center;
     }
     .deny-bar a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
     /* 保护模式说明条：服务端因内存/磁盘/上游异常停用回答时出现。
@@ -582,10 +582,10 @@
       margin: 0 24px 10px; padding: 12px 16px; border-radius: 12px;
       background: color-mix(in srgb, #d9a441 12%, transparent);
       border: 1px solid color-mix(in srgb, #d9a441 40%, transparent);
-      color: var(--ink-2); font-size: 13px; line-height: 1.7; text-align: center;
+      color: var(--ink-2); font-size: 16px; line-height: 1.7; text-align: center;
     }
     .guard-bar .g-sub {
-      display: block; margin-top: 4px; color: var(--ink-3); font-size: 12px;
+      display: block; margin-top: 4px; color: var(--ink-3); font-size: 15px;
     }
     .mask {
       position: fixed; inset: 0; z-index: 200; background: rgba(10, 14, 20, .55);
@@ -601,7 +601,7 @@
       display: flex; align-items: baseline; gap: 10px; padding: 18px 20px 14px;
       border-bottom: 1px solid var(--line); font-size: 16px; color: var(--ink);
     }
-    .am-sub { font-size: 12px; color: var(--ink-3); letter-spacing: 1px; }
+    .am-sub { font-size: 15px; color: var(--ink-3); letter-spacing: 1px; }
     .am-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
     .am-opt {
       display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
@@ -612,12 +612,12 @@
     .am-opt input { margin-top: 3px; accent-color: var(--accent); }
     .am-opt-txt { display: flex; flex-direction: column; gap: 4px; }
     .am-opt-txt b { font-size: 14px; color: var(--ink); font-weight: 600; }
-    .am-opt-txt i { font-style: normal; font-size: 12px; color: var(--ink-3); line-height: 1.6; }
-    .am-tip { font-size: 12px; color: var(--ink-3); line-height: 1.7; min-height: 18px; }
+    .am-opt-txt i { font-style: normal; font-size: 15px; color: var(--ink-3); line-height: 1.6; }
+    .am-tip { font-size: 15px; color: var(--ink-3); line-height: 1.7; min-height: 18px; }
     .am-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px 18px; }
     .am-btn {
       height: 36px; padding: 0 18px; border-radius: 18px; cursor: pointer;
-      font-size: 13px; letter-spacing: 1px; border: 1px solid var(--line);
+      font-size: 16px; letter-spacing: 1px; border: 1px solid var(--line);
       background: transparent; color: var(--ink-2); transition: all .2s ease;
     }
     .am-btn.ghost:hover { border-color: var(--accent); color: var(--accent); }

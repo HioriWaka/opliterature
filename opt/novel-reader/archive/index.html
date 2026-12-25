@@ -267,7 +267,7 @@
       <div class="nav-head">
         <p class="section-kicker">CONTENTS&nbsp; / &nbsp;栏目&nbsp; / &nbsp;OP LITERATURE CLUB</p>
         <h2 class="nav-title">栏目</h2>
-        <p class="nav-note">作品是摊开的轨道，OP娘 是书店里读过全部书的那个人，接龙是一张大家轮流写的纸。四个入口，同一套阅读语气。</p>
+        <p class="nav-note">作品是摊开的轨道，OP娘 是书店里读过全部书的那个人，接龙是一张大家轮流写的纸。六个入口，同一套阅读语气。</p>
       </div>
 
       <ol class="nav-list">
@@ -316,8 +316,19 @@
           </button>
         </li>
         <li class="nav-row" style="--i:4">
-          <button type="button" data-action="about">
+          <button type="button" data-action="stylecheck">
             <span class="nav-row__num">05</span>
+            <span class="nav-row__main">
+              <span class="nav-row__title">文风鉴定</span>
+              <span class="nav-row__en">STYLE CHECK</span>
+            </span>
+            <span class="nav-row__desc">贴一段你的文字，从句式和节奏里找出站内最相近的三部作品。</span>
+            <span class="nav-row__go" aria-hidden="true">↗</span>
+          </button>
+        </li>
+        <li class="nav-row" style="--i:5">
+          <button type="button" data-action="about">
+            <span class="nav-row__num">06</span>
             <span class="nav-row__main">
               <span class="nav-row__title">关于</span>
               <span class="nav-row__en">ABOUT</span>
@@ -334,7 +345,7 @@
   <section class="overlay og-view" id="opgirlView" aria-label="OP娘问答" aria-hidden="true">
     <div class="og-layout">
       <aside class="og-aside">
-        <p class="section-kicker">OP GIRL&nbsp; / &nbsp;书店问答&nbsp; / &nbsp;DEMO</p>
+        <p class="section-kicker" id="ogKicker">OP GIRL&nbsp; / &nbsp;书店问答&nbsp; / &nbsp;DEMO</p>
         <h2 class="og-title">OP娘</h2>
         <p class="og-lead">在主站后端里读过全部 20 部作品的那位。问她书里的细节、人物的去向，或者让她按心情挑一本。</p>
         <figure class="og-figure">
@@ -362,7 +373,65 @@
           <textarea id="ogInput" rows="1" placeholder="问她任何关于这些作品的事，回车发送" autocomplete="off"></textarea>
           <button type="submit" id="ogSend">发送 <span aria-hidden="true">↗</span></button>
         </form>
-        <p class="og-foot">演示回答由本地数据生成 —— 接入 ai-qa-assistant 后，这里会走真实的检索与模型。</p>
+        <p class="og-foot" id="ogFoot">演示回答由本地数据生成 —— 接入 ai-qa-assistant 后，这里会走真实的检索与模型。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 文风鉴定（与主站共用 /stylecheck/api） ============ -->
+  <section class="overlay stylecheck-view" id="stylecheckView" aria-label="文风鉴定" aria-hidden="true">
+    <div class="sc-layout">
+      <header class="sc-head">
+        <p class="section-kicker">STYLE CHECK&nbsp; / &nbsp;文风鉴定&nbsp; / &nbsp;句式与节奏</p>
+        <h2 class="sc-title">文风<br>鉴定</h2>
+        <p class="sc-lead">贴一段你的文字，从句式、节奏和用词习惯里，找出站内最相近的三部作品。建议 600 字以上，文字只用于本次比对。</p>
+      </header>
+
+      <div class="sc-workspace">
+        <section class="sc-panel" aria-label="待鉴定文字">
+          <div class="sc-input-head">
+            <label for="scText">你的文字</label>
+            <span class="sc-count"><b id="scChars">0</b> 字</span>
+          </div>
+          <textarea id="scText" class="sc-textarea" spellcheck="false"
+            placeholder="把想鉴定的文字粘到这里，建议 600 字以上。Ctrl / ⌘ + Enter 开始鉴定。"></textarea>
+          <div class="sc-toolbar">
+            <button class="pill pill--solid" id="scRun" type="button">开始鉴定</button>
+            <button class="pill pill--ghost" id="scClear" type="button">清空</button>
+            <span class="sc-hint" id="scHint"></span>
+          </div>
+        </section>
+
+        <section class="sc-result" id="scResult" aria-live="polite" hidden>
+          <div class="sc-verdict" id="scVerdict"></div>
+          <div class="sc-cards" id="scList"></div>
+          <div class="sc-opgirl" id="scOpgirl" hidden>
+            <img class="sc-og-ava" src="/assets/opgirl-avatar.jpg" alt="OP娘" width="40" height="40">
+            <div class="sc-og-wrap">
+              <div class="sc-og-name">OP娘想对你说</div>
+              <div class="sc-og-bubble"><div class="sc-og-body" id="scOpgirlBody"></div></div>
+            </div>
+          </div>
+        </section>
+        <div class="sc-error" id="scError" role="alert" hidden></div>
+      </div>
+
+      <footer class="sc-foot">
+        <span>与主站文风鉴定共用索引与模型</span>
+        <span class="sc-stat" id="scStat"></span>
+      </footer>
+    </div>
+
+    <div class="sc-leave-mask" id="scLeaveMask" style="display:none">
+      <div class="sc-leave-dialog" role="dialog" aria-modal="true" aria-labelledby="scLeaveTitle">
+        <p class="section-kicker">LEAVING&nbsp; / &nbsp;确认跳转</p>
+        <h3 class="sc-leave-title" id="scLeaveTitle">确认跳转</h3>
+        <p class="sc-leave-to" id="scLeaveTo"></p>
+        <p class="sc-leave-copy">跳转后，这次生成的「OP娘想对你说」将不会保留，也无法找回。是否确认跳转？</p>
+        <div class="sc-leave-actions">
+          <button class="pill pill--ghost" type="button" id="scLeaveCancel">留在此页</button>
+          <button class="pill pill--solid" type="button" id="scLeaveOk">确认跳转</button>
+        </div>
       </div>
     </div>
   </section>
@@ -422,7 +491,7 @@
       <figure class="rs-graph">
         <figcaption class="rs-graph__head">
           <span class="rs-graph__kicker">NODE GRAPH / 节点图</span>
-          <span class="rs-graph__hint" id="rsGraphHint">点节点看这一段，点空白处收起</span>
+          <span class="rs-graph__hint" id="rsGraphHint">多分支节点点击展开 / 收起，其他节点点击查看</span>
         </figcaption>
         <div class="rs-graph__view" id="rsGraphView"></div>
         <figcaption class="rs-graph__cap" id="rsGraphCap"></figcaption>
@@ -449,8 +518,31 @@
     <header class="relay-read__top">
       <button type="button" id="rBack">← 回到接龙</button>
       <span class="relay-read__kicker" id="rrKicker"></span>
-      <button type="button" id="rToc">节点目录</button>
+      <button type="button" id="rToc" aria-expanded="true" aria-controls="rrSide">节点目录</button>
     </header>
+
+    <aside class="rr-side" id="rrSide" aria-label="节点目录">
+      <div class="rr-side__head">
+        <span class="rr-side__kicker">CONTENTS&nbsp; / &nbsp;节点目录</span>
+        <button type="button" class="rr-side__close" id="rrSideClose" aria-label="收起目录">×</button>
+      </div>
+      <ol class="rr-side__list" id="rrToc"></ol>
+      <div class="reader-set">
+        <div class="reader-set__row">
+          <span class="reader-set__label">字号</span>
+          <div class="reader-set__ctrl">
+            <button type="button" data-reader-font="-1" aria-label="减小字号">A−</button>
+            <span class="reader-set__val" data-reader-px>17</span>
+            <button type="button" data-reader-font="1" aria-label="增大字号">A＋</button>
+          </div>
+        </div>
+        <div class="reader-set__row">
+          <span class="reader-set__label">明暗</span>
+          <button type="button" class="reader-set__theme" data-reader-theme data-reader-theme-label>切成浅色</button>
+        </div>
+      </div>
+    </aside>
+
     <article class="relay-read__article">
       <p class="relay-read__by" id="rrBy"></p>
       <h1 class="relay-read__title" id="rrTitle"></h1>
@@ -579,6 +671,20 @@
         <button type="button" id="tocClose" aria-label="关闭目录">关闭 ×</button>
       </div>
       <div class="toc-drawer__list" id="tocList"></div>
+      <div class="reader-set">
+        <div class="reader-set__row">
+          <span class="reader-set__label">字号</span>
+          <div class="reader-set__ctrl">
+            <button type="button" data-reader-font="-1" aria-label="减小字号">A−</button>
+            <span class="reader-set__val" data-reader-px>17</span>
+            <button type="button" data-reader-font="1" aria-label="增大字号">A＋</button>
+          </div>
+        </div>
+        <div class="reader-set__row">
+          <span class="reader-set__label">明暗</span>
+          <button type="button" class="reader-set__theme" data-reader-theme data-reader-theme-label>切成浅色</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -744,7 +850,9 @@
   <script src="/archive/account.js"></script>
   <script src="/archive/editor.js"></script>
   <script src="/archive/mock.js"></script>
+  <script src="/archive/relay-data.js"></script>
   <script src="/archive/opgirl.js"></script>
   <script src="/archive/relay.js"></script>
+  <script src="/assets/stylecheck.js"></script>
 </body>
 </html>

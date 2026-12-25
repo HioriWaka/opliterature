@@ -2355,7 +2355,7 @@ def api_search():
 ARCHIVE_DIR = os.path.join(BASE, "archive")
 ARCHIVE_ALLOWED_FILES = {
     "index.html", "styles.css", "fonts.css", "app.js", "auth.js", "account.js", "editor.js",
-    "mock.js", "opgirl.js", "relay.js",
+    "mock.js", "opgirl.js", "relay.js", "relay-data.js",
 }
 ARCHIVE_ASSET_DIRS = {
     "assets/fonts": (".ttf", ".woff", ".woff2"),

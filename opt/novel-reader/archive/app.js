@@ -147,6 +147,17 @@
     return '';
   }
 
+  /* 无图封面不是一张空白占位图：直接以标题构成封面，轨道 / 索引 / 作者页共用。
+     保留 cover 对象给保存层，coverSrc 只负责显示（见 makeWork / serializeWork）。 */
+  function coverHtml(work) {
+    const src = work && work.coverSrc ? String(work.coverSrc) : '';
+    if (src) return '<img src="' + escapeHtml(src) + '" alt="" loading="lazy" draggable="false">';
+    return '<span class="cover-fallback" aria-hidden="true">' +
+      '<span class="cover-fallback__mark">OP / LITERATURE</span>' +
+      '<span class="cover-fallback__title">' + escapeHtml(work && work.title || '未命名作品') + '</span>' +
+      '<span class="cover-fallback__rule"></span></span>';
+  }
+
   function makeWork(raw, index, isAdded) {
     const id = raw.id || ('work-' + index + '-' + Math.random().toString(36).slice(2, 7));
     const chapters = makeChapters(raw.chapters);
@@ -163,12 +174,16 @@
       slogan: raw.slogan || '',
       year: raw.year || '',
       updated: raw.updated || raw.lastModified || '',
+      lastModified: raw.lastModified || '',
+      baseModified: raw.lastModified || '',
+      revision: Number(raw.revision) || 0,
+      baseRevision: Number(raw.revision) || 0,
       theme: themeMap[id] || raw.theme || '#8a8d86',
       ratingCount: raw.ratingCount || 0,
       ratingSum: raw.ratingSum || 0,
       ratingAvg: raw.ratingCount ? Math.round(((raw.ratingSum || 0) / raw.ratingCount) * 10) / 10 : 0,
       raters: (raw.raters && typeof raw.raters === 'object') ? raw.raters : {},
-      cover: coverSrcOf(raw.cover),
+      cover: raw.cover || '',
       coverSrc: coverSrcOf(raw.cover),
       isAdded: !!isAdded,
       chapters: chapters,
@@ -252,7 +267,14 @@
       if (api) {
         try { loaded = await api.getContent(work.id); } catch (err) { loaded = null; }
       }
-      work.content = Array.isArray(loaded) ? loaded : [];
+      // null 代表网络/服务端失败，绝不能写成空数组并标成已加载：
+      // 否则后续编辑会把未取回的章节当空正文覆盖到主站。
+      if (!Array.isArray(loaded)) {
+        work.contentLoading = null;
+        work.contentReady = false;
+        throw new Error('正文读取失败，请稍后重试');
+      }
+      work.content = loaded;
       work.contentReady = true;
       work.contentLoading = null;
       refreshChars(work);
@@ -264,6 +286,17 @@
   /* 把一部作品（含正文）推回主站：POST /api/work/<id>
      服务端会写 novel-data.js 与 content/<id>.json，并刷新 lastModified。 */
   function serializeWork(w) {
+    // 保留主站的封面配置（kind / image / css / titleColor 等），绝不把对象压成裸 URL。
+    let cover = (w.cover && typeof w.cover === 'object') ? Object.assign({}, w.cover) : {};
+    if (w.coverData) {
+      cover.kind = 'image';
+      cover.image = w.coverData;
+    } else if (w.cover && typeof w.cover !== 'object') {
+      cover = w.cover;                 // 兼容历史字符串数据，原样回写
+    } else if (!cover.image && !cover.css && w.coverSrc) {
+      cover.kind = 'image';
+      cover.image = w.coverSrc;
+    }
     const out = {
       id: w.id,
       title: w.title,
@@ -276,7 +309,7 @@
       slogan: w.slogan,
       year: w.year,
       updated: w.updated,
-      cover: w.coverSrc || w.cover || '',
+      cover: cover,
       chapters: w.chapters.map((c, i) => ({
         index: typeof c.i === 'number' ? c.i : i + 1,
         title: c.title,
@@ -290,9 +323,19 @@
   /* 异步保存；返回 { ok, version } 或 false。
      传 work 只存这一部；不传则存所有标了 dirty 的。 */
   const dirtyIds = new Set();
+  const persistQueues = {};   // 每部作品一条 Promise 链，杜绝连点造成旧稿后写覆盖新稿
   function markDirty(id) { if (id) dirtyIds.add(id); }
 
-  async function persist(target) {
+  function persist(target, options) {
+    const key = (target && target.id) || (typeof target === 'string' ? target : '*');
+    const run = () => persistNow(target, options);
+    const previous = persistQueues[key] || Promise.resolve();
+    const next = previous.then(run, run);
+    persistQueues[key] = next.catch(() => false);
+    return next;
+  }
+
+  async function persistNow(target, options) {
     const api = skd();
     if (!api) return false;
     const ids = [];
@@ -305,10 +348,22 @@
       const work = workById(id);
       if (!work) continue;
       await ensureContent(work);
-      const res = await api.saveWork(serializeWork(work));
-      if (!res || res.ok !== true) return false;
+      const res = await api.saveWork(serializeWork(work), {
+        baseLastModified: work.baseModified || '',
+        baseRevision: work.baseRevision || 0,
+        // 只有显式保存正文时才允许整本为空；元数据 / 封面的保存绝不能触发清空。
+        allowEmptyContent: !!(options && options.allowEmptyContent === true)
+      });
+      if (!res || res.ok !== true) {
+        if (res && res.error) toast(res.error);
+        return false;
+      }
       last = res;
       dirtyIds.delete(id);
+      work.baseModified = res.lastModified || work.baseModified;
+      work.lastModified = res.lastModified || work.lastModified;
+      work.baseRevision = Number(res.revision) || work.baseRevision;
+      work.revision = Number(res.revision) || work.revision;
     }
     return last || { ok: true };
   }
@@ -328,7 +383,7 @@
     state.works = data.works.map((raw, i) => {
       const next = makeWork(raw, i, false);
       const old = works.find((w) => w.id === next.id);
-      if (old && old.contentReady && Array.isArray(old.content)) {
+      if (old && old.contentReady && Array.isArray(old.content) && !opts.forceContent) {
         next.content = old.content;
         next.contentReady = true;
         refreshChars(next);
@@ -340,6 +395,8 @@
     const table = {};
     data.works.forEach((raw) => { table[raw.id] = Array.isArray(raw.comments) ? raw.comments : []; });
     if (window.OPAuth && window.OPAuth.setCommentTable) window.OPAuth.setCommentTable(table);
+    state.announcement = (data.announcement && typeof data.announcement === 'object')
+      ? data.announcement : {};
     return true;
   }
 
@@ -405,6 +462,7 @@
 
   function homeTheme(work) {
     const base = themeBase();
+    if (!work) return { bg: base.bg, fg: base.fg, muted: base.homeMutedFrom, accent: base.fg };
     const t = themeFor(work.theme);
     return {
       bg: mixHex(base.bg, t.bg, base.homeBgMix),
@@ -561,7 +619,7 @@
       button.setAttribute('role', 'listitem');
       button.setAttribute('aria-label', work.title + ' · ' + work.author);
       button.innerHTML =
-        '<span class="slice__frame"><img src="' + work.coverSrc + '" alt="" loading="lazy" draggable="false"></span>' +
+        '<span class="slice__frame">' + coverHtml(work) + '</span>' +
         '<span class="slice__number">' + String(index + 1).padStart(2, '0') + '</span>';
 
       button.addEventListener('pointerenter', () => {
@@ -612,6 +670,10 @@
 
   function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function safeDecode(text) {
+    try { return decodeURIComponent(String(text || '')); } catch (err) { return ''; }
   }
 
   function selectWork(index, options) {
@@ -841,8 +903,9 @@
     els.workTitle.innerHTML = lines.map((line) => '<span>' + escapeHtml(line) + '</span>').join('');
     els.workTitle.style.setProperty('--chars', String(Math.max.apply(null, lines.map((l) => l.length).concat([1]))));
 
-    els.workCover.src = work.coverSrc;
-    els.workCover.alt = work.title + ' 封面';
+    els.workHero.innerHTML = coverHtml(work) +
+      '<span class="work-hero__veil" aria-hidden="true"></span>';
+    els.workCover = els.workHero.querySelector('img');
     els.workAuthor.textContent = work.author;
     els.workStatus.textContent = STATUS_TEXT[work.status] || '';
     els.workLength.textContent = String(work.chapters.length).padStart(2, '0') + ' 章 · ' + fmtWords(work.chars || chapterChars(work)) + '字';
@@ -894,7 +957,17 @@
     els.readView.scrollTop = 0;
     updateReadProgress();
 
-    await ensureContent(work);
+    try {
+      await ensureContent(work);
+    } catch (err) {
+      if (state.view !== 'read' || state.readId !== work.id) return;
+      els.readChapterTitle.textContent = '正文读取失败';
+      els.readBody.innerHTML = '<p class="is-plain">请检查网络后重试，当前没有可保存或覆盖的内容。</p>' +
+        '<p class="is-plain"><button class="pill" id="readRetry" type="button">重新读取</button></p>';
+      const retry = $('readRetry');
+      if (retry) retry.addEventListener('click', () => renderRead());
+      return;
+    }
     if (state.view !== 'read' || state.readId !== work.id) return;
 
     const chapter = work.chapters[state.chapter];
@@ -978,7 +1051,7 @@
       card.dataset.short = isShort(work) ? '1' : '0';
       card.dataset.search = [work.title, work.author, (work.tags || []).join(' '), work.desc, work.meta].join(' ').toLowerCase();
       card.innerHTML =
-        '<span class="work-card__image"><img src="' + work.coverSrc + '" alt="" loading="lazy"></span>' +
+        '<span class="work-card__image">' + coverHtml(work) + '</span>' +
         '<span class="work-card__meta">' +
         '<span>' + String(i + 1).padStart(2, '0') + '</span>' +
         '<span class="work-card__name">' + escapeHtml(work.title) + '<em>' + escapeHtml(work.author) + '</em></span>' +
@@ -1038,8 +1111,30 @@
     const imgs = [els.aboutCollage1, els.aboutCollage2, els.aboutCollage3];
     imgs.forEach((img, i) => {
       const work = picks[i] || works[i];
-      if (work) { img.src = work.coverSrc; img.alt = work.title; }
+      if (work) {
+        const html = coverHtml(work);
+        const holder = document.createElement('template');
+        holder.innerHTML = html.trim();
+        const next = holder.content.firstChild;
+        next.id = img.id;
+        next.classList.add('about-collage__art');
+        img.replaceWith(next);
+        els[img.id] = next;
+        imgs[i] = next;
+      }
     });
+    const ann = state.announcement || {};
+    if (els.archiveAnnouncement) {
+      const show = !!(ann.title || ann.content);
+      els.archiveAnnouncement.hidden = !show;
+      if (show) {
+        els.archiveAnnouncementTitle.textContent = ann.title || '站点公告';
+        // 公告正文在主站保存时已净化；档案页只展示纯文本，不再引入第二套富文本规则。
+        const doc = new DOMParser().parseFromString(String(ann.content || ''), 'text/html');
+        els.archiveAnnouncementBody.textContent = (doc.body.textContent || '').trim();
+        els.archiveAnnouncementTime.textContent = ann.updatedAt || '';
+      }
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -1057,13 +1152,14 @@
     stylecheck: 'stylecheckView',
     relay: 'relayView',
     relayStory: 'relayStoryView',
-    relayRead: 'relayReadView'
+    relayRead: 'relayReadView',
+    profile: 'profileView'
   };
 
   const VIEW_LABELS = {
     work: '作品', read: '作品', index: '索引', about: '关于',
     relay: '接龙', relayStory: '接龙', relayRead: '接龙',
-    opgirl: '问答', stylecheck: '鉴定', nav: '目录'
+    opgirl: '问答', stylecheck: '鉴定', nav: '目录', profile: '主页'
   };
 
   function setView(view) {
@@ -1077,9 +1173,17 @@
     els.aboutLink.textContent = view === 'about' ? '关闭' : '关于';
     if (view === 'about' || view === 'index' || view === 'edit' ||
         view === 'nav' || view === 'opgirl' || view === 'stylecheck' || view === 'relay' ||
-        view === 'relayStory' || view === 'relayRead') clearTheme();
+        view === 'relayStory' || view === 'relayRead' || view === 'profile') clearTheme();
     if (view !== 'read') closeToc();
-    if (view === 'edit' && window.OPEditor && typeof window.OPEditor.open === 'function') window.OPEditor.open();
+    if (view === 'edit' && window.OPEditor && typeof window.OPEditor.open === 'function') {
+      window.OPEditor.open();
+      // 深链 / 登录后：等 /api/me 就绪再打开一次，避免目录先到时把作者当成游客。
+      if (window.OPAuth && window.OPAuth.ready) {
+        window.OPAuth.ready.then(() => {
+          if (state.view === 'edit' && window.OPEditor) window.OPEditor.open();
+        }).catch(() => {});
+      }
+    }
     if (view === 'opgirl' && window.OPGirl) window.OPGirl.open();
   }
 
@@ -1089,6 +1193,13 @@
 
   function navigate(hash) {
     const target = hash || '#';
+    // 作者页 / 个人主页使用真实路径；离开它们时回到 archive 根路径再写 hash，
+    // 否则 /archive/author/xxx#work/y 会把两个路由同时留在地址栏里。
+    if (/^\/archive\/(author\/|me$)/.test(location.pathname)) {
+      history.pushState(null, '', '/archive/' + (target === '#' ? '' : target));
+      handleRoute();
+      return;
+    }
     if (location.hash === target || (target === '#' && (!location.hash || location.hash === '#'))) {
       handleRoute();
     } else {
@@ -1097,9 +1208,29 @@
   }
 
   function handleRoute() {
+    const path = (location.pathname || '').replace(/\/+$/, '') || '/';
+    if (path.indexOf('/archive/author/') === 0) {
+      const pen = safeDecode(path.slice('/archive/author/'.length));
+      if (!pen) { goHome(); return; }
+      if (window.OPAccount && window.OPAccount.isReady()) {
+        window.OPAccount.openProfile(pen, { navigate: false });
+      } else {
+        setView('profile');
+        document.title = pen + ' — OP 文学社 · 作者主页';
+      }
+      return;
+    }
+    if (path === '/archive/me') {
+      if (window.OPAccount && window.OPAccount.isReady()) {
+        window.OPAccount.openSelfProfile({ navigate: false });
+      } else {
+        setView('profile');
+      }
+      return;
+    }
     const hash = location.hash || '';
     if (hash.indexOf('#work/') === 0) {
-      const id = decodeURIComponent(hash.slice(6));
+      const id = safeDecode(hash.slice(6));
       const work = workById(id);
       if (work) { setView('work'); showWork(work); return; }
       navigate('#');
@@ -1107,7 +1238,7 @@
     }
     if (hash.indexOf('#read/') === 0) {
       const parts = hash.slice(6).split('/');
-      const id = decodeURIComponent(parts[0] || '');
+      const id = safeDecode(parts[0] || '');
       const chapter = parseInt(parts[1], 10);
       const work = workById(id);
       if (work) {
@@ -1133,8 +1264,8 @@
     }
     if (hash.indexOf('#relay-read/') === 0) {
       const parts = hash.slice(12).split('/');
-      const id = decodeURIComponent(parts[0] || '');
-      const node = decodeURIComponent(parts[1] || '');
+      const id = safeDecode(parts[0] || '');
+      const node = safeDecode(parts[1] || '');
       setView('relayRead');
       if (!window.OPRelay || !window.OPRelay.showRead(id, node)) {
         navigate('#relay/' + encodeURIComponent(id));
@@ -1142,7 +1273,7 @@
       return;
     }
     if (hash.indexOf('#relay/') === 0) {
-      const id = decodeURIComponent(hash.slice(7));
+      const id = safeDecode(hash.slice(7));
       if (window.OPRelay && window.OPRelay.showStory(id)) {
         setView('relayStory');
         return;
@@ -1151,8 +1282,17 @@
       return;
     }
 
+    // 手机的默认入口是可扫描、可筛选的作品索引，桌面仍是原有的作品轨道。
+    if (window.matchMedia && window.matchMedia('(max-width: 600px)').matches &&
+        /^\/archive\/?(?:index\.html)?$/.test(path)) {
+      history.replaceState(null, '', '/archive/#index');
+      setView('index');
+      document.title = '作品索引 — OP 文学社';
+      return;
+    }
     setView('home');
-    applyTheme(homeTheme(state.works[state.focusIndex]));
+    if (!state.works.length) clearTheme();
+    else applyTheme(homeTheme(state.works[state.focusIndex]));
     document.title = 'OP 文学社 · 作品档案';
     state.settled = false;
     requestAnimationFrame(() => {
@@ -1163,6 +1303,12 @@
 
   function openWork(id) {
     navigate('#work/' + encodeURIComponent(id));
+  }
+
+  function openProfilePath(pen, self) {
+    const path = self ? '/archive/me' : '/archive/author/' + encodeURIComponent(pen || '');
+    if (location.pathname !== path || location.hash) history.pushState(null, '', path);
+    handleRoute();
   }
 
   function goHome() {
@@ -1193,6 +1339,7 @@
       else if (action === 'stylecheck') navigate('#stylecheck');
       else if (action === 'relay') navigate('#relay');
       else if (action === 'random') {
+        if (!state.works.length) return;
         const index = Math.floor(Math.random() * state.works.length);
         selectWork(index, { force: true, moveRail: true });
         openWork(state.works[index].id);
@@ -1208,6 +1355,7 @@
     });
 
     window.addEventListener('hashchange', handleRoute);
+    window.addEventListener('popstate', handleRoute);
 
     /* 主题切换：顶部快捷按钮 + 设置面板 */
     const themeBtn = $('themeBtn');
@@ -1300,12 +1448,14 @@
       if (event.key === 'Escape') {
         if (els.tocDrawer.classList.contains('is-open')) { closeToc(); return; }
         if (state.view === 'read') { navigate('#work/' + encodeURIComponent(state.readId)); return; }
-        if (state.view === 'about' || state.view === 'index' || state.view === 'edit') { navigate('#'); return; }
+        if (state.view === 'about' || state.view === 'index' || state.view === 'edit' ||
+            state.view === 'profile') { navigate('#'); return; }
         return;
       }
       if (typing) return;
 
       if (state.view === 'home') {
+        if (!state.works.length) return;
         if (event.key === 'ArrowRight') { event.preventDefault(); stepWork(1); }
         else if (event.key === 'ArrowLeft') { event.preventDefault(); stepWork(-1); }
         else if (event.key === 'Enter' || event.key === ' ') {
@@ -1316,8 +1466,8 @@
         if (event.key === 'ArrowRight') { event.preventDefault(); stepChapter(1); }
         else if (event.key === 'ArrowLeft') { event.preventDefault(); stepChapter(-1); }
       } else if (state.view === 'work') {
-        if (event.key === 'ArrowRight') { event.preventDefault(); stepWork(1); showWork(state.works[state.focusIndex]); }
-        else if (event.key === 'ArrowLeft') { event.preventDefault(); stepWork(-1); showWork(state.works[state.focusIndex]); }
+        if (event.key === 'ArrowRight') { event.preventDefault(); stepWork(1); openWork(state.works[state.focusIndex].id); }
+        else if (event.key === 'ArrowLeft') { event.preventDefault(); stepWork(-1); openWork(state.works[state.focusIndex].id); }
         else if (event.key === 'Enter') { event.preventDefault(); openRead(state.works[state.project].id, 0); }
       }
     });
@@ -1400,7 +1550,8 @@
       'indexSearch', 'aboutWorkCount', 'aboutChapterCount', 'aboutStatWorks',
       'aboutStatChapters', 'aboutStatWords', 'footerStats', 'aboutCollage1',
       'aboutCollage2', 'aboutCollage3', 'centerNavLabel', 'aboutLink', 'tocDrawer',
-      'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer'
+      'tocList', 'tocWorkTitle', 'tocClose', 'toast', 'announcer',
+      'archiveAnnouncement', 'archiveAnnouncementTitle', 'archiveAnnouncementBody', 'archiveAnnouncementTime'
     ].forEach((id) => { els[id] = $(id); });
 
     els.rail = $('projectRail');
@@ -1414,6 +1565,66 @@
       const map = await res.json();
       if (map && typeof map === 'object') themeMap = map;
     } catch (err) { /* 没有主题表也能跑，用默认灰 */ }
+  }
+
+  /* 与主站共用版本号：目录 / 正文变化时重拉目录，评论变化只换评论表。
+     编辑中不静默覆盖草稿，而是提示用户先保存或重置。 */
+  let serverVersion = '';
+  let commentsVersion = '';
+  let syncBusy = false;
+
+  async function syncFromServer(force) {
+    const api = skd();
+    if (!api || syncBusy || document.hidden) return;
+    syncBusy = true;
+    try {
+      const v = await api.getDataVersion();
+      if (!v) return;
+      const nextVersion = v.version || '';
+      const nextComments = v.commentsVersion || '';
+      if (!serverVersion) {
+        serverVersion = nextVersion;
+        commentsVersion = nextComments;
+        return;
+      }
+      if (!force && nextVersion === serverVersion) {
+        if (nextComments && nextComments !== commentsVersion) {
+          const comments = await api.getComments();
+          if (comments && comments.comments) {
+            commentsVersion = nextComments;
+            if (window.OPAuth) window.OPAuth.setCommentTable(comments.comments);
+            if (window.OPAccount) window.OPAccount.refresh();
+          }
+        }
+        return;
+      }
+      if (state.view === 'edit' && window.OPEditor && window.OPEditor.isDirty && window.OPEditor.isDirty()) {
+        toast('站点有新改动；当前编辑未自动覆盖，请先保存或备份');
+        return;
+      }
+      const keepId = state.view === 'work' && state.works[state.project]
+        ? state.works[state.project].id : state.readId;
+      const routeKey = location.pathname + location.hash;
+      const ok = await reload({ silent: true, forceContent: nextVersion !== serverVersion });
+      if (!ok) return;
+      serverVersion = nextVersion;
+      commentsVersion = nextComments;
+      const routeChanged = routeKey !== location.pathname + location.hash;
+      const idx = !routeChanged && keepId ? workIndexById(keepId) : -1;
+      if (idx >= 0) state.project = idx;
+      window.OP.refreshAll();
+      if (routeChanged) handleRoute();
+      if (!routeChanged && state.view === 'read' && workById(state.readId)) {
+        const top = els.readView.scrollTop;
+        await renderRead();
+        els.readView.scrollTop = top;
+      }
+      if (state.view === 'profile' && window.OPAccount) window.OPAccount.refreshProfile();
+    } catch (err) {
+      // 轮询失败保持现有内容，下一次再试；不把读取失败当作空站点。
+    } finally {
+      syncBusy = false;
+    }
   }
 
   async function boot() {
@@ -1460,6 +1671,10 @@
 
     runLoader();
 
+    window.setInterval(() => syncFromServer(false), 20000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromServer(false); });
+    window.addEventListener('focus', () => syncFromServer(false));
+
     window.addEventListener('load', () => {
       measureRail();
       if (state.view === 'home') { centerRailOn(state.focusIndex); state.currentRail = state.targetRail; }
@@ -1482,6 +1697,7 @@
     refreshChars: refreshChars,
     persist: persist,
     reload: reload,
+    syncFromServer: syncFromServer,
     deleteWork: deleteWork,
     importData: importData,
     markDirty: markDirty,
@@ -1512,7 +1728,12 @@
     },
     rebuildIndex: buildIndex,
     fillAbout: fillAbout,
+    coverHtml: coverHtml,
     showWork: showWork,
+    openWork: openWork,
+    openProfilePath: openProfilePath,
+    handleRoute: handleRoute,
+    setView: setView,
     getView: function () { return state.view; }
   };
 

@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#F4F2EC">
+<title>后台管理 · OP文学社</title>
+<link rel="stylesheet" href="/assets/palette.css?v=3">
+<script src="/assets/theme.js?v=3"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font-family: var(--sans); font-size: 14px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+
+  /* ---------- 顶栏 ---------- */
+  .topbar {
+    position: sticky; top: 0; z-index: 30;
+    display: flex; align-items: center; gap: 14px;
+    padding: 12px var(--page-pad);
+    background: var(--bg-soft); border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .brand h1 {
+    margin: 0; font-family: var(--serif); font-size: 19px; font-weight: 700;
+    letter-spacing: .02em; white-space: nowrap;
+  }
+  .brand h1 em { font-style: normal; color: var(--accent); }
+  .brand .sub { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .who { color: var(--ink-3); font-size: 12.5px; }
+  .who b { color: var(--ink); font-weight: 600; }
+
+  /* ---------- 通用控件 ---------- */
+  .btn {
+    appearance: none; border: 1px solid var(--line-strong); background: var(--surface);
+    color: var(--ink); font: inherit; font-size: 13px; line-height: 1;
+    padding: 8px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { color: #fff; opacity: .9; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+  .btn.ghost:hover { background: var(--surface-2); color: var(--ink); }
+  .btn.danger { border-color: var(--danger); color: var(--danger); }
+  .btn.danger:hover { background: var(--danger); color: #fff; }
+  .btn.sm { padding: 5px 9px; font-size: 12px; border-radius: 6px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .input, select.input {
+    appearance: none; border: 1px solid var(--line-strong); background: var(--surface);
+    color: var(--ink); font: inherit; font-size: 13px; padding: 8px 10px;
+    border-radius: 8px; min-width: 0;
+  }
+  .input:focus { border-color: var(--accent); outline: none; }
+
+  .wrap { max-width: var(--page-max); margin: 0 auto; padding: 22px var(--page-pad) 80px; }
+
+  /* ---------- 概览卡 ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .card .k { color: var(--ink-3); font-size: 12px; margin-bottom: 6px; }
+  .card .v { font-family: var(--serif); font-size: 24px; font-weight: 700; line-height: 1.15; }
+  .card .n { color: var(--ink-3); font-size: 11.5px; margin-top: 4px; }
+
+  /* ---------- 标签页 ---------- */
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; overflow-x: auto; }
+  .tab {
+    appearance: none; background: none; border: none; border-bottom: 2px solid transparent;
+    color: var(--ink-2); font: inherit; font-size: 14px; padding: 10px 14px; cursor: pointer;
+    white-space: nowrap; margin-bottom: -1px;
+  }
+  .tab:hover { color: var(--ink); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab .cnt { color: var(--ink-3); font-size: 12px; margin-left: 5px; font-weight: 400; }
+
+  .pane { display: none; }
+  .pane.active { display: block; }
+
+  /* ---------- 工具条 ---------- */
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .toolbar .grow { flex: 1 1 200px; }
+  .toolbar .sp { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .hint { color: var(--ink-3); font-size: 12.5px; }
+  .warn {
+    background: var(--surface-2); border: 1px solid var(--line); border-left: 3px solid var(--gold);
+    border-radius: 8px; padding: 10px 12px; color: var(--ink-2); font-size: 12.5px; margin-bottom: 14px;
+  }
+  .warn b { color: var(--ink); }
+
+  /* ---------- 表格 ---------- */
+  .tablewrap {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    overflow: auto; max-height: 68vh;
+  }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  thead th {
+    position: sticky; top: 0; z-index: 2;
+    background: var(--surface-2); color: var(--ink-2); font-weight: 600; text-align: left;
+    padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
+  }
+  tbody td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--surface-2); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .nowrap { white-space: nowrap; }
+  .muted { color: var(--ink-3); }
+  .empty { padding: 34px 16px; text-align: center; color: var(--ink-3); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .clip { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+
+  /* ---------- 徽标 ---------- */
+  .badge {
+    display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11.5px;
+    line-height: 1.5; border: 1px solid var(--line-strong); color: var(--ink-2); white-space: nowrap;
+  }
+  .badge.init { border-color: var(--role-initial); color: var(--role-initial); }
+  .badge.cert { border-color: var(--role-certified); color: var(--role-certified); }
+  .badge.ok { border-color: var(--ok); color: var(--ok); }
+  .badge.bad { border-color: var(--danger); color: var(--danger); }
+  .badge.guest { border-color: var(--line-strong); color: var(--ink-3); }
+
+  .score { font-family: var(--serif); font-weight: 700; font-size: 15px; }
+  .bar { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; margin-top: 4px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+
+  /* ---------- 作品评分卡 ---------- */
+  .wcard { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-bottom: 10px; overflow: hidden; }
+  .wcard > summary {
+    list-style: none; cursor: pointer; padding: 12px 14px; display: flex; gap: 12px;
+    align-items: center; flex-wrap: wrap;
+  }
+  .wcard > summary::-webkit-details-marker { display: none; }
+  .wcard > summary:hover { background: var(--surface-2); }
+  .wcard .wt { font-family: var(--serif); font-size: 15px; font-weight: 700; }
+  .wcard .wm { color: var(--ink-3); font-size: 12.5px; }
+  .wcard .wr { margin-left: auto; display: flex; align-items: baseline; gap: 10px; }
+  .wcard .avg { font-family: var(--serif); font-size: 20px; font-weight: 700; }
+  .wcard .body { border-top: 1px solid var(--line); padding: 4px 0; }
+  .wcard .body table { font-size: 12.5px; }
+
+  /* ---------- 密码哈希 ---------- */
+  .pw { display: flex; flex-direction: column; gap: 3px; }
+  .pw .row { display: flex; align-items: center; gap: 6px; }
+  .pw .val { color: var(--ink-3); }
+  .pw.open .val { color: var(--ink); word-break: break-all; white-space: normal; }
+  .pw:not(.open) .val { filter: blur(4px); user-select: none; }
+
+  /* ---------- 弹层 ---------- */
+  .mask {
+    position: fixed; inset: 0; z-index: 60; background: rgba(20, 26, 32, .45);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .mask.open { display: flex; }
+  .modal {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: var(--shadow-lg); width: 100%; max-width: 420px; padding: 20px 22px;
+  }
+  .modal h3 { margin: 0 0 6px; font-family: var(--serif); font-size: 17px; }
+  .modal p { margin: 0 0 12px; color: var(--ink-2); font-size: 13px; }
+  .modal .field { display: flex; gap: 8px; align-items: center; }
+  .modal .field .input { flex: 1; }
+  .modal .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .modal .err { color: var(--danger); font-size: 12.5px; margin-top: 8px; min-height: 18px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 80;
+    background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 999px;
+    font-size: 13px; box-shadow: var(--shadow); opacity: 0; pointer-events: none;
+    transition: opacity .18s ease;
+  }
+  .toast.show { opacity: 1; }
+
+  .pager { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .pager .info { color: var(--ink-3); font-size: 12.5px; }
+
+  @media (max-width: 760px) {
+    .topbar { padding: 10px var(--page-pad-sm); }
+    .wrap { padding: 16px var(--page-pad-sm) 60px; }
+    .brand .sub { display: none; }
+    .clip { max-width: 180px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <h1>OP<em>文学社</em> · 后台管理</h1>
+    <span class="sub">仅初始管理员可见</span>
+  </div>
+  <div class="top-actions">
+    <span class="who" id="who">—</span>
+    <button class="btn" id="btnRefresh" type="button">刷新</button>
+    <button class="btn ghost" id="btnTheme" type="button" title="切换昼夜主题">主题</button>
+    <a class="btn ghost" href="/">返回主站</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="cards" id="cards">
+    <div class="card"><div class="k">注册账号</div><div class="v" id="cAccounts">—</div><div class="n" id="cAccountsN">&nbsp;</div></div>
+    <div class="card"><div class="k">作品</div><div class="v" id="cWorks">—</div><div class="n" id="cWorksN">&nbsp;</div></div>
+    <div class="card"><div class="k">评分记录</div><div class="v" id="cRatings">—</div><div class="n" id="cRatingsN">&nbsp;</div></div>
+    <div class="card"><div class="k">操作记录</div><div class="v" id="cLogs">—</div><div class="n" id="cLogsN">&nbsp;</div></div>
+    <div class="card"><div class="k">评论</div><div class="v" id="cComments">—</div><div class="n">&nbsp;</div></div>
+    <div class="card"><div class="k">子站账号</div><div class="v" id="cSub">—</div><div class="n" id="cSubN">&nbsp;</div></div>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab" data-pane="reqs" type="button">找回密码请求<span class="cnt" id="tReqs"></span></button>
+    <button class="tab active" data-pane="ratings" type="button">书籍评分记录<span class="cnt" id="tRatings"></span></button>
+    <button class="tab" data-pane="logs" type="button">用户操作记录<span class="cnt" id="tLogs"></span></button>
+    <button class="tab" data-pane="users" type="button">账号与密码<span class="cnt" id="tUsers"></span></button>
+    <button class="tab" data-pane="subusers" type="button">子站账号<span class="cnt" id="tSub"></span></button>
+  </nav>
+
+  <!-- ===== 找回密码请求 ===== -->
+  <section class="pane" id="pane-reqs">
+    <div class="warn">
+      用户在登录框点「忘记密码」提交的请求。<b>请先核实对方身份</b>（站内没有邮件/短信，
+      身份只能由你自行确认）。点「同意」后系统生成一串<b>一次性临时密码</b>，只显示那一次，
+      由你转告对方；对方登录后会被要求改成自己的密码。初始管理员账号不会出现在这里。
+    </div>
+    <div class="toolbar">
+      <select class="input" id="reqStatus">
+        <option value="">全部</option>
+        <option value="pending" selected>待处理</option>
+        <option value="approved">已同意</option>
+        <option value="rejected">已拒绝</option>
+      </select>
+      <div class="sp">
+        <button class="btn" id="reqReload" type="button">刷新</button>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th class="nowrap">#</th><th class="nowrap">账号</th><th class="nowrap">UID</th>
+          <th class="nowrap">提交时间</th><th class="nowrap">IP</th><th>用户留言</th>
+          <th class="nowrap">状态</th><th class="nowrap">处理</th>
+        </tr></thead>
+        <tbody id="reqBody"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===== 评分记录 ===== -->
+  <section class="pane active" id="pane-ratings">
+    <div class="warn">
+      站内全部作品的评分明细：<b>谁给了几分</b>。评分按账号记一条（可修改，覆盖旧分），
+      标为「历史终端」的是早期按设备记录的旧数据，同样计入统计。
+    </div>
+    <div class="toolbar">
+      <input class="input grow" id="rateQ" type="search" placeholder="筛书名 / 作者 / 评分账号…" autocomplete="off">
+      <select class="input" id="rateView">
+        <option value="books">按作品汇总</option>
+        <option value="records">逐条明细</option>
+      </select>
+      <div class="sp">
+        <button class="btn" type="button" data-export="ratings">导出 CSV</button>
+      </div>
+    </div>
+    <div id="rateBox"><div class="empty">加载中…</div></div>
+  </section>
+
+  <!-- ===== 操作记录 ===== -->
+  <section class="pane" id="pane-logs">
+    <div class="warn">
+      全站用户的操作流水：登录 / 注册 / 评分 / 评论 / 作品增删改 / 权限变更 / 公告等。
+      标 <span class="badge guest">changelog</span> 的是本功能上线前从修改记录迁来的历史条目，
+      <b>上线前的登录与注册没有留痕，无法补齐</b>。
+    </div>
+    <div class="toolbar">
+      <select class="input" id="logAction"><option value="">全部动作</option></select>
+      <input class="input" id="logUser" type="search" placeholder="按账号筛选…" autocomplete="off">
+      <input class="input grow" id="logQ" type="search" placeholder="全文检索（对象 / 详情 / IP）…" autocomplete="off">
+      <div class="sp">
+        <button class="btn" type="button" data-export="logs">导出 CSV</button>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th class="nowrap">时间</th><th class="nowrap">账号</th><th class="nowrap">IP</th>
+          <th class="nowrap">动作</th><th>对象</th><th>详情</th><th class="nowrap">结果</th>
+        </tr></thead>
+        <tbody id="logBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <button class="btn sm" id="logPrev" type="button">上一页</button>
+      <button class="btn sm" id="logNext" type="button">下一页</button>
+      <span class="info" id="logInfo">—</span>
+    </div>
+  </section>
+
+  <!-- ===== 账号与密码 ===== -->
+  <section class="pane" id="pane-users">
+    <div class="warn">
+      <b>密码无法显示明文。</b>本站密码以 scrypt 加盐哈希存储（不可逆），任何人（包括服务器管理员）都还原不出原始密码。
+      这里列出的是哈希三段（算法参数 / 盐 / 摘要）；需要帮某位用户取回访问权时，用「重置密码」设一个新密码再告知本人。
+    </div>
+    <div class="toolbar">
+      <input class="input grow" id="userQ" type="search" placeholder="筛用户名 / UID / 笔名…" autocomplete="off">
+      <select class="input" id="userRole">
+        <option value="">全部角色</option>
+        <option value="initial">初始管理员</option>
+        <option value="certified">认证管理员</option>
+        <option value="regular">普通用户</option>
+      </select>
+      <div class="sp">
+        <button class="btn" id="pwToggleAll" type="button">全部显示哈希</button>
+        <button class="btn" type="button" data-export="users">导出 CSV</button>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th class="nowrap">用户名</th><th class="nowrap">UID</th><th class="nowrap">角色</th>
+          <th class="nowrap">注册时间</th><th>笔名</th>
+          <th class="num nowrap">作品</th><th class="num nowrap">评分</th><th class="num nowrap">评论</th>
+          <th class="nowrap">协议</th><th>密码哈希</th><th class="nowrap">操作</th>
+        </tr></thead>
+        <tbody id="userBody"><tr><td colspan="11" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===== 子站账号 ===== -->
+  <section class="pane" id="pane-subusers">
+    <div class="warn">
+      小游戏与写作接龙各自有独立账号库（与主站不互通）。这里<b>只读</b>列出，
+      同样只含哈希；子站密码请到对应子站按其流程处理。
+    </div>
+    <div class="toolbar">
+      <input class="input grow" id="subQ" type="search" placeholder="筛用户名 / 昵称…" autocomplete="off">
+      <div class="sp">
+        <button class="btn" type="button" data-export="subusers">导出 CSV</button>
+      </div>
+    </div>
+    <div id="subBox"><div class="empty">加载中…</div></div>
+  </section>
+</main>
+
+<!-- 重置密码 -->
+<div class="mask" id="pwMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pwTitle">
+    <h3 id="pwTitle">重置密码</h3>
+    <p id="pwDesc">为账号 <b id="pwTarget">—</b> 设置新密码（6-128 位）。旧密码无法找回，将被直接覆盖。</p>
+    <div class="field">
+      <input class="input" id="pwInput" type="password" placeholder="新密码" autocomplete="new-password">
+      <button class="btn sm" id="pwShow" type="button">显示</button>
+    </div>
+    <div class="err" id="pwErr"></div>
+    <div class="acts">
+      <button class="btn ghost" id="pwCancel" type="button">取消</button>
+      <button class="btn primary" id="pwOk" type="button">确认重置</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- 审批找回密码请求：批准时系统生成一次性临时密码，只显示这一次 -->
+<div class="mask" id="reqMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reqTitle">
+    <h3 id="reqTitle">处理找回密码请求</h3>
+    <p id="reqDesc">账号 <b id="reqUser">—</b> 申请重置密码。<span id="reqHint"></span></p>
+    <div class="field" id="reqReplyField">
+      <input class="input" id="reqReply" type="text" maxlength="200" placeholder="给用户的留言（选填，用户查询进度时能看到）">
+    </div>
+    <div class="err" id="reqErr"></div>
+    <div class="acts">
+      <button class="btn ghost" id="reqCancel" type="button">取消</button>
+      <button class="btn danger" id="reqReject" type="button">拒绝</button>
+      <button class="btn primary" id="reqApprove" type="button">同意并生成临时密码</button>
+    </div>
+  </div>
+</div>
+
+<!-- 临时密码：只在批准的那一次出现，关掉后取不回 -->
+<div class="mask" id="tmpMask">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="tmpTitle">
+    <h3 id="tmpTitle">临时密码已生成</h3>
+    <p>把下面这串密码转告给 <b id="tmpUser">—</b>。它<b>只显示这一次</b>，关掉就取不回了；
+       用户登录后会被要求改成自己的密码。</p>
+    <div class="field">
+      <input class="input mono" id="tmpPwd" type="text" readonly style="font-size:15px;letter-spacing:.06em">
+      <button class="btn" id="tmpCopy" type="button">复制</button>
+    </div>
+    <div class="err" id="tmpErr"></div>
+    <div class="acts">
+      <button class="btn primary" id="tmpClose" type="button">我已转告</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var API = "/api/admin-panel";
+  var S = { ratings: null, users: null, subusers: null, logs: null,
+            reqs: null, logOffset: 0, logLimit: 200, pwAllOpen: false };
+
+  /* ---------- 基础 ---------- */
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function toast(msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.classList.remove("show"); }, 1900);
+  }
+  function fmt(n) { return (n == null || isNaN(n)) ? "—" : String(n); }
+  function copy(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast("已复制"); },
+        function () { fallbackCopy(text); });
+    } else { fallbackCopy(text); }
+  }
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); toast("已复制"); } catch (e) { toast("复制失败"); }
+    document.body.removeChild(ta);
+  }
+
+  function getJSON(path) {
+    return fetch(path, { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) {
+        if (r.status === 403) { throw new Error("forbidden"); }
+        return r.json();
+      });
+  }
+  function postJSON(path, body) {
+    return fetch(path, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Admin-Panel": "1" },
+      body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); });
+  }
+
+  function denied() {
+    document.body.innerHTML =
+      '<div style="padding:60px 24px;font-family:system-ui,sans-serif;color:#555">' +
+      '<h2 style="color:#23292E">无权访问</h2>' +
+      '<p>后台管理仅初始管理员可访问。请用初始管理员账号在主站登录后再打开本页。</p>' +
+      '<p><a href="/">返回主站</a></p></div>';
+  }
+
+  var ROLE_LABEL = { initial: "初始管理员", certified: "认证管理员", regular: "普通用户" };
+  var ACTION_LABEL = {
+    "login": "登录", "login-failed": "登录失败", "logout": "退出登录", "register": "注册",
+    "rate": "评分", "rate-clear": "清空评分", "comment": "评论", "comment-delete": "删评论",
+    "create": "新建作品", "edit": "编辑作品", "delete": "删除作品",
+    "announcement": "公告", "account-role": "权限变更", "pen-name": "改笔名",
+    "profile-featured": "主页罗列", "agreement": "签协议", "data-replace": "整份替换",
+    "admin-reset-password": "后台重置密码", "pw-request-submit": "提交找回密码",
+    "pw-request-approve": "同意找回密码", "pw-request-reject": "拒绝找回密码",
+    "password-change": "本人改密"
+  };
+  function actionLabel(a) { return ACTION_LABEL[a] ? ACTION_LABEL[a] + "（" + a + "）" : (a || "—"); }
+
+  /* ---------- 概览 ---------- */
+  function loadOverview() {
+    return getJSON(API + "/overview").then(function (d) {
+      $("cAccounts").textContent = fmt(d.accounts.total);
+      var br = d.accounts.by_role || {};
+      $("cAccountsN").textContent = "初始 " + (br.initial || 0) + " · 认证 " + (br.certified || 0) +
+        " · 普通 " + (br.regular || 0);
+      $("cWorks").textContent = fmt(d.works);
+      $("cWorksN").textContent = "有评分 " + fmt(d.rated_works) + " 部";
+      $("cRatings").textContent = fmt(d.rating_records);
+      $("cRatingsN").textContent = "全站均分 " + fmt(d.rating_avg);
+      $("cLogs").textContent = fmt(d.audit_total);
+      $("cLogsN").textContent = (d.audit_actions || []).length + " 类动作";
+      $("cComments").textContent = fmt(d.comments);
+      var su = d.subusers || {};
+      var keys = Object.keys(su);
+      var tot = 0;
+      keys.forEach(function (k) { tot += su[k]; });
+      $("cSub").textContent = fmt(tot);
+      $("cSubN").textContent = keys.length + " 个子站";
+      $("tRatings").textContent = d.rating_records;
+      $("tLogs").textContent = d.audit_total;
+      $("tUsers").textContent = d.accounts.total;
+      $("tSub").textContent = tot;
+      $("tReqs").textContent = (d.pw_requests && d.pw_requests.pending) || 0;
+    });
+  }
+
+  /* ---------- 找回密码请求 ---------- */
+  function loadReqs() {
+    var st = $("reqStatus").value;
+    var qs = st ? ("?status=" + encodeURIComponent(st)) : "";
+    return getJSON(API + "/pw-requests" + qs).then(function (d) {
+      S.reqs = d;
+      renderReqs();
+    });
+  }
+  function reqStatusBadge(s) {
+    if (s === "pending") return '<span class="badge bad">待处理</span>';
+    if (s === "approved") return '<span class="badge ok">已同意</span>';
+    if (s === "rejected") return '<span class="badge">已拒绝</span>';
+    return '<span class="badge">' + esc(s || "—") + '</span>';
+  }
+  function renderReqs() {
+    var d = S.reqs, body = $("reqBody");
+    if (!d) return;
+    if (!d.requests.length) {
+      body.innerHTML = '<tr><td colspan="8" class="empty">没有符合条件的请求</td></tr>';
+      return;
+    }
+    body.innerHTML = d.requests.map(function (r) {
+      var act = r.status === "pending"
+        ? '<button class="btn sm primary" type="button" data-act="reqhandle" data-id="' +
+          esc(r.id) + '" data-user="' + esc(r.username) + '">处理</button>'
+        : '<span class="muted">' + esc(r.handled_at || "") + '</span>' +
+          (r.handled_by ? ' · ' + esc(r.handled_by) : "") +
+          (r.reply ? '<div class="muted">留言：' + esc(r.reply) + '</div>' : "");
+      return '<tr>' +
+        '<td class="mono">' + esc(r.id) + '</td>' +
+        '<td class="nowrap"><b>' + esc(r.username) + '</b></td>' +
+        '<td class="nowrap mono">' + esc(r.uid || "—") + '</td>' +
+        '<td class="nowrap mono muted">' + esc(r.ts || "—") + '</td>' +
+        '<td class="nowrap mono muted">' + esc(r.ip || "—") + '</td>' +
+        '<td>' + (r.note ? esc(r.note) : '<span class="muted">（无）</span>') + '</td>' +
+        '<td class="nowrap">' + reqStatusBadge(r.status) + '</td>' +
+        '<td class="nowrap">' + act + '</td></tr>';
+    }).join("");
+  }
+
+  var reqCur = null;
+  function openReqHandle(id, user) {
+    reqCur = { id: id, user: user };
+    $("reqUser").textContent = user;
+    $("reqReply").value = "";
+    $("reqErr").textContent = "";
+    $("reqHint").textContent = "同意后系统会生成一串一次性临时密码，只显示一次，由你转告对方。";
+    $("reqApprove").disabled = false;
+    $("reqReject").disabled = false;
+    $("reqMask").classList.add("open");
+    setTimeout(function () { $("reqReply").focus(); }, 30);
+  }
+  function closeReqHandle() { $("reqMask").classList.remove("open"); reqCur = null; }
+  function submitReqHandle(action) {
+    if (!reqCur) return;
+    $("reqApprove").disabled = true;
+    $("reqReject").disabled = true;
+    $("reqErr").textContent = "";
+    postJSON(API + "/pw-request-handle",
+             { id: reqCur.id, action: action, reply: ($("reqReply").value || "").trim() })
+      .then(function (r) {
+        if (!(r.status === 200 && r.d && r.d.ok)) {
+          $("reqApprove").disabled = false;
+          $("reqReject").disabled = false;
+          $("reqErr").textContent = (r.d && r.d.error) || ("失败（HTTP " + r.status + "）");
+          return;
+        }
+        var user = reqCur.user, tmp = r.d.temp_password || "";
+        closeReqHandle();
+        if (action === "approve" && tmp) {
+          $("tmpUser").textContent = user;
+          $("tmpPwd").value = tmp;
+          $("tmpErr").textContent = "";
+          $("tmpMask").classList.add("open");
+        } else {
+          toast("已拒绝 " + user + " 的请求");
+        }
+        return loadReqs().then(loadOverview);
+      })
+      .catch(function () {
+        $("reqApprove").disabled = false;
+        $("reqReject").disabled = false;
+        $("reqErr").textContent = "网络错误，请重试";
+      });
+  }
+  function closeTmp() {
+    // 临时密码只给这一次：关掉就清空输入框，之后任何接口都取不回
+    $("tmpPwd").value = "";
+    $("tmpMask").classList.remove("open");
+  }
+
+  /* ---------- 评分 ---------- */
+  function loadRatings() {
+    return getJSON(API + "/ratings").then(function (d) {
+      S.ratings = d;
+      renderRatings();
+    });
+  }
+  function renderRatings() {
+    var d = S.ratings, box = $("rateBox");
+    if (!d) return;
+    var q = ($("rateQ").value || "").trim().toLowerCase();
+    var view = $("rateView").value;
+    if (view === "records") {
+      var rows = d.records.filter(function (r) {
+        if (!q) return true;
+        return (r.title + " " + (r.author || "") + " " + r.user).toLowerCase().indexOf(q) >= 0;
+      });
+      if (!rows.length) { box.innerHTML = '<div class="empty">没有匹配的评分记录</div>'; return; }
+      var h = '<div class="tablewrap"><table><thead><tr>' +
+        '<th>书名</th><th>作者</th><th>评分账号</th><th class="nowrap">来源</th>' +
+        '<th class="num nowrap">分数</th></tr></thead><tbody>';
+      rows.forEach(function (r) {
+        h += '<tr><td>' + esc(r.title) + '</td><td class="muted">' + esc(r.author || "—") + '</td>' +
+          '<td>' + esc(r.user) + '</td>' +
+          '<td>' + (r.kind === "user" ? '<span class="badge ok">账号</span>'
+            : '<span class="badge guest">历史终端</span>') + '</td>' +
+          '<td class="num"><span class="score">' + esc(r.score) + '</span> / 10</td></tr>';
+      });
+      h += '</tbody></table></div>';
+      box.innerHTML = h;
+      return;
+    }
+    var works = d.works.filter(function (w) {
+      if (!q) return true;
+      var names = w.raters.map(function (r) { return r.label; }).join(" ");
+      return (w.title + " " + (w.author || "") + " " + (w.creator || "") + " " + names)
+        .toLowerCase().indexOf(q) >= 0;
+    });
+    if (!works.length) { box.innerHTML = '<div class="empty">没有匹配的作品</div>'; return; }
+    var out = "";
+    works.forEach(function (w) {
+      var open = q ? " open" : "";
+      out += '<details class="wcard"' + open + '><summary>' +
+        '<div><div class="wt">《' + esc(w.title) + '》</div>' +
+        '<div class="wm">' + esc(w.author || "未署名") +
+        (w.creator ? ' · 创建者 ' + esc(w.creator) : '') +
+        (w.lastModified ? ' · 最后修改 ' + esc(w.lastModified) : '') + '</div></div>' +
+        '<div class="wr"><span class="muted">' + w.count + ' 人评分</span>' +
+        '<span class="avg">' + (w.count ? w.avg.toFixed(1) : "—") + '</span></div>' +
+        '</summary><div class="body">';
+      if (!w.raters.length) {
+        out += '<div class="empty">暂无评分</div>';
+      } else {
+        out += '<table><thead><tr><th>评分账号</th><th class="nowrap">来源</th>' +
+          '<th class="num nowrap">分数</th><th style="width:34%">占比</th></tr></thead><tbody>';
+        w.raters.forEach(function (r) {
+          out += '<tr><td>' + esc(r.label) + '</td>' +
+            '<td>' + (r.kind === "user" ? '<span class="badge ok">账号</span>'
+              : '<span class="badge guest">历史终端</span>') + '</td>' +
+            '<td class="num"><span class="score">' + esc(r.score) + '</span></td>' +
+            '<td><div class="bar"><i style="width:' + (r.score * 10) + '%"></i></div></td></tr>';
+        });
+        out += '</tbody></table>';
+      }
+      out += '</div></details>';
+    });
+    box.innerHTML = out;
+  }
+
+  /* ---------- 操作记录 ---------- */
+  function loadLogs() {
+    var p = [API + "/logs", "?limit=" + S.logLimit, "&offset=" + S.logOffset];
+    var a = ($("logAction").value || "").trim();
+    var u = ($("logUser").value || "").trim();
+    var q = ($("logQ").value || "").trim();
+    if (a) p.push("&action=" + encodeURIComponent(a));
+    if (u) p.push("&user=" + encodeURIComponent(u));
+    if (q) p.push("&q=" + encodeURIComponent(q));
+    return getJSON(p.join("")).then(function (d) {
+      S.logs = d;
+      var sel = $("logAction");
+      if (sel.options.length <= 1 && d.actions) {
+        d.actions.forEach(function (act) {
+          var o = document.createElement("option");
+          o.value = act; o.textContent = actionLabel(act);
+          sel.appendChild(o);
+        });
+      }
+      renderLogs();
+    });
+  }
+  function renderLogs() {
+    var d = S.logs, body = $("logBody");
+    if (!d) return;
+    if (!d.entries.length) {
+      body.innerHTML = '<tr><td colspan="7" class="empty">没有匹配的操作记录</td></tr>';
+    } else {
+      body.innerHTML = d.entries.map(function (e) {
+        var ok = e.ok !== false;
+        return '<tr>' +
+          '<td class="nowrap mono">' + esc(e.ts || "—") + '</td>' +
+          '<td class="nowrap">' + esc(e.user || "匿名") + '</td>' +
+          '<td class="nowrap mono muted">' + esc(e.ip || "—") + '</td>' +
+          '<td class="nowrap">' + esc(actionLabel(e.action)) + '</td>' +
+          '<td><span class="clip" title="' + esc(e.target) + '">' + esc(e.target || "—") + '</span></td>' +
+          '<td><span class="clip" title="' + esc(e.detail) + '">' + esc(e.detail || "—") + '</span></td>' +
+          '<td>' + (ok ? '<span class="badge ok">成功</span>' : '<span class="badge bad">失败</span>') +
+          (e.src === "changelog" ? ' <span class="badge guest">changelog</span>' : '') + '</td></tr>';
+      }).join("");
+    }
+    var from = d.matched ? S.logOffset + 1 : 0;
+    var to = Math.min(S.logOffset + d.entries.length, d.matched);
+    $("logInfo").textContent = "第 " + from + "–" + to + " 条 / 共 " + d.matched +
+      " 条（流水总量 " + d.total + "）";
+    $("logPrev").disabled = S.logOffset <= 0;
+    $("logNext").disabled = S.logOffset + S.logLimit >= d.matched;
+  }
+
+  /* ---------- 账号 ---------- */
+  function loadUsers() {
+    return getJSON(API + "/users").then(function (d) { S.users = d; renderUsers(); });
+  }
+  function pwCell(pw) {
+    if (!pw || !pw.raw) return '<span class="muted">无密码（仅关联主站账号）</span>';
+    var open = S.pwAllOpen ? " open" : "";
+    return '<div class="pw' + open + '" data-pw="' + esc(pw.raw) + '">' +
+      '<div class="row"><span class="badge">' + esc(pw.scheme) + '</span>' +
+      '<button class="btn sm" type="button" data-act="pwtoggle">显示</button>' +
+      '<button class="btn sm" type="button" data-act="pwcopy">复制</button></div>' +
+      '<div class="mono val">' + esc(pw.raw) + '</div></div>';
+  }
+  function renderUsers() {
+    var d = S.users, body = $("userBody");
+    if (!d) return;
+    var q = ($("userQ").value || "").trim().toLowerCase();
+    var role = $("userRole").value;
+    var rows = d.accounts.filter(function (r) {
+      if (role && r.role !== role) return false;
+      if (!q) return true;
+      return (r.username + " " + r.uid + " " + (r.author || "")).toLowerCase().indexOf(q) >= 0;
+    });
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="11" class="empty">没有匹配的账号</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map(function (r) {
+      var cls = r.role === "initial" ? "init" : (r.role === "certified" ? "cert" : "");
+      var ag = r.agreement_ok ? '<span class="badge ok">已签 ' + esc(r.agreement_version || "") + '</span>'
+        : (r.agreement_version ? '<span class="badge bad">旧版 ' + esc(r.agreement_version) + '</span>'
+          : '<span class="badge">未签</span>');
+      var act = r.role === "initial"
+        ? '<span class="muted">不可重置</span>'
+        : '<button class="btn sm danger" type="button" data-act="reset" data-user="' +
+          esc(r.username) + '">重置密码</button>';
+      return '<tr>' +
+        '<td class="nowrap"><b>' + esc(r.username) + '</b></td>' +
+        '<td class="nowrap mono">' + esc(r.uid || "—") + '</td>' +
+        '<td class="nowrap"><span class="badge ' + cls + '">' + esc(ROLE_LABEL[r.role] || r.role) + '</span>' +
+        (r.allWorks ? ' <span class="badge cert">全部作品权</span>' : '') + '</td>' +
+        '<td class="nowrap mono muted">' + esc(r.created_at || "—") + '</td>' +
+        '<td>' + esc(r.author || "—") + '</td>' +
+        '<td class="num">' + fmt(r.works) + '</td>' +
+        '<td class="num">' + fmt(r.ratings) + '</td>' +
+        '<td class="num">' + fmt(r.comments) + '</td>' +
+        '<td class="nowrap">' + ag + '</td>' +
+        '<td>' + pwCell(r.pw) + '</td>' +
+        '<td class="nowrap">' + act + '</td></tr>';
+    }).join("");
+  }
+
+  /* ---------- 子站账号 ---------- */
+  function loadSubusers() {
+    return getJSON(API + "/subusers").then(function (d) { S.subusers = d; renderSubusers(); });
+  }
+  function renderSubusers() {
+    var d = S.subusers, box = $("subBox");
+    if (!d) return;
+    var q = ($("subQ").value || "").trim().toLowerCase();
+    var out = "";
+    d.sources.forEach(function (s) {
+      var rows = s.users.filter(function (u) {
+        if (!q) return true;
+        return (u.username + " " + (u.display || "")).toLowerCase().indexOf(q) >= 0;
+      });
+      out += '<div class="wcard"><summary style="cursor:default">' +
+        '<div><div class="wt">' + esc(s.name) + '</div>' +
+        '<div class="wm mono">' + esc(s.path) + '</div></div>' +
+        '<div class="wr"><span class="muted">' + s.count + ' 个账号</span></div></summary>' +
+        '<div class="body">';
+      if (!s.available) {
+        out += '<div class="empty">读不到这个库（文件不存在或权限不足）</div>';
+      } else if (!rows.length) {
+        out += '<div class="empty">没有匹配的账号</div>';
+      } else {
+        out += '<table><thead><tr><th class="nowrap">ID</th><th>用户名</th><th>昵称</th>' +
+          '<th class="nowrap">注册时间</th><th>备注</th><th>密码哈希</th></tr></thead><tbody>';
+        rows.forEach(function (u) {
+          out += '<tr><td class="mono">' + esc(u.id) + '</td>' +
+            '<td><b>' + esc(u.username) + '</b></td>' +
+            '<td>' + esc(u.display || "—") + '</td>' +
+            '<td class="nowrap mono muted">' + esc(u.created_at || "—") + '</td>' +
+            '<td>' + esc(u.extra || "—") + '</td>' +
+            '<td>' + pwCell(u.pw) + '</td></tr>';
+        });
+        out += '</tbody></table>';
+      }
+      out += '</div></div>';
+    });
+    box.innerHTML = out;
+  }
+
+  /* ---------- 重置密码 ---------- */
+  var pwTargetUser = "";
+  function openReset(user) {
+    pwTargetUser = user;
+    $("pwTarget").textContent = user;
+    $("pwInput").value = "";
+    $("pwInput").type = "password";
+    $("pwShow").textContent = "显示";
+    $("pwErr").textContent = "";
+    $("pwMask").classList.add("open");
+    setTimeout(function () { $("pwInput").focus(); }, 30);
+  }
+  function closeReset() { $("pwMask").classList.remove("open"); pwTargetUser = ""; }
+  function submitReset() {
+    var pw = $("pwInput").value || "";
+    if (pw.length < 6) { $("pwErr").textContent = "密码至少 6 位"; return; }
+    if (pw.length > 128) { $("pwErr").textContent = "密码不能超过 128 位"; return; }
+    $("pwOk").disabled = true;
+    $("pwErr").textContent = "";
+    postJSON(API + "/reset-password", { target: pwTargetUser, password: pw })
+      .then(function (r) {
+        $("pwOk").disabled = false;
+        if (r.status === 200 && r.d && r.d.ok) {
+          var who = pwTargetUser;
+          closeReset();
+          toast("已重置 " + who + " 的密码");
+          return loadUsers().then(loadOverview);
+        }
+        $("pwErr").textContent = (r.d && r.d.error) || ("失败（HTTP " + r.status + "）");
+      })
+      .catch(function () {
+        $("pwOk").disabled = false;
+        $("pwErr").textContent = "网络错误，请重试";
+      });
+  }
+
+  /* ---------- 事件 ---------- */
+  function switchPane(name) {
+    var tabs = document.querySelectorAll(".tab");
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].classList.toggle("active", tabs[i].getAttribute("data-pane") === name);
+    }
+    var panes = document.querySelectorAll(".pane");
+    for (var j = 0; j < panes.length; j++) {
+      panes[j].classList.toggle("active", panes[j].id === "pane-" + name);
+    }
+    try { history.replaceState(null, "", "#" + name); } catch (e) {}
+    if (name === "reqs") loadReqs().catch(function () {});
+    if (name === "logs" && !S.logs) loadLogs().catch(function () {});
+    if (name === "users" && !S.users) loadUsers().catch(function () {});
+    if (name === "subusers" && !S.subusers) loadSubusers().catch(function () {});
+  }
+
+  function refreshAll() {
+    $("btnRefresh").disabled = true;
+    Promise.all([loadOverview(), loadRatings(), loadReqs(),
+                 S.logs ? loadLogs() : null,
+                 S.users ? loadUsers() : null,
+                 S.subusers ? loadSubusers() : null])
+      .catch(function (e) {
+        if (e && e.message === "forbidden") { denied(); return; }
+        toast("加载失败，请重试");
+      })
+      .then(function () { $("btnRefresh").disabled = false; });
+  }
+
+  function boot() {
+    fetch("/api/me", { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || d.role !== "initial") { denied(); return; }
+        $("who").innerHTML = "当前：<b>" + esc(d.username) + "</b>" +
+          (d.uid ? " · UID " + esc(d.uid) : "");
+        return refreshAll();
+      })
+      .catch(function () { denied(); });
+
+    $("tabs").addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest(".tab") : null;
+      if (t) switchPane(t.getAttribute("data-pane"));
+    });
+    $("btnRefresh").addEventListener("click", refreshAll);
+    $("btnTheme").addEventListener("click", function () {
+      if (window.OPTheme) window.OPTheme.toggle();
+    });
+
+    var deb = {};
+    function onInput(id, fn) {
+      $(id).addEventListener("input", function () {
+        clearTimeout(deb[id]);
+        deb[id] = setTimeout(fn, 220);
+      });
+    }
+    onInput("rateQ", renderRatings);
+    $("rateView").addEventListener("change", renderRatings);
+    onInput("logAction", function () { S.logOffset = 0; loadLogs().catch(function () {}); });
+    $("logAction").addEventListener("change", function () { S.logOffset = 0; loadLogs().catch(function () {}); });
+    onInput("logUser", function () { S.logOffset = 0; loadLogs().catch(function () {}); });
+    onInput("logQ", function () { S.logOffset = 0; loadLogs().catch(function () {}); });
+    onInput("userQ", renderUsers);
+    $("userRole").addEventListener("change", renderUsers);
+    onInput("subQ", renderSubusers);
+
+    $("logPrev").addEventListener("click", function () {
+      S.logOffset = Math.max(0, S.logOffset - S.logLimit);
+      loadLogs().catch(function () {});
+    });
+    $("logNext").addEventListener("click", function () {
+      S.logOffset += S.logLimit;
+      loadLogs().catch(function () {});
+    });
+
+    $("pwToggleAll").addEventListener("click", function () {
+      S.pwAllOpen = !S.pwAllOpen;
+      $("pwToggleAll").textContent = S.pwAllOpen ? "全部隐藏哈希" : "全部显示哈希";
+      renderUsers();
+      renderSubusers();
+    });
+
+    document.addEventListener("click", function (e) {
+      var btn = e.target.closest ? e.target.closest("[data-act]") : null;
+      if (btn) {
+        var act = btn.getAttribute("data-act");
+        if (act === "pwtoggle") {
+          var box = btn.closest(".pw");
+          if (box) {
+            var open = box.classList.toggle("open");
+            btn.textContent = open ? "隐藏" : "显示";
+          }
+          return;
+        }
+        if (act === "pwcopy") {
+          var b2 = btn.closest(".pw");
+          if (b2) copy(b2.getAttribute("data-pw") || "");
+          return;
+        }
+        if (act === "reset") { openReset(btn.getAttribute("data-user")); return; }
+        if (act === "reqhandle") {
+          openReqHandle(btn.getAttribute("data-id"), btn.getAttribute("data-user"));
+          return;
+        }
+      }
+      var ex = e.target.closest ? e.target.closest("[data-export]") : null;
+      if (ex) {
+        window.location.href = API + "/export?what=" + encodeURIComponent(ex.getAttribute("data-export"));
+        return;
+      }
+    });
+
+    $("pwOk").addEventListener("click", submitReset);
+    $("pwCancel").addEventListener("click", closeReset);
+    $("pwShow").addEventListener("click", function () {
+      var isPw = $("pwInput").type === "password";
+      $("pwInput").type = isPw ? "text" : "password";
+      $("pwShow").textContent = isPw ? "隐藏" : "显示";
+    });
+    $("pwMask").addEventListener("click", function (e) {
+      if (e.target === $("pwMask")) closeReset();
+    });
+    // 找回密码请求
+    $("reqStatus").addEventListener("change", function () { loadReqs().catch(function () {}); });
+    $("reqReload").addEventListener("click", function () { loadReqs().catch(function () {}); });
+    $("reqApprove").addEventListener("click", function () { submitReqHandle("approve"); });
+    $("reqReject").addEventListener("click", function () { submitReqHandle("reject"); });
+    $("reqCancel").addEventListener("click", closeReqHandle);
+    $("reqMask").addEventListener("click", function (e) {
+      if (e.target === $("reqMask")) closeReqHandle();
+    });
+    $("tmpCopy").addEventListener("click", function () { copy($("tmpPwd").value || ""); });
+    $("tmpClose").addEventListener("click", closeTmp);
+    $("tmpMask").addEventListener("click", function (e) {
+      if (e.target === $("tmpMask")) closeTmp();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && $("pwMask").classList.contains("open")) closeReset();
+      if (e.key === "Enter" && $("pwMask").classList.contains("open")) submitReset();
+      if (e.key === "Escape" && $("tmpMask").classList.contains("open")) closeTmp();
+      if (e.key === "Escape" && $("reqMask").classList.contains("open")) closeReqHandle();
+    });
+
+    var h = (location.hash || "").replace("#", "");
+    if (h && $("pane-" + h)) switchPane(h);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+</script>
+</body>
+</html>

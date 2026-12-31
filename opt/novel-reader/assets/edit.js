@@ -132,7 +132,7 @@
   async function saveWorkToServer(work) {
     let ok = false, ver = null;
     for (let i = 0; i < 3 && !ok; i++) {
-      try { const r = await SKD.saveWork(work); ok = !!r; ver = (r && r.version) || ver; } catch (e) { ok = false; }
+      try { const r = await SKD.saveWork(work); ok = !!(r && r.ok === true); ver = (r && r.version) || ver; } catch (e) { ok = false; }
     }
     // 自己写入导致的版本变化要立刻对齐基线，否则会被误报成「其他终端改动」
     if (ok && ver) _watchVer = ver;

@@ -27,12 +27,14 @@
     agreementVersion: null,
     createdAt: null,
     allWorks: false,
+    mustChangePw: false,
     profile: { featured: [] }
   };
 
   let agreementDoc = null;     /* GET /api/agreement 的结果 */
   let accountCache = [];       /* GET /api/admin-accounts 的结果 */
   let changelogCache = [];     /* GET /api/dashboard 的 changes */
+  let dashboardWorksCache = []; /* GET /api/dashboard 的评分明细（认证作者也可读本部作品） */
   const listeners = [];
 
   function onChange(fn) {
@@ -57,6 +59,7 @@
     AUTH.agreementVersion = src.agreement_version || null;
     AUTH.createdAt = src.created_at || null;
     AUTH.allWorks = src.allWorks === true;
+    AUTH.mustChangePw = src.must_change_pw === true;
     AUTH.profile = (src.profile && typeof src.profile === 'object') ? src.profile : { featured: [] };
     return AUTH;
   }
@@ -113,7 +116,8 @@
   }
 
   function isWriter() {
-    return AUTH.role === 'initial' || (AUTH.role === 'certified' && !!AUTH.author);
+    return AUTH.role === 'initial' ||
+      (AUTH.role === 'certified' && (!!AUTH.author || AUTH.allWorks === true));
   }
 
   function canWriteSite() {
@@ -194,7 +198,9 @@
           role: acc.role || 'regular',
           author: acc.author || '',
           allWorks: acc.allWorks === true,
-          createdAt: acc.created_at || acc.createdAt || ''
+          createdAt: acc.created_at || acc.createdAt || '',
+          agreement: acc.agreement || null,
+          agreementOk: acc.agreement_ok !== false
         }));
       } else {
         accountCache = [];
@@ -266,6 +272,26 @@
     const api = SKD();
     if (!api) return { ok: false };
     return await api.authorProfile(pen);
+  }
+
+  /* 找回密码 / 本人改密：直接复用主站同一套接口与审计。 */
+  async function requestPasswordReset(username, note) {
+    const api = SKD();
+    if (!api || !api.pwRequest) return { ok: false, error: '接口未加载' };
+    return await api.pwRequest(String(username || '').trim(), String(note || ''));
+  }
+
+  async function changePassword(oldPassword, newPassword) {
+    const api = SKD();
+    if (!api || !api.changePassword) return { ok: false, error: '接口未加载' };
+    if (!AUTH.username) return { ok: false, error: '请先登录' };
+    const res = await api.changePassword(oldPassword, newPassword);
+    if (!res || res.ok !== true) {
+      return { ok: false, error: (res && res.error) || '修改失败' };
+    }
+    await refreshAuth();
+    emit();
+    return { ok: true };
   }
 
   /* ---------------- 评分 ---------------- */
@@ -366,17 +392,31 @@
     if (!api) { changelogCache = []; return changelogCache; }
     try {
       const res = await api.dashboard();
-      if (res && res.ok && Array.isArray(res.changes)) {
-        changelogCache = res.changes.slice();
+      if (res && res.ok) {
+        changelogCache = Array.isArray(res.changes) ? res.changes.slice() : [];
+        dashboardWorksCache = Array.isArray(res.works) ? res.works.slice() : [];
       } else {
         changelogCache = [];
+        dashboardWorksCache = [];
       }
-    } catch (err) { changelogCache = []; }
+    } catch (err) { changelogCache = []; dashboardWorksCache = []; }
     return changelogCache;
   }
 
   function changelogEntries() {
     return changelogCache.slice();
+  }
+
+  function dashboardWorks() { return dashboardWorksCache.slice(); }
+
+  async function clearRating(workId) {
+    const api = SKD();
+    if (!api || AUTH.role !== 'initial') return { ok: false, error: '没有操作权限' };
+    const res = await api.clearRating(workId);
+    if (!res || res.ok !== true) return { ok: false, error: (res && res.error) || '清空失败' };
+    if (window.OP && window.OP.reload) await window.OP.reload({ silent: true, forceContent: false });
+    emit();
+    return { ok: true };
   }
 
   /* 服务端会自动记账，前端不再重复写 */
@@ -419,6 +459,8 @@
     setAuthorName: setAuthorName,
     setFeatured: setFeatured,
     authorProfile: authorProfile,
+    requestPasswordReset: requestPasswordReset,
+    changePassword: changePassword,
     acceptAgreement: acceptAgreement,
     ratingOf: ratingOf,
     rate: rate,
@@ -428,6 +470,8 @@
     deleteComment: deleteComment,
     loadChangelog: loadChangelog,
     changelogEntries: changelogEntries,
+    dashboardWorks: dashboardWorks,
+    clearRating: clearRating,
     appendChange: appendChange,
     nowText: nowText,
     emit: emit

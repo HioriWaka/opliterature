@@ -4,7 +4,7 @@
    所有写操作（保存作品/公告/清空评分）不再携带 token，依赖同源 session cookie 自动带上。 */
 window.AUTH = { username: null, role: null, uid: null, author: null, author_request: null, allWorks: false,
                 agreement: null, agreement_version: null, agreement_ok: true,
-                created_at: null, profile: { featured: [] } };
+                created_at: null, must_change_pw: false, profile: { featured: [] } };
 window.SKD = (function () {
   const API = '/api';
 
@@ -25,6 +25,8 @@ window.SKD = (function () {
           window.AUTH.agreement_version = d.agreement_version || null;
           window.AUTH.agreement_ok = d.agreement_ok !== false;   // 仅服务端明确 false 才视为未签署
           window.AUTH.created_at = d.created_at || null;
+          // 管理员批准过找回请求：当前密码是管理员见过的临时密码，登录后要立刻改掉
+          window.AUTH.must_change_pw = d.must_change_pw === true;
           window.AUTH.profile = (d.profile && typeof d.profile === 'object')
             ? d.profile : { featured: [] };
           return d;
@@ -41,6 +43,7 @@ window.SKD = (function () {
     window.AUTH.agreement_version = null;
     window.AUTH.agreement_ok = true;
     window.AUTH.created_at = null;
+    window.AUTH.must_change_pw = false;
     window.AUTH.profile = { featured: [] };
     return null;
   }
@@ -84,6 +87,28 @@ window.SKD = (function () {
       const r = await fetch(API + '/logout', { method: 'POST' });
       return (await r.json().catch(() => ({ ok: false }))).ok;
     } catch (e) { return false; }
+  }
+  // 找回密码：提交请求（公开，未登录也能发）。服务端对外话术统一，不透露账号是否存在。
+  async function pwRequest(username, note) {
+    try {
+      const r = await fetch(API + '/pw-request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, note: note || '' })
+      });
+      const d = await r.json().catch(() => ({ ok: false }));
+      return Object.assign({ status: r.status }, d || {});
+    } catch (e) { return { ok: false, status: 0, error: '网络错误' }; }
+  }
+  // 本人改密（要求当前密码）。用于消除管理员批准找回时发的一次性临时密码。
+  async function changePassword(oldPassword, newPassword) {
+    try {
+      const r = await fetch(API + '/password-change', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
+      });
+      const d = await r.json().catch(() => ({ ok: false }));
+      return Object.assign({ status: r.status }, d || {});
+    } catch (e) { return { ok: false, status: 0, error: '网络错误' }; }
   }
   // q 可选：按 UID 或用户名检索（服务端做包含匹配，不区分大小写）
   async function adminAccounts(q) {
@@ -177,19 +202,30 @@ window.SKD = (function () {
     } catch (e) { return null; }
   }
 
-  // 推送单部作品（含 paras）到服务端，增量更新该本（session 鉴权，无需 token）
-  // 保存成功返回 { ok:true, version }（version 供调用方重新对齐远端基线，
-  // 避免「自己保存」被误判成「其他终端改动」）；失败返回 false。
-  async function saveWork(work) {
+  // options.baseLastModified 是读取时的作品版本，过期由服务端返回 409；
+  // options.allowEmptyContent 只在显式保存正文时开启，元数据保存不能顺带清空正文。
+  async function saveWork(work, options) {
     try {
+      const opts = options || {};
+      const payload = { work };
+      if (Object.prototype.hasOwnProperty.call(opts, 'baseLastModified')) {
+        payload.baseLastModified = opts.baseLastModified || '';
+      }
+      if (Object.prototype.hasOwnProperty.call(opts, 'baseRevision')) {
+        payload.baseRevision = opts.baseRevision || 0;
+      }
+      if (opts.allowEmptyContent === true) payload.allowEmptyContent = true;
       const r = await fetch(API + '/work/' + encodeURIComponent(work.id), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ work })
+        body: JSON.stringify(payload)
       });
-      if (!r.ok) return false;
       let d = null;
       try { d = await r.json(); } catch (e) { d = null; }
-      return { ok: true, version: (d && d.version) || null };
+      if (!r.ok) return Object.assign({ ok: false, status: r.status }, d || {});
+      return { ok: true, version: (d && d.version) || null,
+               lastModified: (d && d.lastModified) || '',
+               revision: (d && d.revision) || 0,
+               contentSaved: !d || d.contentSaved !== false };
     } catch (e) { return false; }
   }
 
@@ -291,6 +327,7 @@ window.SKD = (function () {
 
   return {
     me, register, login, logout, adminAccounts, setAccountRole, agreement, acceptAgreement,
+    pwRequest, changePassword,
     setAuthorName, profileFeatured, authorProfile,
     getData, getDataVersion, getComments, getContent, saveWork, deleteWork, saveData,
     rateWork, clearRating, dashboard, search,

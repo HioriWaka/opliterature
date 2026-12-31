@@ -1654,12 +1654,18 @@
   }
   function setAuthMode(mode) {
     document.querySelectorAll('.auth-mode-seg button').forEach(b => b.classList.toggle('active', b.dataset.auth === mode));
+    // 「重置密码」只在登录模式下有意义：注册模式下藏起来，免得新访客点错
+    const fb = $('authForgotBtn');
+    if (fb) fb.style.display = (mode === 'register') ? 'none' : '';
   }
   function openAuth() {
     $('authErr').textContent = '';
     $('authUser').value = '';
     $('authPwd').value = '';
     $('authMask').style.display = 'flex';
+    // 按当前选中的页签同步一次「重置密码」按钮显隐（注册模式藏、登录模式显示）
+    const cur = document.querySelector('.auth-mode-seg button.active');
+    setAuthMode(cur ? cur.dataset.auth : 'login');
     setTimeout(() => $('authUser').focus(), 50);
   }
   function closeAuth() {
@@ -1690,10 +1696,80 @@
     syncAdminUI();
     renderShelf();          // 刷新书架以显示「新建」入口
     if (D) renderDetail(D.id); // 刷新详情以显示编辑按钮
+    // 管理员批准过找回：当前密码是他见过的临时密码，必须立刻换成自己的
+    if (AUTH.must_change_pw) { openChpw(true); return; }
     if (agreementRequired()) openAgreement();   // 未签署创作者协议：登录后立即弹出
     const roleTxt = AUTH.role === 'initial' ? '初始管理员'
       : AUTH.role === 'certified' ? '认证管理员' : '已登录';
     flashAdmin(roleTxt + ' ✓');
+  }
+
+  /* ---------- 忘记密码 / 找回请求 ---------- */
+  function openForgot() {
+    const u = ($('authUser').value || '').trim();   // 登录框里已经填了用户名就带过来
+    $('fgUser').value = u;
+    $('fgNote').value = '';
+    $('fgErr').textContent = '';
+    $('fgErr').style.color = '';
+    $('fgSubmit').disabled = false;
+    closeAuth();
+    $('forgotMask').style.display = 'flex';
+    setTimeout(() => $('fgUser').focus(), 50);
+  }
+  function closeForgot() { $('forgotMask').style.display = 'none'; }
+  async function submitForgot() {
+    const username = ($('fgUser').value || '').trim();
+    const note = ($('fgNote').value || '').trim();
+    if (!username) { $('fgErr').textContent = '请填写用户名'; return; }
+    $('fgSubmit').disabled = true;
+    const res = await SKD.pwRequest(username, note);
+    $('fgSubmit').disabled = false;
+    if (!res || res.ok !== true) {
+      $('fgErr').style.color = '';
+      $('fgErr').textContent = (res && res.error) || '提交失败，请稍后再试';
+      return;
+    }
+    // 服务端对「账号不存在」也回同样的话：这里一律显示同一句，不做区分
+    $('fgErr').style.color = 'var(--ok)';
+    $('fgErr').textContent = '已提交。若该账号存在，管理员会在后台看到这条请求；'
+      + '同意后请向他索取一次性临时密码。';
+    setTimeout(closeForgot, 2600);
+  }
+
+  /* ---------- 改密码 ---------- */
+  let CHPW_FORCED = false;
+  function openChpw(forced) {
+    CHPW_FORCED = !!forced;
+    $('chpwOld').value = '';
+    $('chpwNew').value = '';
+    $('chpwNew2').value = '';
+    $('chpwErr').textContent = '';
+    $('chpwSub').textContent = forced
+      ? '你刚才用的是管理员发的一次性临时密码，请换成只有你自己知道的密码'
+      : '设置只有你自己知道的新密码';
+    $('chpwCancel').textContent = forced ? '稍后再说' : '取消';
+    $('chpwMask').style.display = 'flex';
+    setTimeout(() => $('chpwOld').focus(), 50);
+  }
+  function closeChpw() { $('chpwMask').style.display = 'none'; }
+  async function submitChpw() {
+    const oldPwd = $('chpwOld').value || '';
+    const newPwd = $('chpwNew').value || '';
+    const newPwd2 = $('chpwNew2').value || '';
+    if (!oldPwd) { $('chpwErr').textContent = '请输入当前密码'; return; }
+    if (newPwd.length < 6) { $('chpwErr').textContent = '新密码至少 6 位'; return; }
+    if (newPwd !== newPwd2) { $('chpwErr').textContent = '两次输入的新密码不一致'; return; }
+    $('chpwOk').disabled = true;
+    const res = await SKD.changePassword(oldPwd, newPwd);
+    $('chpwOk').disabled = false;
+    if (!res || res.ok !== true) {
+      $('chpwErr').textContent = (res && res.error) || '修改失败，请重试';
+      return;
+    }
+    await SKD.me();          // 清掉 must_change_pw
+    closeChpw();
+    flashAdmin('密码已修改 ✓');
+    if (CHPW_FORCED && agreementRequired()) openAgreement();
   }
   function toggleAuth() {
     if (AUTH.username) openAccountMgr();
@@ -2158,6 +2234,7 @@
       + '<div class="pf-card-h">账号操作</div>'
       + '<div class="pf-acts">'
       +   '<button type="button" class="btn" onclick="Reader.openAccountMgr()">账号管理</button>'
+      +   '<button type="button" class="btn" onclick="Reader.openChpw(false)">修改密码</button>'
       +   (list.length ? '<button type="button" class="btn" onclick="Reader.pfTab(\'author\')">查看作者主页</button>' : '')
       +   (AUTH.role === 'initial' || AUTH.author ? '<button type="button" class="btn" onclick="Reader.openDashboard()">创作后台</button>' : '')
       +   '<button type="button" class="btn ghost" onclick="Reader.logout()">退出登录</button>'
@@ -2832,6 +2909,8 @@
       location.href = '/edit.html?work=' + encodeURIComponent(curWorkId) + '#ch' + curChapter;
     },
     toggleAuth, openAuth, closeAuth, submitAuth, setAuthMode, logout,
+    openForgot, closeForgot, submitForgot,
+    openChpw, closeChpw, submitChpw,
     openAgreement, closeAgreement, acceptAgreement,
     openAccountMgr, closeAccountMgr, setAccountRole,
     onAcctSearchInput, clearAcctSearch,

@@ -34,6 +34,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 import stylematch  # noqa: E402  （文风鉴定检索引擎，见 stylematch.py 顶部说明）
 import searchindex  # noqa: E402  （首页搜索框的全文索引，见 searchindex.py 顶部说明）
+import adminpanel  # noqa: E402  （初始管理员后台面板，见 adminpanel.py 顶部说明）
 DATA_JS = os.path.join(BASE, "assets", "novel-data.js")   # 轻量目录（无正文）
 CONTENT_DIR = os.path.join(BASE, "assets", "content")        # 每本正文
 CONTENT_BACKUP_DIR = "/var/lib/novel-reader/content-backups"  # 正文覆盖前自动留档
@@ -193,6 +194,8 @@ def read_novel_data():
                     w.setdefault("ratingCount", 0)
                     # 评分锁版本号：管理员「清空评分」时 +1，供各终端释放本地锁
                     w.setdefault("ratingEpoch", 0)
+                    # 编辑版本号：独立于秒级 lastModified，防止同一秒内的两次保存绕过冲突检测
+                    w.setdefault("revision", 0)
                     # 最后修改时间：缺省兜底为极早值（避免排序跳动）；部署时已统一初始化为「现在」
                     w.setdefault("lastModified", "1970-01-01 00:00:00")
                     # raters：按终端(deviceId)记录其评分，是评分的唯一真源。
@@ -754,6 +757,9 @@ def save_changelog(cl):
 def append_change(work_id, title, action, detail="", fields=None, user=None):
     """追加一条修改记录。任何异常都吞掉——记录失败不应阻断业务写入。"""
     try:
+        # 同一件事同时进审计流水：后台「操作记录」看到的是这一条，不另起一份避免重复计数
+        adminpanel.audit(action, ("《%s》 %s" % (title or "", detail or "")).strip(),
+                         target=work_id or "", user=user)
         cl = load_changelog()
         cl["seq"] = int(cl.get("seq", 0)) + 1
         cl["entries"].append({
@@ -923,6 +929,7 @@ def api_register():
             "uid": new_uid,
         }
         save_accounts(acc)
+    adminpanel.audit("register", "注册账号（UID %s）" % new_uid, target=username, user=username)
     return jsonify({"ok": True, "uid": new_uid})
 
 
@@ -941,6 +948,8 @@ def api_login():
     acc = load_accounts()
     u = acc.get(username)
     if not u or not check_password_hash(u.get("pw", ""), password):
+        adminpanel.audit("login-failed", "登录失败（用户名或密码错误）",
+                         target=username, user=username, ok=False)
         return jsonify({"ok": False, "error": "用户名或密码错误"}), 403
     with _AUTH_LOCK:            # 登录成功清空该 key 的失败计数
         _AUTH_HITS.pop(key, None)
@@ -953,11 +962,17 @@ def api_login():
             app.logger.exception("ensure_uids failed on login")
     session["user"] = username
     session.permanent = True
-    return jsonify({"ok": True, "username": username, "role": u.get("role", "regular")})
+    adminpanel.audit("login", "登录成功（角色 %s）" % u.get("role", "regular"),
+                     target=username, user=username)
+    return jsonify({"ok": True, "username": username, "role": u.get("role", "regular"),
+                    "must_change_pw": bool(u.get("must_change_pw"))})
 
 
 @app.route("/api/logout", methods=["POST"])
 def api_logout():
+    u = current_user()
+    if u:
+        adminpanel.audit("logout", "退出登录", target=u, user=u)
     session.pop("user", None)
     return jsonify({"ok": True})
 
@@ -970,7 +985,8 @@ def api_me():
         return jsonify({"username": None, "role": None, "uid": "", "author": None,
                         "author_request": None, "allWorks": False,
                         "agreement": None, "agreement_version": ver, "agreement_ok": True,
-                        "created_at": None, "profile": {"featured": []}})
+                        "created_at": None, "profile": {"featured": []},
+                        "must_change_pw": False})
     a = load_accounts().get(u) or {}
     # author_request 已随「笔名自助设置」下线（见 api_author_name）：字段保留返回
     # 兼容旧前端，但恒为 None——历史待审数据不再有审批入口，直接当作不存在。
@@ -981,6 +997,9 @@ def api_me():
                     "agreement": a.get("agreement"), "agreement_version": ver,
                     "agreement_ok": agreement_accepted(a),
                     "created_at": a.get("created_at") or "",
+                    # 管理员批准过找回请求：该账号当前密码是管理员见过的临时密码，
+                    # 前端据此在登录后立刻弹出「改成你自己的密码」。
+                    "must_change_pw": bool(a.get("must_change_pw")),
                     "profile": {"featured": featured_works(a)}})
 
 
@@ -1015,6 +1034,7 @@ def api_agreement_accept():
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     a["agreement"] = {"version": agreement_version(), "accepted_at": now, "username": u}
     save_accounts(acc)
+    adminpanel.audit("agreement", "签署创作者协议 %s" % agreement_version(), target=u, user=u)
     return jsonify({"ok": True, "version": agreement_version(), "accepted_at": now})
 
 
@@ -1038,7 +1058,8 @@ def api_admin_accounts():
              "agreement": a.get("agreement"),
              "agreement_ok": agreement_accepted(a)} for un, a in acc.items()]
     if ql:
-        rows = [r for r in rows if ql in r["uid"].lower() or ql in r["username"].lower()]
+        rows = [r for r in rows if ql in r["uid"].lower() or ql in r["username"].lower()
+                or ql in str(r.get("author") or "").lower()]
     rows.sort(key=lambda r: (r["role"] != "initial", r["role"] != "certified", r["uid"] or "~", r["username"]))
     return jsonify({"ok": True, "query": q, "total": len(acc), "accounts": rows})
 
@@ -1079,6 +1100,7 @@ def api_admin_account_role():
                 # 一并收回「全部作品编辑权」，避免日后重新授权时该权限静默复现
                 acc[target].pop("allWorks", None)
         save_accounts(acc)
+    adminpanel.audit("account-role", "账号权限变更：%s" % action, target=target)
     return jsonify({"ok": True, "accounts": [
         {"username": un, "role": a.get("role", "regular"),
          "allWorks": bool(a.get("allWorks"))} for un, a in acc.items()]})
@@ -1187,6 +1209,8 @@ def api_author_name():
                     renamed += 1
             if hit:
                 write_novel_data(d)   # 整份传回：announcement 等顶层字段原样保留
+    adminpanel.audit("pen-name", "笔名 %s → %s（连带改挂 %d 部作品）"
+                     % (old_pen or "（空）", pen, renamed), target=u, user=u)
     return jsonify({"ok": True, "author": pen, "previous": old_pen, "renamed": renamed})
 
 
@@ -1220,6 +1244,7 @@ def api_profile_featured():
         a["profile"] = p
         acc[u] = a
         save_accounts(acc)
+    adminpanel.audit("profile-featured", "更新主页作品罗列（%d 部）" % len(out), target=u, user=u)
     return jsonify({"ok": True, "featured": out})
 
 
@@ -1268,6 +1293,10 @@ def api_data_post():
                 ow = old_map.get(wc.get("id"))
                 if ow and isinstance(ow.get("raters"), dict):
                     wc["raters"] = ow["raters"]
+            if "revision" not in wc:
+                ow = old_map.get(wc.get("id"))
+                if ow:
+                    wc["revision"] = int(ow.get("revision", 0) or 0)
         # 创建者守护：整份替换时未携带 creator 的作品沿用磁盘值，防止创建者丢失
         for wc in toc_works:
             if not wc.get("creator"):
@@ -1297,6 +1326,7 @@ def api_data_post():
                 continue
             archive_content(wid)
             write_content(wid, ct)
+        adminpanel.audit("data-replace", "整份替换目录（%d 部作品）" % len(toc_works))
         return jsonify({"ok": True, "version": data_version()})
 
 
@@ -1313,13 +1343,36 @@ def api_work_post(work_id):
     work = body.get("work") if isinstance(body.get("work"), dict) else body
     if not isinstance(work, dict) or work.get("id") != work_id:
         return jsonify({"ok": False, "error": "id mismatch"}), 400
-    toc_works, contents = split_works([work])
+    # paras 只要出现就必须是数组。把读取失败产生的 null / 字符串当成空正文，
+    # 会让一次正常编辑把整本作品的其它章节覆盖掉。
+    for chapter in (work.get("chapters") or []):
+        if isinstance(chapter, dict) and "paras" in chapter and not isinstance(chapter.get("paras"), list):
+            return jsonify({"ok": False, "error": "正文格式不完整，请重新读取后再保存"}), 400
     # 保留评分字段：编辑器保存时可能未带回 ratingSum/ratingCount，从现有目录条目兜底，避免评分被清零
     with LOCK:
         d = read_novel_data()
         old = next((x for x in d.get("works", []) if x.get("id") == work_id), None)
         if not can_edit_work(old):
             return jsonify({"ok": False, "error": "no permission to edit this work"}), 403
+        # archive 会携带读取时的版本；主站旧前端不带，保持兼容。
+        # 版本变了说明别人已经保存过：拒绝旧基线覆盖新稿，让调用方保留草稿并重新读取。
+        if old is not None and "baseRevision" in body:
+            try:
+                base_revision = int(body.get("baseRevision") or 0)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "bad revision"}), 400
+            if base_revision != int(old.get("revision", 0) or 0):
+                return jsonify({"ok": False, "error": "这部作品已被其他终端修改，请先备份草稿并重新读取",
+                                "currentRevision": int(old.get("revision", 0) or 0)}), 409
+        elif old is not None and "baseLastModified" in body:
+            base = str(body.get("baseLastModified") or "")
+            current = str(old.get("lastModified") or "")
+            if base != current:
+                return jsonify({"ok": False, "error": "这部作品已被其他终端修改，请先备份草稿并重新读取",
+                                "currentLastModified": current}), 409
+        # split_works 会把 data URI 封面落盘；必须等权限与版本检查全部通过后再做，
+        # 否则被拒绝的旧请求仍可能覆盖同名封面文件。
+        toc_works, contents = split_works([work])
         # 作者身份归属规则：
         # - 新建作品：若当前账号已关联笔名，则以该笔名认领本作品；
         # - 已有作品：保留服务端既有 author（所有权锁不可被客户端覆盖，
@@ -1349,6 +1402,7 @@ def api_work_post(work_id):
                 wc["raters"] = old.get("raters", {}) or {}
         # 最后修改时间：每次保存作品视为一次修改，刷新为当前服务器时间
         toc_works[0]["lastModified"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        toc_works[0]["revision"] = (int(old.get("revision", 0) or 0) if isinstance(old, dict) else 0) + 1
         repair_counts(toc_works[0], work_id)
         works = d.get("works", [])
         idx = next((i for i, w in enumerate(works) if w.get("id") == work_id), None)
@@ -1363,9 +1417,10 @@ def api_work_post(work_id):
         })
         allow_empty = bool(body.get("allowEmptyContent"))
         new_ct = contents[work_id]
+        content_saved = True
         if (not allow_empty) and (not content_has_text(new_ct)) and content_has_text(read_content(work_id)):
             # 安全保护：请求未携带正文（如只保存目录/评分）时保留既有正文，避免整本被清空
-            pass
+            content_saved = False
         else:
             archive_content(work_id)
             write_content(work_id, new_ct)
@@ -1380,7 +1435,10 @@ def api_work_post(work_id):
                               "；".join(fields), fields)
         except Exception:
             pass
-        return jsonify({"ok": True, "version": data_version()})
+        return jsonify({"ok": True, "version": data_version(),
+                        "lastModified": toc_works[0]["lastModified"],
+                        "revision": toc_works[0]["revision"],
+                        "contentSaved": content_saved})
 
 
 @app.route("/api/work/<work_id>", methods=["DELETE"])
@@ -1607,6 +1665,7 @@ def api_comment_post(work_id):
         }
         lst.append(c)
         save_comments(cs)
+        adminpanel.audit("comment", "发表评论：%s" % text[:60], target=work_id, user=user)
         return jsonify({"ok": True, "comment": c,
                          "comments": cs.get(work_id) or [],
                          "version": data_version()})
@@ -1628,6 +1687,9 @@ def api_comment_delete(work_id, cid):
             return jsonify({"ok": False, "error": "not found"}), 404
         if lst[idx].get("user") != user and current_role() != "initial":
             return jsonify({"ok": False, "error": "forbidden"}), 403
+        adminpanel.audit("comment-delete", "删除评论（作者 %s）：%s"
+                         % (lst[idx].get("user"), str(lst[idx].get("text") or "")[:60]),
+                         target=work_id, user=user)
         lst.pop(idx)
         if lst:
             cs[work_id] = lst
@@ -1762,6 +1824,7 @@ def api_announcement_post():
             "current": d.get("current"),
             "announcement": ann,
         })
+        adminpanel.audit("announcement", "更新站点公告《%s》" % (ann.get("title") or ""))
         return jsonify({"ok": True, "announcement": ann, "version": data_version()})
 
 
@@ -1969,6 +2032,7 @@ def robots_txt():
            "Allow: /\n"
            "Disallow: /api/\n"
            "Disallow: /edit.html\n"
+           "Disallow: /admin\n"
            "\n"
            "Sitemap: %s/sitemap.xml\n" % SITE_ORIGIN)
     return app.response_class(txt, mimetype="text/plain")
@@ -2355,7 +2419,7 @@ def api_search():
 ARCHIVE_DIR = os.path.join(BASE, "archive")
 ARCHIVE_ALLOWED_FILES = {
     "index.html", "styles.css", "fonts.css", "app.js", "auth.js", "account.js", "editor.js",
-    "mock.js", "opgirl.js", "relay.js", "relay-data.js",
+    "mock.js", "opgirl.js", "relay.js", "relay-data.js", "admin.js",
 }
 ARCHIVE_ASSET_DIRS = {
     "assets/fonts": (".ttf", ".woff", ".woff2"),
@@ -2390,6 +2454,66 @@ def _archive_target(rel):
     if not os.path.abspath(target).startswith(os.path.abspath(ARCHIVE_DIR) + os.sep):
         return None
     return target
+
+
+def _archive_document(filename, title=None, desc=None, noindex=False):
+    """返回 archive 的 HTML 文档；作者页在这里注入独立标题与分享摘要。
+
+    archive 的正文和目录仍由 /api/data 提供，这里只改 <head>，不做第二份内容库。
+    后台文档不进静态白名单，只能经下方带角色校验的路由读取。
+    """
+    path = os.path.join(ARCHIVE_DIR, filename)
+    if not os.path.isfile(path):
+        abort(404)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            page = f.read()
+    except OSError:
+        abort(404)
+    if title:
+        page = re.sub(r"<title>.*?</title>",
+                      lambda m: "<title>%s</title>" % _html.escape(title),
+                      page, count=1, flags=re.S)
+    if desc:
+        meta = '<meta name="description" content="%s">' % _html.escape(desc, quote=True)
+        page = re.sub(r'<meta name="description" content="[^"]*">', lambda m: meta,
+                      page, count=1)
+    resp = app.response_class(page, mimetype="text/html; charset=utf-8")
+    resp.headers["Cache-Control"] = "no-cache"
+    if noindex:
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
+@app.route("/archive/author/<path:pen>", strict_slashes=False)
+def archive_author_page(pen):
+    """独立的作者主页：地址可复制、刷新不丢、与主站作者页读取同一份作品库。"""
+    pen = (pen or "").strip()
+    if not pen:
+        abort(404)
+    mine = [w for w in read_novel_data().get("works", [])
+            if isinstance(w, dict) and str(w.get("author") or "").strip() == pen]
+    desc = "%s 在 OP文学社发布的作品，共 %d 部。" % (pen, len(mine))
+    return _archive_document("index.html", "%s — OP 文学社 · 作者主页" % pen, desc)
+
+
+@app.route("/archive/me", strict_slashes=False)
+def archive_me_page():
+    """自己的个人主页；是否登录由前端会话判定，不在 HTML 中泄露账号信息。"""
+    return _archive_document("index.html", "我的个人主页 — OP 文学社",
+                             "OP文学社个人主页：账号信息、创作统计与作品罗列。")
+
+
+@app.route("/archive/admin", strict_slashes=False)
+@app.route("/archive/admin.html", strict_slashes=False)
+def archive_admin_page():
+    """archive 风格的综合后台，权限与主站 /admin 完全一致。"""
+    if current_role() != "initial":
+        return ("<!DOCTYPE html><html lang=\"zh-CN\"><meta charset=\"UTF-8\">"
+                "<title>403</title><body style=\"padding:48px;font-family:system-ui\">"
+                "403 · 仅初始管理员可访问 <a href=\"/archive/\">返回作品档案</a>"
+                "</body></html>"), 403
+    return _archive_document("admin.html", "后台管理 — OP 文学社", noindex=True)
 
 
 @app.route("/archive", defaults={"p": ""}, strict_slashes=False)
@@ -2445,6 +2569,36 @@ def health():
     做模板渲染，代价远高于一次探活，而且首页出 bug 时会和「进程挂了」混为一谈。
     """
     return jsonify({"status": "ok", "service": "novel-reader"})
+
+
+# ---------- 后台管理面板（仅初始管理员） ----------
+# 路由集中写在 adminpanel.py 里，这里只注入它需要的函数并注册。
+# 为什么用 bind 注入而不是让 adminpanel import app：app.py 正在被 gunicorn 以
+# `app:app` 加载，反向 import 会形成循环依赖。
+adminpanel.bind(
+    current_user=current_user,
+    current_role=current_role,
+    client_ip=_client_ip,
+    read_novel_data=read_novel_data,
+    load_comments=load_comments,
+    load_accounts=load_accounts,
+    save_accounts=save_accounts,
+    load_changelog=load_changelog,
+    agreement_version=agreement_version,
+    generate_password_hash=generate_password_hash,
+    check_password_hash=check_password_hash,
+    rate_limited=_auth_rate_limited,
+    lock=LOCK,
+)
+adminpanel.register(app)
+
+# 首次上线把历史修改记录迁进审计流水（只做一次，流水文件已存在则跳过）
+try:
+    _n = adminpanel.audit_backfill_once()
+    if _n:
+        app.logger.info("audit backfill: %d entries migrated from changelog", _n)
+except Exception:
+    app.logger.exception("audit backfill failed")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#141414">
+  <meta name="description" content="OP文学社后台管理。">
+  <title>后台管理 — OP 文学社</title>
+  <script>(function(){try{var t=localStorage.getItem('skd_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');}catch(e){}})();</script>
+  <link rel="stylesheet" href="/archive/styles.css?v=20261231a">
+  <style>
+    html,body{height:auto;min-height:100%}
+    body{overflow:auto;background:var(--page-bg);color:var(--page-fg)}
+    button:disabled{opacity:.4;cursor:default}
+    .console-top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:20px;padding:22px var(--pad);border-bottom:1px solid var(--line);background:var(--page-bg)}
+    .console-brand{font-family:var(--cond);font-size:27px;letter-spacing:-.04em}
+    .console-brand small{font-family:var(--serif);font-size:12px;letter-spacing:.08em}
+    .console-top__links{margin-left:auto;display:flex;gap:17px;align-items:center;flex-wrap:wrap}
+    .console-top a,.console-top button{font-size:11px;color:var(--muted);letter-spacing:.06em}
+    .console-top a:hover,.console-top button:hover{color:var(--page-fg)}
+    .console-wrap{max-width:1540px;margin:0 auto;padding:38px var(--pad) 90px}
+    .console-hero{display:flex;align-items:flex-end;justify-content:space-between;gap:30px;padding-bottom:32px;border-bottom:1px solid var(--line)}
+    .console-title{margin-top:12px;font-family:var(--cond);font-size:clamp(70px,9vw,140px);font-weight:500;letter-spacing:-.055em;line-height:.88}
+    .console-meta{max-width:400px;text-align:right;font-size:12px;line-height:1.9;color:var(--muted)}
+    .console-meta b{color:var(--page-fg);font-weight:500}
+    .console-cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;margin:22px 0;background:var(--line-soft);border:1px solid var(--line-soft)}
+    .console-card{padding:16px;background:var(--page-bg)}
+    .console-card span{display:block;font-size:10px;color:var(--muted);letter-spacing:.08em}
+    .console-card b{display:block;margin-top:10px;font-family:var(--cond);font-size:29px;font-weight:500}
+    .console-card small{display:block;margin-top:5px;color:var(--dim);font-size:10px}
+    .console-tabs{display:flex;gap:24px;margin:28px 0 18px;overflow-x:auto}
+    .console-tabs button{flex:none;padding:8px 0;border-bottom:1px solid transparent;font-size:12px;color:var(--muted)}
+    .console-tabs button.is-active{color:var(--page-fg);border-color:var(--page-fg)}
+    .console-tabs em{font-style:normal;font-size:10px;color:var(--dim);margin-left:5px}
+    .console-panel[hidden]{display:none}
+    .console-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+    .console-tools .grow{flex:1;min-width:180px}
+    .console-tools .end{margin-left:auto;display:flex;gap:8px}
+    .console-input{padding:8px 0;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--page-fg);outline:none;font-size:12px}
+    .console-input:focus{border-color:var(--page-fg)}
+    select.console-input option{background:var(--surface);color:var(--page-fg)}
+    .console-note{margin-bottom:16px;padding:12px 14px;border-left:1px solid var(--gold);background:var(--surface-3);color:var(--muted);font-size:11px;line-height:1.8}
+    .console-tablewrap{max-height:66vh;overflow:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+    .console-table{width:100%;border-collapse:collapse;font-size:11px;line-height:1.6}
+    .console-table th{position:sticky;top:0;z-index:2;padding:11px 10px;background:var(--surface-3);color:var(--muted);font-size:10px;font-weight:500;text-align:left;white-space:nowrap}
+    .console-table td{padding:10px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+    .console-table tr:hover td{background:var(--hover-wash)}
+    .console-table .num{text-align:right;font-variant-numeric:tabular-nums}
+    .console-table .mono{font-family:ui-monospace,Consolas,monospace;font-size:10px;overflow-wrap:anywhere}
+    .console-table .title{font-family:var(--serif);font-size:13px}
+    .console-muted{color:var(--dim)}
+    .console-badge{display:inline-block;padding:2px 7px;border:1px solid var(--line);border-radius:50px;white-space:nowrap;font-size:9px;color:var(--muted)}
+    .console-badge.ok{border-color:var(--ok-border);color:var(--ok)}
+    .console-badge.warn{border-color:var(--warn-border);color:var(--warn)}
+    .console-badge.err{border-color:var(--err);color:var(--err)}
+    .console-empty{text-align:center;padding:45px!important;color:var(--dim)}
+    .console-hash{max-width:330px}
+    .console-hash__value{margin-top:5px;overflow-wrap:anywhere;color:var(--dim);filter:blur(4px)}
+    .console-hash.is-open .console-hash__value{filter:none;color:var(--page-fg)}
+    .console-pager{display:flex;align-items:center;gap:12px;margin-top:14px;font-size:11px;color:var(--muted)}
+    .console-modal{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;padding:20px;background:var(--modal-scrim)}
+    .console-modal.is-open{display:flex}
+    .console-dialog{width:min(470px,100%);padding:25px;border:1px solid var(--line);background:var(--surface);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+    .console-dialog h2{font-family:var(--serif);font-size:24px;font-weight:600}
+    .console-dialog p{margin:12px 0 18px;color:var(--muted);font-size:12px;line-height:1.8}
+    .console-dialog label{display:block;margin:10px 0;color:var(--muted);font-size:11px}
+    .console-dialog input{width:100%;margin-top:6px;padding:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--page-fg);outline:none}
+    .console-dialog__actions{display:flex;justify-content:flex-end;gap:9px;margin-top:20px}
+    .console-error{min-height:18px;color:var(--err)!important}
+    .console-toast{position:fixed;left:50%;bottom:30px;z-index:120;padding:10px 17px;border-radius:60px;background:var(--page-fg);color:var(--page-bg);font-size:12px;opacity:0;transform:translate(-50%,8px);transition:.25s;pointer-events:none}
+    .console-toast.is-visible{opacity:1;transform:translate(-50%,0)}
+    @media(max-width:1100px){.console-cards{grid-template-columns:repeat(3,1fr)}}
+    @media(max-width:600px){.console-top{padding:18px var(--pad);align-items:flex-start}.console-brand small{display:block}.console-top__links{gap:10px;justify-content:flex-end}.console-wrap{padding-top:24px}.console-hero{display:block}.console-meta{margin-top:20px;text-align:left}.console-cards{grid-template-columns:repeat(2,1fr)}.console-tools .end{margin-left:0}.console-table{min-width:850px}.console-dialog{padding:20px}}
+  </style>
+</head>
+<body>
+<header class="console-top">
+  <a class="console-brand" href="/archive/">OP <small>文学社 / 作品档案</small></a>
+  <nav class="console-top__links"><a href="/archive/#index">作品索引</a><a href="/admin">主站后台</a><button id="consoleTheme" type="button">切换主题</button><span id="consoleWho"></span></nav>
+</header>
+<main class="console-wrap">
+  <section class="console-hero">
+    <div><p class="section-kicker">OP LITERATURE CLUB / ADMINISTRATION</p><h1 class="console-title">OP<br>CONSOLE</h1></div>
+    <p class="console-meta">与主站共用账号、文章、评分和审计流水。<br><b>仅初始管理员可访问</b> · <span id="consoleTime">—</span><br><button class="pill" id="consoleRefresh" type="button" style="margin-top:12px">刷新全部</button></p>
+  </section>
+  <section class="console-cards" id="consoleCards"></section>
+  <nav class="console-tabs" id="consoleTabs">
+    <button class="is-active" data-panel="ratings" type="button">书籍评分<em id="countRatings"></em></button>
+    <button data-panel="logs" type="button">操作记录<em id="countLogs"></em></button>
+    <button data-panel="users" type="button">账号与密码<em id="countUsers"></em></button>
+    <button data-panel="requests" type="button">找回密码<em id="countRequests"></em></button>
+    <button data-panel="subusers" type="button">子站账号<em id="countSubusers"></em></button>
+  </nav>
+
+  <section class="console-panel" data-console-panel="ratings">
+    <div class="console-note">所有作品的逐账号评分明细；历史终端记录保留原样，并明确标注来源。</div>
+    <div class="console-tools"><input class="console-input grow" id="ratingQ" placeholder="筛书名 / 作者 / 评分账号"><button class="pill" data-export="ratings" type="button">导出 CSV</button></div>
+    <div class="console-tablewrap"><table class="console-table"><thead><tr><th>作品</th><th>作者</th><th class="num">均分</th><th class="num">人数</th><th>评分记录</th></tr></thead><tbody id="ratingBody"></tbody></table></div>
+  </section>
+
+  <section class="console-panel" data-console-panel="logs" hidden>
+    <div class="console-note">登录、注册、评分、评论、作品变更和后台操作共用同一审计流水；changelog 标记表示迁移的历史记录。</div>
+    <div class="console-tools"><select class="console-input" id="logAction"><option value="">全部动作</option></select><input class="console-input" id="logUser" placeholder="账号"><input class="console-input grow" id="logQ" placeholder="全文检索"><button class="pill" data-export="logs" type="button">导出 CSV</button></div>
+    <div class="console-tablewrap"><table class="console-table"><thead><tr><th>时间</th><th>账号 / IP</th><th>动作</th><th>对象</th><th>详情</th><th>结果</th></tr></thead><tbody id="logBody"></tbody></table></div>
+    <div class="console-pager"><button class="pill" id="logPrev" type="button">上一页</button><button class="pill" id="logNext" type="button">下一页</button><span id="logInfo"></span></div>
+  </section>
+
+  <section class="console-panel" data-console-panel="users" hidden>
+    <div class="console-note">密码以 scrypt 加盐哈希存储，不能还原明文。这里展示算法、盐和摘要；需要帮助用户时用“重置密码”或审批找回请求。</div>
+    <div class="console-tools"><input class="console-input grow" id="userQ" placeholder="用户名 / UID / 笔名"><select class="console-input" id="userRole"><option value="">全部角色</option><option value="initial">初始管理员</option><option value="certified">认证管理员</option><option value="regular">普通用户</option></select><button class="pill" id="hashAll" type="button">全部显示哈希</button><button class="pill" data-export="users" type="button">导出 CSV</button></div>
+    <div class="console-tablewrap"><table class="console-table"><thead><tr><th>账号</th><th>UID</th><th>角色</th><th>注册时间</th><th>笔名</th><th class="num">作品 / 评分 / 评论</th><th>协议</th><th>密码哈希</th><th>操作</th></tr></thead><tbody id="userBody"></tbody></table></div>
+  </section>
+
+  <section class="console-panel" data-console-panel="requests" hidden>
+    <div class="console-note">请先自行核实身份。同意会生成只显示一次的一次性临时密码，由你转告用户；用户登录后会被要求改密。</div>
+    <div class="console-tools"><select class="console-input" id="requestStatus"><option value="pending">待处理</option><option value="">全部</option><option value="approved">已同意</option><option value="rejected">已拒绝</option></select><button class="pill" id="requestReload" type="button">刷新</button></div>
+    <div class="console-tablewrap"><table class="console-table"><thead><tr><th>#</th><th>账号 / UID</th><th>提交时间 / IP</th><th>留言</th><th>状态</th><th>处理</th></tr></thead><tbody id="requestBody"></tbody></table></div>
+  </section>
+
+  <section class="console-panel" data-console-panel="subusers" hidden>
+    <div class="console-note">小游戏与写作接龙的独立账号库，只读展示；同样只含不可逆哈希。</div>
+    <div class="console-tools"><input class="console-input grow" id="subuserQ" placeholder="用户名 / 昵称"><button class="pill" data-export="subusers" type="button">导出 CSV</button></div>
+    <div class="console-tablewrap"><table class="console-table"><thead><tr><th>站点</th><th>ID</th><th>用户名</th><th>昵称</th><th>注册时间</th><th>备注</th><th>密码哈希</th></tr></thead><tbody id="subuserBody"></tbody></table></div>
+  </section>
+</main>
+
+<div class="console-modal" id="resetModal"><div class="console-dialog"><h2>重置密码</h2><p>为 <b id="resetUser"></b> 设置新密码。初始管理员账号不能在这里修改。</p><label>新密码<input id="resetPassword" type="password" autocomplete="new-password"></label><p class="console-error" id="resetError"></p><div class="console-dialog__actions"><button class="pill" data-close-modal="resetModal" type="button">取消</button><button class="pill pill--solid" id="resetSubmit" type="button">确认重置</button></div></div></div>
+<div class="console-modal" id="requestModal"><div class="console-dialog"><h2>处理找回请求</h2><p>账号：<b id="requestUser"></b>。同意后系统生成一次性临时密码。</p><label>给用户的备注<input id="requestReply" maxlength="200"></label><p class="console-error" id="requestError"></p><div class="console-dialog__actions"><button class="pill" data-close-modal="requestModal" type="button">取消</button><button class="pill" id="requestReject" type="button">拒绝</button><button class="pill pill--solid" id="requestApprove" type="button">同意</button></div></div></div>
+<div class="console-modal" id="tempModal"><div class="console-dialog"><h2>临时密码已生成</h2><p>请转告 <b id="tempUser"></b>。它只显示这一次，关闭后无法取回。</p><label>一次性临时密码<input class="mono" id="tempPassword" readonly></label><div class="console-dialog__actions"><button class="pill" id="tempCopy" type="button">复制</button><button class="pill pill--solid" id="tempClose" type="button">我已转告</button></div></div></div>
+<div class="console-toast" id="consoleToast"></div>
+<script src="/archive/admin.js?v=20261231a"></script>
+</body>
+</html>

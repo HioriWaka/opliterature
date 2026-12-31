@@ -210,7 +210,7 @@
   <section class="overlay about-view" id="aboutView" aria-label="关于" aria-hidden="true">
     <div class="about-layout">
       <p class="section-kicker">ABOUT&nbsp; / &nbsp;OP LITERATURE CLUB&nbsp; / &nbsp;EST. 2023</p>
-      <h2 class="about-title">原创<br>小说<br>安静<br>阅读。</h2>
+      <h2 class="about-title">OP<br>Literature<br>Club</h2>
 
       <div class="about-copy">
         <p class="about-copy__lead">OP（Orginator's Party）文学社，2023 年 10 月 14 日开始运营。</p>
@@ -230,6 +230,36 @@
         <div><dt>CHAPTERS</dt><dd id="aboutStatChapters">115</dd></div>
         <div><dt>WORDS</dt><dd id="aboutStatWords">55.2万</dd></div>
       </dl>
+    </div>
+  </section>
+
+  <!-- ============ 个人主页 / 作者主页（独立地址，不是弹窗） ============ -->
+  <section class="overlay profile-view" id="profileView" aria-label="个人主页" aria-hidden="true">
+    <div class="profile-page">
+      <button class="profile-back" type="button" data-action="home">← 返回作品档案</button>
+      <header class="profile-hero">
+        <div class="profile-avatar" id="profileAvatar" aria-hidden="true">OP</div>
+        <div class="profile-hero__text">
+          <p class="section-kicker" id="profileKicker">PERSONAL PAGE / 个人主页</p>
+          <h2 id="profileName">正在读取…</h2>
+          <p class="profile-identity" id="profileIdentity"></p>
+        </div>
+        <span class="profile-hero__index" aria-hidden="true">OP / ME</span>
+      </header>
+      <dl class="profile-stats" id="profileStats"></dl>
+      <nav class="profile-tabs" id="profileTabs" aria-label="主页栏目">
+        <button type="button" data-profile-tab="user">账号与操作</button>
+        <button type="button" data-profile-tab="works">作品罗列</button>
+      </nav>
+      <section class="profile-user" id="profileUserPane"></section>
+      <section class="profile-works" id="profileWorksPane">
+        <div class="profile-works__head">
+          <div><p class="section-kicker">SELECTED WORKS / 作品罗列</p><h3 id="profileWorksTitle">作品</h3></div>
+          <button class="pill" type="button" id="profileEditPick" hidden>编辑精选作品</button>
+        </div>
+        <div class="profile-featured" id="profileFeatured"></div>
+        <div class="profile-rest" id="profileRest"></div>
+      </section>
     </div>
   </section>
 
@@ -338,6 +368,12 @@
           </button>
         </li>
       </ol>
+      <aside class="archive-announcement" id="archiveAnnouncement" hidden>
+        <span class="section-kicker">ANNOUNCEMENT / 站点公告</span>
+        <h3 id="archiveAnnouncementTitle"></h3>
+        <p id="archiveAnnouncementBody"></p>
+        <span id="archiveAnnouncementTime"></span>
+      </aside>
     </div>
   </section>
 
@@ -708,7 +744,33 @@
       <label class="field">密码<input id="authPwd" type="password" autocomplete="current-password" placeholder="至少 6 位"></label>
       <p class="auth-err" id="authErr" role="alert"></p>
       <button class="pill pill--solid auth-submit" id="authSubmit" type="button">登录</button>
+      <button class="auth-forgot" id="authForgot" type="button">重置密码</button>
       <p class="modal__note" id="authHint"></p>
+    </div>
+  </div>
+
+  <!-- ============ 找回密码（管理员审批） ============ -->
+  <div class="modal" id="forgotModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="forgotTitle">
+    <div class="modal__panel modal__panel--narrow">
+      <div class="modal__head"><div><p class="section-kicker">PASSWORD RESET / 找回密码</p><h2 class="modal__title" id="forgotTitle">重置密码</h2></div><button class="modal__close" type="button" data-close="forgotModal" aria-label="关闭">×</button></div>
+      <p class="acct-hint">提交后由初始管理员核实并同意；同意后向你提供一次性临时密码。</p>
+      <label class="field">用户名<input id="fgUser" type="text" autocomplete="username" placeholder="你的用户名"></label>
+      <label class="field">给管理员的留言<textarea id="fgNote" rows="3" maxlength="200" placeholder="选填：能证明账号归属的信息"></textarea></label>
+      <p class="auth-err" id="fgErr" role="alert"></p>
+      <button class="pill pill--solid auth-submit" id="fgSubmit" type="button">提交找回请求</button>
+    </div>
+  </div>
+
+  <!-- ============ 修改密码 / 消除一次性临时密码 ============ -->
+  <div class="modal" id="chpwModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="chpwTitle">
+    <div class="modal__panel modal__panel--narrow">
+      <div class="modal__head"><div><p class="section-kicker">PASSWORD / 修改密码</p><h2 class="modal__title" id="chpwTitle">修改密码</h2></div><button class="modal__close" type="button" data-close="chpwModal" aria-label="关闭">×</button></div>
+      <p class="acct-hint" id="chpwHint">设置只有你自己知道的新密码。</p>
+      <label class="field">当前密码<input id="chpwOld" type="password" autocomplete="current-password"></label>
+      <label class="field">新密码<input id="chpwNew" type="password" autocomplete="new-password" placeholder="至少 6 位"></label>
+      <label class="field">再输一遍<input id="chpwNew2" type="password" autocomplete="new-password"></label>
+      <p class="auth-err" id="chpwErr" role="alert"></p>
+      <button class="pill pill--solid auth-submit" id="chpwSubmit" type="button">保存新密码</button>
     </div>
   </div>
 
@@ -747,6 +809,7 @@
 
       <section class="acct-section" id="acctListWrap" hidden>
         <div class="acct-section__head"><span>全站账号</span><span id="acctCount">0</span></div>
+        <div class="acct-actions"><a class="pill pill--solid" href="/archive/admin">后台管理 ↗</a><a class="pill" href="/admin">主站后台</a></div>
         <label class="search-box search-box--mini">
           <span class="sr-only">搜索账号</span>
           <input id="acctSearch" type="search" placeholder="按用户名 / UID / 笔名搜索" autocomplete="off">
@@ -765,6 +828,7 @@
 
       <div class="acct-foot">
         <button class="pill pill--ghost" type="button" id="acctDashBtn" hidden>修改记录</button>
+        <button class="pill" type="button" id="acctChangePassword">修改密码</button>
         <button class="pill pill--ghost" type="button" id="acctLogout">退出登录</button>
       </div>
     </div>
@@ -811,21 +875,6 @@
     </div>
   </div>
 
-  <!-- ============ 作者主页 ============ -->
-  <div class="modal" id="profileModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
-    <div class="modal__panel">
-      <div class="modal__head">
-        <div>
-          <p class="section-kicker">AUTHOR&nbsp; / &nbsp;作者主页</p>
-          <h2 class="modal__title" id="profileTitle">作者</h2>
-          <p class="modal__sub" id="profileSub"></p>
-        </div>
-        <button class="modal__close" type="button" data-close="profileModal" aria-label="关闭">×</button>
-      </div>
-      <div class="profile-list" id="profileList"></div>
-    </div>
-  </div>
-
   <!-- ============ 修改记录 ============ -->
   <div class="modal" id="dashModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="dashTitle">
     <div class="modal__panel">
@@ -844,11 +893,11 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="sr-only" id="announcer" aria-live="polite"></div>
 
-  <script src="/assets/api.js"></script>
-  <script src="/archive/auth.js"></script>
-  <script src="/archive/app.js"></script>
-  <script src="/archive/account.js"></script>
-  <script src="/archive/editor.js"></script>
+  <script src="/assets/api.js?v=20261231a"></script>
+  <script src="/archive/auth.js?v=20261231a"></script>
+  <script src="/archive/app.js?v=20261231a"></script>
+  <script src="/archive/account.js?v=20261231a"></script>
+  <script src="/archive/editor.js?v=20261231a"></script>
   <script src="/archive/mock.js"></script>
   <script src="/archive/relay-data.js"></script>
   <script src="/archive/opgirl.js"></script>

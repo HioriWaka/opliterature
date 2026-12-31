@@ -8,20 +8,14 @@
   const $ = (id) => document.getElementById(id);
   const OP = () => window.OP;
 
-  const PLACEHOLDER_COVER =
-    'data:image/svg+xml;charset=utf-8,' +
-    encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">' +
-        '<rect width="600" height="800" fill="#2a2c28"/>' +
-        '<text x="300" y="410" text-anchor="middle" font-family="serif" font-size="42" fill="#8d9188">新作品</text>' +
-      '</svg>'
-    );
-
   const ed = {
     workId: null,
     chapterIndex: 0,
     dirty: false,
     ready: false,
+    workGeneration: 0,
+    chapterGeneration: 0,
+    syncing: false,
     els: {}
   };
 
@@ -99,7 +93,7 @@
       item.className = 'edit-work-item' + (work.id === ed.workId ? ' is-active' : '');
       item.setAttribute('role', 'listitem');
       item.innerHTML =
-        '<img src="' + work.coverSrc + '" alt="" loading="lazy">' +
+        '<span class="edit-work-item__cover">' + OP().coverHtml(work) + '</span>' +
         '<span class="edit-work-item__text">' +
         '<span class="edit-work-item__title">' + OP().escapeHtml(work.title) + '</span>' +
         '<span class="edit-work-item__sub">' + OP().escapeHtml(work.author) + ' · ' + work.chapters.length + ' 章</span>' +
@@ -110,8 +104,18 @@
     });
   }
 
+  function renderCoverPreview(work) {
+    const box = document.querySelector('.edit-cover-preview');
+    if (!box) return;
+    box.innerHTML = OP().coverHtml(work);
+    const img = box.querySelector('img');
+    if (img) img.id = 'fCoverPreview';
+    ed.els.coverPreview = img;
+  }
+
   /* ---------------- 选择作品 ---------------- */
   async function selectWork(id) {
+    const generation = ++ed.workGeneration;
     ed.workId = id;
     ed.chapterIndex = 0;
     renderWorkList();
@@ -126,10 +130,11 @@
     ed.els.fTags.value = (work.tags || []).join(' · ');
     ed.els.fDesc.value = work.desc || '';
     ed.els.fSlogan.value = work.slogan || '';
-    ed.els.coverPreview.src = work.coverSrc;
+    renderCoverPreview(work);
     ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
     renderChapterListEditor();
     await selectChapter(0, true);
+    if (generation !== ed.workGeneration || ed.workId !== id) return;
     clearDirty();
   }
 
@@ -155,6 +160,8 @@
   async function selectChapter(index, silent) {
     const work = currentWork();
     if (!work) return;
+    const workId = work.id;
+    const generation = ++ed.chapterGeneration;
     ed.chapterIndex = index;
     renderChapterListEditor();
     if (!silent) ed.els.chapterEditor.hidden = false;
@@ -172,10 +179,20 @@
     ed.els.cSub.value = chapter.subtitle || '';
     ed.els.cBody.value = '';
     ed.els.cStat.textContent = '载入中……';
-    await OP().ensureContent(work);
+    if (ed.els.cSave) ed.els.cSave.disabled = true;
+    try {
+      await OP().ensureContent(work);
+    } catch (err) {
+      if (generation !== ed.chapterGeneration || ed.workId !== workId) return;
+      ed.els.cStat.textContent = '正文读取失败，请重试';
+      toast('正文读取失败，未允许保存，避免覆盖其他章节');
+      return;
+    }
+    if (generation !== ed.chapterGeneration || ed.workId !== workId || ed.chapterIndex !== index) return;
     const paras = (work.content && work.content[index]) || [];
     ed.els.cBody.value = paras.join('\n');
     updateChapterStat();
+    if (ed.els.cSave) ed.els.cSave.disabled = false;
     if (!silent) clearDirty();
   }
 
@@ -187,12 +204,21 @@
 
   /* ---------------- 保存 ---------------- */
   // 统一走主站 API：成功返回 true，失败弹提示并返回 false
-  async function sync(work) {
+  async function sync(work, requireContent) {
     if (!work) return false;
+    if (ed.syncing) { toast('正在保存，请稍候'); return false; }
     const hint = ed.els.saveHint;
     if (hint) hint.textContent = '正在同步到站点……';
-    const ok = await OP().persist(work);
-    if (!ok) {
+    ed.syncing = true;
+    let result = false;
+    try {
+      result = await OP().persist(work, { allowEmptyContent: requireContent === true });
+    } catch (err) {
+      result = false;
+    } finally {
+      ed.syncing = false;
+    }
+    if (!result || result.ok !== true || (requireContent && result.contentSaved === false)) {
       if (hint) hint.textContent = '同步失败，改动仍在本地，请稍后再试';
       toast('同步失败：请检查网络或登录状态');
       return false;
@@ -222,7 +248,7 @@
       tags: (work.tags || []).join(' · '), desc: work.desc || '', slogan: work.slogan || ''
     };
     const changed = Object.keys(after).filter((key) => before[key] !== after[key]);
-    await sync(work);
+    if (!await sync(work, false)) return;
     OP().refreshAll();
     ed.els.workTitle.textContent = work.title;
     ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
@@ -234,7 +260,8 @@
   async function saveChapter() {
     const work = currentWork();
     if (!guard(work)) return;
-    await OP().ensureContent(work);
+    try { await OP().ensureContent(work); }
+    catch (err) { toast('正文尚未读取成功，不能保存'); return; }
     const index = ed.chapterIndex;
     if (!work.chapters[index]) return;
     const paras = ed.els.cBody.value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -244,7 +271,7 @@
     work.chapters[index].chars = paras.join('').length;
     OP().refreshChars(work);
     work.contentReady = true;
-    if (!await sync(work)) return;
+    if (!await sync(work, true)) return;
     OP().refreshAll();
     renderChapterListEditor();
     ed.els.saveHint.textContent = '当前：' + work.title + ' · 共 ' + work.chapters.length + ' 章';
@@ -256,12 +283,13 @@
   async function addChapter() {
     const work = currentWork();
     if (!guard(work)) return;
-    await OP().ensureContent(work);
+    try { await OP().ensureContent(work); }
+    catch (err) { toast('正文读取失败，未新增章节'); return; }
     const index = work.chapters.length;
     work.chapters.push({ i: index + 1, title: '第' + (index + 1) + '章', subtitle: '', chars: 0, paras: null });
     work.content[index] = [''];
     work.contentReady = true;
-    if (!await sync(work)) return;
+    if (!await sync(work, true)) return;
     OP().refreshAll();
     renderChapterListEditor();
     await selectChapter(index);
@@ -276,12 +304,13 @@
     if (work.chapters.length <= 1) { toast('至少保留一章'); return; }
     const index = ed.chapterIndex;
     if (!window.confirm('确定删除第 ' + (index + 1) + ' 章？此操作不可撤销。')) return;
-    await OP().ensureContent(work);
+    try { await OP().ensureContent(work); }
+    catch (err) { toast('正文读取失败，未删除章节'); return; }
     work.chapters.splice(index, 1);
     work.content.splice(index, 1);
     work.chapters.forEach((c, i) => { c.i = i + 1; });
     OP().refreshChars(work);
-    if (!await sync(work)) return;
+    if (!await sync(work, true)) return;
     OP().refreshAll();
     renderChapterListEditor();
     await selectChapter(Math.min(index, work.chapters.length - 1));
@@ -312,8 +341,8 @@
       theme: '#8a8d86',
       ratingCount: 0,
       ratingAvg: 0,
-      cover: PLACEHOLDER_COVER,
-      coverSrc: PLACEHOLDER_COVER,
+      cover: '',
+      coverSrc: '',
       coverData: null,
       isAdded: true,
       chapters: [{ i: 1, title: '第一章', subtitle: '', chars: 0, paras: null }],
@@ -382,7 +411,7 @@
       const dataUrl = await compressImage(file);
       work.coverData = dataUrl;
       work.coverSrc = dataUrl;
-      ed.els.coverPreview.src = dataUrl;
+      renderCoverPreview(work);
       if (!await sync(work)) return;
       OP().refreshAll();
       renderWorkList();
@@ -398,8 +427,9 @@
     const work = currentWork();
     if (!guard(work)) return;
     work.coverData = null;
-    work.coverSrc = work.cover;
-    ed.els.coverPreview.src = work.coverSrc;
+    work.coverSrc = (work.cover && typeof work.cover === 'object')
+      ? (work.cover.image || '') : (work.cover || '');
+    renderCoverPreview(work);
     if (!await sync(work)) return;
     OP().refreshAll();
     renderWorkList();
@@ -485,8 +515,8 @@
         theme: raw.theme || '#8a8d86',
         ratingCount: raw.ratingCount || 0,
         ratingAvg: raw.ratingAvg || 0,
-        cover: raw.cover || PLACEHOLDER_COVER,
-        coverSrc: raw.coverSrc || raw.cover || PLACEHOLDER_COVER,
+        cover: raw.cover || '',
+        coverSrc: raw.coverSrc || (raw.cover && raw.cover.image) || raw.cover || '',
         coverData: null,
         isAdded: !!raw.isAdded,
         chapters: chapters,
@@ -555,7 +585,7 @@
     $('editReset').addEventListener('click', async () => {
       if (!window.confirm('放弃当前未保存的改动，从站点重新读取最新数据？')) return;
       ed.els.saveHint.textContent = '正在从站点读取……';
-      const ok = await OP().reload();
+      const ok = await OP().reload({ forceContent: true });
       if (!ok) { ed.els.saveHint.textContent = '读取失败，请稍后再试'; toast('读取失败'); return; }
       ed.workId = null;
       ed.els.pane.hidden = true;
@@ -570,7 +600,18 @@
       window.location.hash = work ? '#work/' + encodeURIComponent(work.id) : '#';
     });
 
-    $('cBody').addEventListener('input', updateChapterStat);
+    $('cBody').addEventListener('input', () => {
+      updateChapterStat();
+      markDirty('本章有未保存的正文改动');
+    });
+    ['cTitle', 'cSub'].forEach((id) => {
+      $(id).addEventListener('input', () => markDirty('本章有未保存的标题改动'));
+    });
+    window.addEventListener('beforeunload', (event) => {
+      if (!ed.dirty && !ed.syncing) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
     ['fTitle', 'fAuthor', 'fTags', 'fDesc', 'fSlogan'].forEach((id) => {
       $(id).addEventListener('input', () => markDirty('有未保存的作品信息'));
     });
@@ -578,6 +619,7 @@
   }
 
   window.OPEditor = {
+    isDirty: function () { return !!(ed.dirty || ed.syncing); },
     open: function () {
       if (!ed.ready) {
         collect();
@@ -601,6 +643,8 @@
       const target = (preferred && works.some((w) => w.id === preferred))
         ? preferred
         : (ed.workId && works.some((w) => w.id === ed.workId) ? ed.workId : works[0].id);
+      // 认证状态刷新可能重复调用 open；已有未保存草稿时不得重选作品、重置表单。
+      if (ed.workId === target && ed.dirty) return;
       selectWork(target);
     }
   };

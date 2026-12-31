@@ -93,9 +93,43 @@
     <input type="text" id="authUser" class="modal-input" placeholder="用户名（3-32位字母/数字/中文）" autocomplete="off">
     <input type="password" id="authPwd" class="modal-input" placeholder="密码（至少6位）" autocomplete="off">
     <div class="modal-err" id="authErr"></div>
+    <!-- 密码重置入口：提交申请，由初始管理员在后台「找回密码请求」里核实并同意 -->
+    <button type="button" class="btn" id="authForgotBtn" style="width:100%;margin-top:8px;font-size:14px;padding:10px 20px;letter-spacing:1px"
+            onclick="Reader.openForgot()">重置密码</button>
     <div class="modal-actions">
       <button class="btn ghost" onclick="Reader.closeAuth()">取消</button>
       <button class="btn primary" onclick="Reader.submitAuth()">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 忘记密码：提交找回请求，由管理员在后台同意后发一次性临时密码 -->
+<div class="modal-mask" id="forgotMask" style="display:none">
+  <div class="modal">
+    <div class="modal-title">找回密码</div>
+    <div class="modal-sub">提交后由管理员在后台核实并同意；同意后会给你一次性临时密码</div>
+    <input type="text" id="fgUser" class="modal-input" placeholder="用户名" autocomplete="off">
+    <input type="text" id="fgNote" class="modal-input" placeholder="给管理员的留言（选填，例如能证明是你的信息）" maxlength="200" autocomplete="off">
+    <div class="modal-err" id="fgErr"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="Reader.closeForgot()">取消</button>
+      <button class="btn primary" id="fgSubmit" onclick="Reader.submitForgot()">提交请求</button>
+    </div>
+  </div>
+</div>
+
+<!-- 改密码：管理员发过临时密码后强制弹出；也可从账号管理主动进入 -->
+<div class="modal-mask" id="chpwMask" style="display:none">
+  <div class="modal">
+    <div class="modal-title">修改密码</div>
+    <div class="modal-sub" id="chpwSub">设置只有你自己知道的新密码</div>
+    <input type="password" id="chpwOld" class="modal-input" placeholder="当前密码（管理员给的临时密码）" autocomplete="current-password">
+    <input type="password" id="chpwNew" class="modal-input" placeholder="新密码（至少6位）" autocomplete="new-password">
+    <input type="password" id="chpwNew2" class="modal-input" placeholder="再输一遍新密码" autocomplete="new-password">
+    <div class="modal-err" id="chpwErr"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="chpwCancel" onclick="Reader.closeChpw()">取消</button>
+      <button class="btn primary" id="chpwOk" onclick="Reader.submitChpw()">保存</button>
     </div>
   </div>
 </div>
@@ -107,7 +141,12 @@
     <div class="modal-sub" id="acctMgrSub">当前账号信息</div>
     <div id="acctInfo" style="padding:4px 2px 10px;font-size:14px;color:var(--ink-2);"></div>
     <div id="acctListWrap" style="display:none">
-      <div style="margin:6px 0 8px;font-size:16px;color:var(--ink-3);font-family:var(--sans);">全部账号（授权 / 撤销「认证管理员」）</div>
+      <div style="margin:6px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:16px;color:var(--ink-3);font-family:var(--sans);">全部账号（授权 / 撤销「认证管理员」）</span>
+        <!-- 后台管理面板入口：评分记录 / 操作记录 / 账号与密码，仅初始管理员可进（服务端还会再校验一次角色）。
+             用 <a> 而不是 onclick：新开一页，不打断这里正在进行的授权操作。 -->
+        <a class="btn" href="/admin" target="_blank" rel="noopener" style="margin-left:auto;text-decoration:none;">后台管理面板 ↗</a>
+      </div>
       <div class="acct-search">
         <svg class="acct-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><line x1="16" y1="16" x2="21" y2="21"/></svg>
         <input type="search" id="acctSearch" class="acct-search-input" placeholder="搜索 UID 或用户名…" autocomplete="off" spellcheck="false" aria-label="搜索账号" oninput="Reader.onAcctSearchInput()">
@@ -482,8 +521,9 @@
 </div>
 
 <script src="/assets/novel-data.js?v=20261029a"></script>
-<script src="/assets/api.js?v=20261123c"></script>
-<script src="/assets/app.js?v=20261130b"></script>
+<!-- api.js / app.js 版本戳：改这两个文件后必须一起 bump，否则浏览器吃 30 天 immutable 缓存 -->
+<script src="/assets/api.js?v=20261231a"></script>
+<script src="/assets/app.js?v=20261227b"></script>
 <!-- 全站侧边栏导航（主站托管，四站共用） -->
 <script src="/assets/sitenav.js?v=8" defer></script>
 </body>

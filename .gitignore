@@ -14,6 +14,16 @@ opt/*/.sr_secret
 .env
 .env.*
 !.env.example
+opt/*/.env
+*.pem
+*.key
+*.ppk
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.git-credentials
+etc/op-secrets/
 
 # ── 运行时数据：账号表、评论、修改记录、协议、上下文、数据库、日志、上传 ──
 # 这些是「线上才有唯一真相」的东西，进仓库只会让 clone 出来的人以为那是现役数据。
@@ -46,6 +56,7 @@ node_modules/
 # ── 本地临时/调试 ──
 # 本地 OP娘 的运行时目录（PID、日志、本地上下文、会话 cookie 值）
 .local-opgirl/
+var/
 _*.py
 _*test*.*
 _tmp_test/
